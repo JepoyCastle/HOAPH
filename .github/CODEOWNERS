@@ -1,0 +1,29 @@
+# Code ownership and required reviewers for key repository areas
+# See: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Default owners for repo governance and high-risk areas
+* @JefferylCastillo
+
+# Security and auth: require review on changes
+php/modules/saas_auth.php @JefferylCastillo
+app/php/modules/auth.php @JefferylCastillo
+app/php/modules/users.php @JefferylCastillo
+saas/php/modules/ @JefferylCastillo
+
+# Financial operations: require review on calculations and payment flows
+app/php/modules/calculations.php @JefferylCastillo
+app/php/modules/payments.php @JefferylCastillo
+app/php/modules/invoices.php @JefferylCastillo
+app/php/modules/refunds.php @JefferylCastillo
+app/php/modules/collection.php @JefferylCastillo
+app/php/modules/accounting/ @JefferylCastillo
+
+# Database migrations: require review
+migrations/ @JefferylCastillo
+saas/migrations/ @JefferylCastillo
+
+# Infrastructure and deployment configs
+INFRASTRUCTURE.md @JefferylCastillo
+.github/BRANCH_PROTECTION_RULES.md @JefferylCastillo
+.gitignore @JefferylCastillo
+.gitattributes @JefferylCastillo
