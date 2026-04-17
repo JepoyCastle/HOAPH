@@ -170,7 +170,12 @@ function handle_saas_delete_account(PDO $pdo, int $user_id, int $tenant_id, arra
     $config_path  = '/etc/hoaph-saas/tenants/hoaph_' . preg_replace('/[^a-z0-9]/', '_', $safe_slug_fs) . '.php';
     $real_cfg = realpath($config_path);
     if ($real_cfg !== false && str_starts_with($real_cfg, '/etc/hoaph-saas/tenants/')) {
-        unlink($real_cfg);
+        if (!unlink($real_cfg)) {
+            error_log('Account deletion: Failed to remove config file: ' . $real_cfg . ' for tenant_id=' . $tenant_id . ' (slug=' . $slug . '). Manual cleanup required.');
+        }
+    } elseif ($real_cfg === false && file_exists($config_path)) {
+        // realpath() returns false if the file doesn't exist, but also if there's a permissions issue
+        error_log('Account deletion: realpath() failed for config path: ' . $config_path . ' for tenant_id=' . $tenant_id . '. File may still exist. Manual cleanup required.');
     }
 
     // 3. Remove tenant upload directory

@@ -848,17 +848,60 @@ function handle_get_onboarding_progress(PDO $pdo, array $data, int $user_id, str
     $logo_url      = get_setting($pdo, 'logo_url') ?: get_setting($pdo, 'logo_path');
     $logo_done     = !empty($logo_url);
 
-    $prop_count = (int)$pdo->query("SELECT COUNT(*) FROM properties WHERE owner_id IS NOT NULL AND owner_id > 1")->fetchColumn();
+    $prop_count  = (int)$pdo->query("SELECT COUNT(*) FROM properties WHERE owner_id IS NOT NULL AND owner_id > 1")->fetchColumn();
     $owner_count = (int)$pdo->query("SELECT COUNT(*) FROM owners WHERE id > 1")->fetchColumn();
+    $dues_amount = get_setting($pdo, 'dues_amount') ?? '0';
 
     $steps = [
-        ['key' => 'wizard',     'label' => 'Complete Setup Wizard',    'done' => $wizard_done,    'action' => 'openSetupWizard',       'icon' => 'magic'],
-        ['key' => 'billing',    'label' => 'Set Monthly Dues Amount',   'done' => $billing_done,   'action' => 'openBillingSettings',   'icon' => 'money-bill-wave'],
-        ['key' => 'owners',     'label' => 'Add Homeowners',            'done' => $has_owners,     'action' => 'openOwners',            'icon' => 'user-group',  'hint' => "{$owner_count} added"],
-        ['key' => 'properties', 'label' => 'Add Properties',            'done' => $has_properties, 'action' => 'openProperties',       'icon' => 'home',        'hint' => "{$prop_count} added"],
-        ['key' => 'payments',   'label' => 'Record First Payment',      'done' => $has_payments,   'action' => 'openPayments',          'icon' => 'credit-card'],
-        ['key' => 'email',      'label' => 'Configure Email (SMTP)',    'done' => $email_done,     'action' => 'openEmailSettings',     'icon' => 'envelope'],
-        ['key' => 'logo',       'label' => 'Upload HOA Logo',           'done' => $logo_done,      'action' => 'openBranding',          'icon' => 'image'],
+        [
+            'key'   => 'wizard',
+            'label' => 'Complete Setup Wizard',
+            'done'  => $wizard_done,
+            'url'   => '#/setup_wizard',
+            'hint'  => $wizard_done ? 'Setup complete' : 'Set your HOA name, start date, and core policies',
+        ],
+        [
+            'key'   => 'billing',
+            'label' => 'Set Monthly Dues',
+            'done'  => $billing_done,
+            'url'   => '#/settings/billing',
+            'hint'  => $billing_done ? "₱{$dues_amount}/mo configured — go to Settings › Billing & SOA" : 'Go to Settings › Billing & SOA to set the monthly dues amount',
+        ],
+        [
+            'key'   => 'owners',
+            'label' => 'Add Homeowners',
+            'done'  => $has_owners,
+            'url'   => '#/owners',
+            'hint'  => $has_owners ? "{$owner_count} homeowner(s) added" : 'Register homeowners with their name and contact info',
+        ],
+        [
+            'key'   => 'properties',
+            'label' => 'Add Properties',
+            'done'  => $has_properties,
+            'url'   => '#/properties',
+            'hint'  => $has_properties ? "{$prop_count} propert" . ($prop_count === 1 ? 'y' : 'ies') . " linked to owner(s)" : 'Create property records (block/lot) and link each to an owner',
+        ],
+        [
+            'key'   => 'payments',
+            'label' => 'Record First Payment',
+            'done'  => $has_payments,
+            'url'   => '#/payments',
+            'hint'  => $has_payments ? 'Payments are being tracked' : 'Go to Payments and log a monthly dues or other payment',
+        ],
+        [
+            'key'   => 'email',
+            'label' => 'Configure Email (SMTP)',
+            'done'  => $email_done,
+            'url'   => '#/settings/email',
+            'hint'  => $email_done ? 'Email configured — go to Settings › Email to review' : 'Go to Settings › Email to enable invoice and reminder delivery',
+        ],
+        [
+            'key'   => 'logo',
+            'label' => 'Upload HOA Logo',
+            'done'  => $logo_done,
+            'url'   => '#/settings/general',
+            'hint'  => $logo_done ? 'Logo uploaded — go to Settings › General to change it' : 'Go to Settings › General to upload your logo for PDFs and branding',
+        ],
     ];
 
     $completed = count(array_filter($steps, fn($s) => $s['done']));

@@ -554,7 +554,7 @@
                     case 'inventory': await this.renderInventoryPage(mainContent); break;
                     case 'rentals': await this.renderRentalsPage(mainContent); break;
                     case 'users': await this.renderUsersPage(mainContent); break;
-                    case 'settings': await this.renderSettings(mainContent); break;
+                    case 'settings': await this.renderSettings(mainContent, id || null); break;
                     case 'pos': window.location.hash = '/payments'; return;
                     case 'payments': await this.renderPaymentsPage(mainContent); break;
                     case 'payment_proofs': await this.renderPaymentProofsPage(mainContent); break;
@@ -1526,33 +1526,67 @@
                     if (dismissed || all_done) { container.innerHTML = ''; return; }
 
                     const pct = Math.round((completed / total) * 100);
+
+                    const stepIcons = {
+                        wizard: 'magic',
+                        billing: 'cash-coin',
+                        owners: 'people-fill',
+                        properties: 'house-fill',
+                        payments: 'credit-card-2-front-fill',
+                        email: 'envelope-at-fill',
+                        logo: 'image-fill',
+                    };
+
                     container.innerHTML = `
-                        <div class="card shadow-sm border-0 mb-3 border-start border-4 border-primary">
-                            <div class="card-header py-2 d-flex justify-content-between align-items-center bg-primary bg-opacity-10 border-0">
-                                <div>
-                                    <strong><i class="bi bi-rocket-takeoff me-1"></i>Getting Started</strong>
-                                    <span class="badge bg-primary ms-2">${completed}/${total}</span>
+                        <div class="card shadow-sm border-0 mb-3" style="border-left:4px solid var(--bs-primary)!important;">
+                            <div class="card-header py-2 px-3 d-flex justify-content-between align-items-center bg-primary bg-opacity-10 border-0">
+                                <div class="d-flex align-items-center gap-2">
+                                    <i class="bi bi-rocket-takeoff-fill text-primary"></i>
+                                    <strong class="text-primary">Getting Started</strong>
+                                    <span class="badge bg-primary">${completed}/${total} done</span>
                                 </div>
-                                <div class="d-flex gap-1 align-items-center">
-                                    <div class="progress" style="width:120px;height:6px;">
-                                        <div class="progress-bar bg-primary" style="width:${pct}%"></div>
+                                <div class="d-flex align-items-center gap-2">
+                                    <div class="d-none d-sm-flex align-items-center gap-1">
+                                        <div class="progress" style="width:100px;height:6px;">
+                                            <div class="progress-bar bg-primary" style="width:${pct}%"></div>
+                                        </div>
+                                        <small class="text-muted">${pct}%</small>
                                     </div>
-                                    <button class="btn btn-sm btn-link text-muted p-0 ms-2" id="dismiss-onboarding" title="Dismiss checklist"><i class="bi bi-x-lg"></i></button>
+                                    <button class="btn btn-sm btn-link text-muted p-0 ms-1" id="dismiss-onboarding" title="Dismiss"><i class="bi bi-x-lg"></i></button>
                                 </div>
                             </div>
                             <div class="card-body py-2 px-3">
+                                <p class="text-muted small mb-2">Complete these steps to get your HOA system up and running. Click any item to go directly to that section.</p>
                                 <div class="row g-2">
-                                    ${steps.map(s => `
-                                        <div class="col-md-6 col-lg-4">
-                                            <a href="${s.action}" class="text-decoration-none d-flex align-items-start gap-2 p-2 rounded ${s.done ? 'bg-success bg-opacity-10' : 'bg-light'}" style="min-height:48px;">
-                                                <i class="bi bi-${s.done ? 'check-circle-fill text-success' : 'circle text-muted'} mt-1"></i>
-                                                <div>
-                                                    <div class="small ${s.done ? 'text-decoration-line-through text-muted' : 'fw-semibold text-dark'}">${s.label}</div>
-                                                    ${!s.done && s.hint ? `<div class="text-muted" style="font-size:0.7rem">${s.hint}</div>` : ''}
-                                                </div>
-                                            </a>
-                                        </div>
-                                    `).join('')}
+                                    ${steps.map((s, i) => {
+                                        const icon = stepIcons[s.key] || 'check-circle';
+                                        const stepNum = i + 1;
+                                        if (s.done) {
+                                            return `
+                                            <div class="col-md-6 col-xl-4">
+                                                <a href="${this.sanitizeHTML(s.url)}" class="text-decoration-none d-flex align-items-center gap-2 p-2 rounded bg-success bg-opacity-10 border border-success border-opacity-25" style="min-height:52px;">
+                                                    <div class="flex-shrink-0 rounded-circle bg-success d-flex align-items-center justify-content-center" style="width:28px;height:28px;">
+                                                        <i class="bi bi-check-lg text-white" style="font-size:0.75rem;"></i>
+                                                    </div>
+                                                    <div class="overflow-hidden">
+                                                        <div class="small fw-semibold text-decoration-line-through text-muted text-truncate">${s.label}</div>
+                                                        <div class="text-success" style="font-size:0.68rem;">${s.hint || 'Complete'}</div>
+                                                    </div>
+                                                </a>
+                                            </div>`;
+                                        } else {
+                                            return `
+                                            <div class="col-md-6 col-xl-4">
+                                                <a href="${this.sanitizeHTML(s.url)}" class="text-decoration-none d-flex align-items-center gap-2 p-2 rounded border border-primary border-opacity-25 bg-white onboarding-step-link" style="min-height:52px;">
+                                                    <div class="flex-shrink-0 rounded-circle bg-primary bg-opacity-10 d-flex align-items-center justify-content-center text-primary" style="width:28px;height:28px;font-size:0.7rem;font-weight:700;">${stepNum}</div>
+                                                    <div class="overflow-hidden">
+                                                        <div class="small fw-semibold text-dark text-truncate">${s.label} <i class="bi bi-arrow-right-short text-primary"></i></div>
+                                                        <div class="text-muted" style="font-size:0.68rem;">${s.hint || ''}</div>
+                                                    </div>
+                                                </a>
+                                            </div>`;
+                                        }
+                                    }).join('')}
                                 </div>
                             </div>
                         </div>
@@ -6468,7 +6502,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 }
             },
 
-            async renderSettings(container) {
+            async renderSettings(container, tabId = null) {
                 if (!this.hasAccess('settings')) return this.renderAccessDenied(container);
                 // Force-refresh settings from server when visiting Settings page
                 const settingsData = await this.api('get_settings', {}, 'GET');
@@ -7560,6 +7594,16 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 });
                 container.querySelector('#refdata-search')?.addEventListener('input', (e) => this.filterReferenceData(e.target.value));
                 container.querySelector('#add-refdata-category-btn')?.addEventListener('click', () => this.showAddCategoryModal());
+
+                // ===== DEEP-LINK TAB ACTIVATION (e.g. #/settings/billing) =====
+                if (tabId) {
+                    setTimeout(() => {
+                        const tabEl = document.getElementById(`${tabId}-tab`);
+                        if (tabEl && typeof bootstrap !== 'undefined') {
+                            new bootstrap.Tab(tabEl).show();
+                        }
+                    }, 50);
+                }
             },
             
             setupRefundsControls() {

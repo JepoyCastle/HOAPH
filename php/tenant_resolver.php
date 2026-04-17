@@ -48,7 +48,25 @@ declare(strict_types=1);
             define('TENANT_UPLOADS_DIR', '/var/www/hoaph-data/' . $slug . '/uploads');
         } else {
             // Config file not found — tenant deleted or not provisioned yet.
-            // Redirect to the main marketing site rather than exposing a JSON error.
+            // For API/XHR requests, return a JSON error (same-origin, avoids CORS failure).
+            // For browser navigation, do a 302 redirect to the marketing site.
+            $is_api_request = (
+                isset($_SERVER['HTTP_X_REQUESTED_WITH']) ||
+                (isset($_GET['action']) && $_GET['action'] !== '') ||
+                str_contains($_SERVER['REQUEST_URI'] ?? '', '/php/api.php') ||
+                str_contains($_SERVER['REQUEST_URI'] ?? '', '/php/portal_api.php') ||
+                str_contains($_SERVER['REQUEST_URI'] ?? '', '/php/guard_api.php')
+            );
+            if ($is_api_request) {
+                http_response_code(410);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode([
+                    'success'  => false,
+                    'error'    => 'This HOA account no longer exists.',
+                    'redirect' => 'https://hoaph.site',
+                ]);
+                exit;
+            }
             header('Location: https://hoaph.site', true, 302);
             exit;
         }
