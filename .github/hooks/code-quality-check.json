@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "type": "command",
+        "windows": "powershell -ExecutionPolicy Bypass -File .github/hooks/scripts/check-php-quality.ps1",
+        "linux": "bash .github/hooks/scripts/check-php-quality.sh",
+        "osx": "bash .github/hooks/scripts/check-php-quality.sh",
+        "timeout": 10
+      }
+    ]
+  }
+}

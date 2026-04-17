@@ -1,0 +1,95 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Announcements module.
+ *
+ * CRUD for HOA announcements with recall (soft-hide) support.
+ */
+
+/**
+ * Get all non-recalled announcements.
+ *
+ * @return array{status: string, data: list<array>}
+ */
+function handle_get_announcements(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $limit = isset($_GET['limit']) ? (int)$_GET['limit'] : null;
+    $sql = "SELECT a.*, u.first_name, u.last_name
+            FROM announcements a
+            JOIN users u ON a.user_id = u.id
+            WHERE COALESCE(a.is_recalled, 0) = 0
+            ORDER BY a.is_pinned DESC, a.created_at DESC";
+    if ($limit) {
+        $sql .= " LIMIT " . $limit;
+    }
+    $stmt = $pdo->query($sql);
+    return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
+}
+
+/**
+ * Save (insert/update) an announcement.
+ *
+ * @return array{status: string, message: string, announcement_id?: int}
+ */
+function handle_save_announcement(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $id = $data['id'] ?? null;
+    $params = [
+        ':title'      => $data['title'] ?? '',
+        ':content'    => $data['content'] ?? '',
+        ':priority'   => $data['priority'] ?? 'normal',
+        ':category'   => $data['category'] ?? 'general',
+        ':expires_at' => !empty($data['expires_at']) ? $data['expires_at'] : null,
+    ];
+
+    if ($id) {
+        $sql = "UPDATE announcements SET title=:title, content=:content, priority=:priority,
+                category=:category, expires_at=:expires_at WHERE id=:id";
+        $params[':id'] = (int)$id;
+        $pdo->prepare($sql)->execute($params);
+        log_action($pdo, $user_id, 'ANNOUNCEMENT_UPDATE', "Updated announcement: {$data['title']}");
+        $message = 'Announcement updated successfully.';
+    } else {
+        $params[':user_id'] = $user_id;
+        $sql = "INSERT INTO announcements (user_id, title, content, priority, category, expires_at)
+                VALUES (:user_id, :title, :content, :priority, :category, :expires_at)";
+        $pdo->prepare($sql)->execute($params);
+        $id = (int)$pdo->lastInsertId();
+        log_action($pdo, $user_id, 'ANNOUNCEMENT_CREATE', "Created announcement: {$data['title']}");
+        $message = 'Announcement saved successfully.';
+    }
+
+    return ['status' => 'success', 'message' => $message, 'announcement_id' => (int)$id];
+}
+
+/**
+ * Delete an announcement permanently.
+ *
+ * @return array{status: string, message: string}
+ */
+function handle_delete_announcement(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $id = (int)($data['id'] ?? 0);
+    $pdo->prepare("DELETE FROM announcements WHERE id = ?")->execute([$id]);
+    log_action($pdo, $user_id, 'ANNOUNCEMENT_DELETE', "Deleted announcement ID: {$id}");
+    return ['status' => 'success', 'message' => 'Announcement deleted.'];
+}
+
+/**
+ * Recall (soft-hide) an announcement.
+ *
+ * @return array{status: string, message: string}
+ */
+function handle_recall_announcement(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $id = (int)($data['id'] ?? 0);
+    try {
+        $pdo->prepare("UPDATE announcements SET is_recalled = 1 WHERE id = ?")->execute([$id]);
+    } catch (\PDOException $e) {
+        // Fallback: delete if is_recalled column doesn't exist
+        $pdo->prepare("DELETE FROM announcements WHERE id = ?")->execute([$id]);
+    }
+    log_action($pdo, $user_id, 'ANNOUNCEMENT_RECALL', "Recalled announcement ID: {$id}");
+    return ['status' => 'success', 'message' => 'Announcement recalled.'];
+}

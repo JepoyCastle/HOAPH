@@ -1,0 +1,177 @@
+<?php
+declare(strict_types=1);
+/**
+ * saas_dashboard.php — Returns current user and tenant info for the SaaS dashboard.
+ */
+
+/**
+ * Fetch the authenticated user's profile, tenant details, subscription summary,
+ * recent invoices, and property count for the SaaS dashboard.
+ *
+ * @param PDO $pdo
+ * @param int $user_id   From $_SESSION['saas_user_id']
+ * @param int $tenant_id From $_SESSION['saas_tenant_id']
+ * @return array{ status: string, data?: array, message?: string }
+ */
+function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): array
+{
+    $stmt = $pdo->prepare(
+        'SELECT u.id, u.full_name, u.email, u.role, u.last_login_at,
+                t.id           AS tenant_id,
+                t.hoa_name,
+                t.slug,
+                t.plan,
+                t.status       AS tenant_status,
+                t.instance_url,
+                t.created_at   AS tenant_created_at
+         FROM saas_users u
+         JOIN saas_tenants t ON t.id = u.tenant_id
+         WHERE u.id = ? AND u.tenant_id = ?
+         LIMIT 1'
+    );
+    $stmt->execute([$user_id, $tenant_id]);
+    $row = $stmt->fetch();
+
+    if (!$row) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'User not found.'];
+    }
+
+    // Refresh CSRF token on each dashboard load
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+
+    // ── Subscription summary ───────────────────────────────────────
+    $sub_summary = null;
+    $sub_stmt = $pdo->prepare(
+        'SELECT plan, billing_cycle, status, amount, currency,
+                trial_ends_at, current_period_start, current_period_end, cancelled_at
+         FROM saas_subscriptions
+         WHERE tenant_id = ?
+         ORDER BY id DESC LIMIT 1'
+    );
+    $sub_stmt->execute([$tenant_id]);
+    $sub_row = $sub_stmt->fetch();
+
+    if ($sub_row) {
+        $now = new \DateTime();
+        $period_end = new \DateTime($sub_row['current_period_end']);
+        $days_remaining = max(0, (int) $now->diff($period_end)->days);
+
+        $is_trial = $sub_row['status'] === 'trialing';
+        $trial_days_left = 0;
+        if ($is_trial && $sub_row['trial_ends_at']) {
+            $trial_end = new \DateTime($sub_row['trial_ends_at']);
+            $trial_days_left = max(0, (int) $now->diff($trial_end)->days);
+        }
+
+        $sub_summary = [
+            'plan'                 => $sub_row['plan'],
+            'billing_cycle'        => $sub_row['billing_cycle'],
+            'status'               => $sub_row['status'],
+            'amount'               => $sub_row['amount'],
+            'currency'             => $sub_row['currency'],
+            'current_period_end'   => $sub_row['current_period_end'],
+            'days_remaining'       => $days_remaining,
+            'is_trial'             => $is_trial,
+            'trial_days_left'      => $trial_days_left,
+        ];
+    }
+
+    // ── Recent invoices (last 3) ───────────────────────────────────
+    $inv_stmt = $pdo->prepare(
+        'SELECT invoice_number, amount, status, due_date, paid_at
+         FROM saas_invoices
+         WHERE tenant_id = ?
+         ORDER BY created_at DESC
+         LIMIT 3'
+    );
+    $inv_stmt->execute([$tenant_id]);
+    $recent_invoices = $inv_stmt->fetchAll();
+
+    // ── Payment totals ─────────────────────────────────────────────
+    $pay_stmt = $pdo->prepare(
+        'SELECT COALESCE(SUM(amount), 0) AS total_paid,
+                COUNT(*) AS payment_count
+         FROM saas_payments
+         WHERE tenant_id = ? AND status = ?'
+    );
+    $pay_stmt->execute([$tenant_id, 'paid']);
+    $pay_row = $pay_stmt->fetch();
+
+    // ── Property count from tenant DB ──────────────────────────────
+    $property_count = 0;
+    $max_properties = 0;
+    $plan_key = $row['plan'];
+    if (defined('SAAS_PLANS') && isset(SAAS_PLANS[$plan_key])) {
+        $max_properties = SAAS_PLANS[$plan_key]['max_properties'];
+    }
+
+    $slug = $row['slug'];
+    $safe_slug = preg_replace('/[^a-z0-9_-]/', '', $slug);
+    $tenant_db = 'hoaph_' . preg_replace('/[^a-z0-9]/', '_', $safe_slug);
+    $tenant_config_path = '/etc/hoaph-saas/tenants/' . $tenant_db . '.php';
+    $real_config = realpath($tenant_config_path);
+    if ($real_config !== false && str_starts_with($real_config, '/etc/hoaph-saas/tenants/')) {
+        try {
+            $t_cfg = require $real_config;
+            $t_pdo = new \PDO(
+                "mysql:host={$t_cfg['db_host']};dbname={$t_cfg['db_name']};charset=utf8mb4",
+                $t_cfg['db_user'],
+                $t_cfg['db_pass'],
+                [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]
+            );
+            $p_stmt = $t_pdo->query('SELECT COUNT(*) FROM properties');
+            $property_count = (int) $p_stmt->fetchColumn();
+        } catch (\Exception $e) {
+            // Silently fail — property count stays 0
+        }
+    }
+
+    // ── Portal enabled status from tenant DB ───────────────────────
+    $portal_enabled = true; // default on
+    if (isset($t_pdo)) {
+        try {
+            $pe_stmt = $t_pdo->prepare("SELECT setting_value FROM settings WHERE setting_key = 'portal_enabled' LIMIT 1");
+            $pe_stmt->execute();
+            $pe_row = $pe_stmt->fetch();
+            if ($pe_row) {
+                $portal_enabled = ($pe_row['setting_value'] === '1');
+            }
+        } catch (\Exception $e) {
+            // Silently fail — portal_enabled stays true
+        }
+    }
+
+    return [
+        'status' => 'success',
+        'data'   => [
+            'user'       => [
+                'id'            => (int) $row['id'],
+                'full_name'     => $row['full_name'],
+                'email'         => $row['email'],
+                'role'          => $row['role'],
+                'last_login_at' => $row['last_login_at'],
+            ],
+            'tenant'     => [
+                'id'           => (int) $row['tenant_id'],
+                'hoa_name'     => $row['hoa_name'],
+                'slug'         => $row['slug'],
+                'plan'         => $row['plan'],
+                'status'       => $row['tenant_status'],
+                'instance_url' => $row['instance_url'],
+                'created_at'   => $row['tenant_created_at'],
+                'admin_login'  => $row['email'],
+            ],
+            'subscription_summary' => $sub_summary,
+            'recent_invoices'      => $recent_invoices ?: [],
+            'stats'                => [
+                'property_count'  => $property_count,
+                'max_properties'  => $max_properties,
+                'total_paid'      => $pay_row['total_paid'] ?? '0.00',
+                'payment_count'   => (int) ($pay_row['payment_count'] ?? 0),
+            ],
+            'portal_enabled' => $portal_enabled,
+            'csrf_token' => $_SESSION['csrf_token'],
+        ],
+    ];
+}

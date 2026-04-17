@@ -1,0 +1,1618 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * HOA Management System — Database Layer
+ *
+ * Provides PDO connection, settings access, audit logging, and shared
+ * data-access functions used across all modules.
+ *
+ * All queries use PDO prepared statements with positional placeholders.
+ */
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DATABASE CONNECTION
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Create and return a PDO database connection.
+ *
+ * Loads credentials via tenant_resolver.php (multi-tenant aware).
+ * Retries up to 3 times on transient connection failures.
+ *
+ * @return PDO
+ * @throws \PDOException when all connection attempts are exhausted
+ */
+function get_db_connection(): PDO {
+    date_default_timezone_set('Asia/Manila');
+
+    $cfg     = require __DIR__ . '/tenant_resolver.php';
+    $host    = $cfg['db_host']    ?? 'localhost';
+    $db      = $cfg['db_name']    ?? 'hoaph_demo_db';
+    $user    = $cfg['db_user']    ?? 'root';
+    $pass    = $cfg['db_pass']    ?? '';
+    $charset = $cfg['db_charset'] ?? 'utf8mb4';
+
+    $dsn     = "mysql:host={$host};dbname={$db};charset={$charset}";
+    $options = [
+        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES   => false,
+    ];
+
+    $max_attempts   = 3;
+    $last_exception = null;
+
+    for ($attempt = 1; $attempt <= $max_attempts; $attempt++) {
+        try {
+            $pdo = new PDO($dsn, $user, $pass, $options);
+            $pdo->exec("SET time_zone = '+08:00'");
+            try {
+                $pdo->exec("SET GLOBAL event_scheduler = ON");
+            } catch (\Throwable $e) {
+                // Non-critical: event scheduler may require SUPER privilege
+            }
+            return $pdo;
+        } catch (\PDOException $e) {
+            $last_exception = $e;
+            if ($attempt < $max_attempts) {
+                usleep($attempt * 300_000); // 300ms, 600ms
+            }
+        }
+    }
+
+    throw $last_exception;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SETTINGS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Retrieve a single setting value by key.
+ *
+ * @return string|false  The setting value or false if not found
+ */
+function get_setting(PDO $pdo, string $key): string|false {
+    $stmt = $pdo->prepare("SELECT setting_value FROM settings WHERE setting_key = ?");
+    $stmt->execute([$key]);
+    return $stmt->fetchColumn();
+}
+
+/**
+ * Retrieve all settings as a key => value associative array.
+ *
+ * @return array<string, string>
+ */
+function get_all_settings(PDO $pdo): array {
+    $stmt = $pdo->query("SELECT setting_key, setting_value FROM settings");
+    return $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// AUDIT LOGGING
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Write an entry to the audit log.
+ *
+ * @param string $action   Short identifier (e.g. 'PAYMENT_PROCESS')
+ * @param string $details  Human-readable description
+ */
+function log_action(PDO $pdo, int $user_id, string $action, string $details): void {
+    $stmt = $pdo->prepare(
+        "INSERT INTO audit_log (user_id, action, details, created_at)
+         VALUES (?, ?, ?, NOW())"
+    );
+    $stmt->execute([$user_id, $action, $details]);
+}
+
+/**
+ * Record a property-level event (ownership change, payment, violation, etc.).
+ */
+function log_property_event(
+    PDO $pdo,
+    int $property_id,
+    string $event_type,
+    string $description,
+    int $user_id,
+    ?int $reference_id = null
+): void {
+    $stmt = $pdo->prepare(
+        "INSERT INTO property_events
+             (property_id, event_date, event_type, description, user_id, reference_id)
+         VALUES (?, NOW(), ?, ?, ?, ?)"
+    );
+    $stmt->execute([$property_id, $event_type, $description, $user_id, $reference_id]);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PROPERTY DATA ACCESS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Fetch a single property with owner info.
+ *
+ * Handles consolidated lots (transparent redirect to primary) and
+ * pasalo name override.
+ *
+ * @return array<string, mixed>|null
+ */
+function get_property_by_id(PDO $pdo, int $property_id): ?array {
+    if ($property_id <= 0) {
+        return null;
+    }
+
+    $stmt = $pdo->prepare("
+        SELECT p.*, o.first_name, o.last_name, o.email, o.phone
+        FROM properties p
+        LEFT JOIN owners o ON p.owner_id = o.id
+        WHERE p.id = ?
+    ");
+    $stmt->execute([$property_id]);
+    $property = $stmt->fetch();
+
+    if (!$property) {
+        return null;
+    }
+
+    // Consolidated lot: redirect to primary property
+    if (!empty($property['consolidated_with_id'])
+        && (int)$property['consolidated_with_id'] > 0
+    ) {
+        $secondary_lot   = $property['lot'];
+        $secondary_block = $property['block'];
+
+        $stmt2 = $pdo->prepare("
+            SELECT p.*, o.first_name, o.last_name, o.email, o.phone
+            FROM properties p
+            LEFT JOIN owners o ON p.owner_id = o.id
+            WHERE p.id = ?
+        ");
+        $stmt2->execute([(int)$property['consolidated_with_id']]);
+        $primary = $stmt2->fetch();
+
+        if ($primary) {
+            $property = $primary;
+            $property['consolidated_secondary_lot']   = $secondary_lot;
+            $property['consolidated_secondary_block'] = $secondary_block;
+        }
+    }
+
+    // Pasalo (assumed ownership) name override
+    if ((int)($property['is_pasalo'] ?? 0) === 1
+        && !empty($property['assumed_by_name'])
+    ) {
+        $property['owner_name'] = $property['assumed_by_name'];
+        $names = explode(' ', $property['assumed_by_name']);
+        $property['owner_last_name']  = array_pop($names);
+        $property['owner_first_name'] = implode(' ', $names);
+    } else {
+        $property['owner_name']       = trim($property['first_name'] . ' ' . $property['last_name']);
+        $property['owner_first_name'] = $property['first_name'];
+        $property['owner_last_name']  = $property['last_name'];
+    }
+
+    return $property;
+}
+
+/**
+ * Get all payments for a property, newest first.
+ *
+ * @return array<int, array<string, mixed>>
+ */
+function get_property_payments(PDO $pdo, int $property_id): array {
+    $stmt = $pdo->prepare("
+        SELECT amount, payment_type, or_number, payment_date, receipt_type
+        FROM payments
+        WHERE property_id = ?
+        ORDER BY payment_date DESC
+    ");
+    $stmt->execute([$property_id]);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Get all arrear records for a property, newest first.
+ *
+ * @return array<int, array<string, mixed>>
+ */
+function get_property_arrears(PDO $pdo, int $property_id): array {
+    $stmt = $pdo->prepare("
+        SELECT id, type, month, year, amount, status, notes
+        FROM arrears
+        WHERE property_id = ?
+        ORDER BY year DESC, month DESC
+    ");
+    $stmt->execute([$property_id]);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Get only unpaid arrear records for a property, oldest first.
+ *
+ * @return array<int, array<string, mixed>>
+ */
+function get_unpaid_arrears(PDO $pdo, int $property_id): array {
+    $stmt = $pdo->prepare("
+        SELECT month, year, amount
+        FROM arrears
+        WHERE property_id = ? AND status = 'unpaid'
+        ORDER BY year ASC, month ASC
+    ");
+    $stmt->execute([$property_id]);
+    return $stmt->fetchAll();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ARREARS GENERATION
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Generate monthly arrears for all eligible properties for a given month/year.
+ *
+ * Eligibility:
+ *  - lot_area > 0 (per_sqm mode) or any (flat_rate mode)
+ *  - Not consolidated
+ *  - Has a buyers_acceptance_date on or before the target month
+ *  - Does not already have an arrear record for the target month
+ *
+ * New arrears are auto-marked 'paid' if the property has enough advance credit.
+ *
+ * @return int  Number of arrear records inserted
+ * @throws \Exception on invalid input or missing rate setting
+ */
+function generate_monthly_arrears(PDO $pdo, int $month, int $year): int {
+    if ($month < 1 || $month > 12 || $year < 2000) {
+        throw new \Exception('Invalid month or year provided for arrears generation.');
+    }
+
+    $policy = get_billing_policy_settings($pdo);
+    $target_ym = ($year * 100) + $month;
+    $hoa_start_ym = ($policy['hoa_start_year'] * 100) + $policy['hoa_start_month'];
+    if ($target_ym < $hoa_start_ym) {
+        return 0;
+    }
+
+    $billing_mode     = get_setting($pdo, 'dues_billing_mode') ?: 'per_sqm';
+    $pesos_per_sqm    = (float)get_setting($pdo, 'pesos_per_sqm');
+    $flat_rate_amount = (float)get_setting($pdo, 'flat_rate_amount');
+    $is_flat          = ($billing_mode === 'flat_rate');
+
+    if ($is_flat && $flat_rate_amount <= 0) {
+        throw new \Exception('Flat rate billing mode is active but flat_rate_amount is not set.');
+    }
+    if (!$is_flat && $pesos_per_sqm <= 0) {
+        throw new \Exception('Monthly dues rate (pesos_per_sqm) is not set in settings.');
+    }
+
+    // Temporary table for eligible properties with current net balance
+    $pdo->exec("DROP TEMPORARY TABLE IF EXISTS temp_eligible_properties");
+    $pdo->exec("
+        CREATE TEMPORARY TABLE temp_eligible_properties (
+            property_id INT PRIMARY KEY,
+            lot_area DECIMAL(10,2),
+            current_net_balance DECIMAL(10,2),
+            buyers_acceptance_date DATE DEFAULT NULL
+        )
+    ");
+
+    $lot_area_filter = $is_flat ? '' : 'AND p.lot_area > 0';
+    $sql_temp = "
+        INSERT INTO temp_eligible_properties (property_id, lot_area, current_net_balance, buyers_acceptance_date)
+        SELECT
+            p.id, p.lot_area,
+            (COALESCE(SUM(a.amount), 0)
+             - COALESCE(SUM(CASE WHEN LOWER(pay.payment_type) IN ('monthly_dues','monthly dues')
+                                 THEN pay.amount ELSE 0 END), 0)),
+            p.buyers_acceptance_date
+        FROM properties p
+        LEFT JOIN arrears a
+            ON p.id = a.property_id
+           AND LOWER(COALESCE(a.status,''))
+               NOT IN ('void','voided','cancelled','canceled','waived','writeoff')
+        LEFT JOIN payments pay ON p.id = pay.property_id
+        WHERE (p.model IS NULL OR p.model NOT LIKE '%CONSOLIDATED%')
+          AND (p.consolidated_with_id IS NULL OR p.consolidated_with_id = 0)
+          AND p.buyers_acceptance_date IS NOT NULL
+          AND p.buyers_acceptance_date != '0000-00-00'
+          AND p.buyers_acceptance_date <= LAST_DAY(CONCAT(?, '-', ?, '-01'))
+          {$lot_area_filter}
+          AND NOT EXISTS (
+              SELECT 1 FROM arrears ea
+              WHERE ea.property_id = p.id AND ea.month = ? AND ea.year = ?
+          )
+        GROUP BY p.id, p.lot_area, p.buyers_acceptance_date
+    ";
+    $stmt = $pdo->prepare($sql_temp);
+    $stmt->execute([$year, $month, $month, $year]);
+
+    // Insert arrears, marking as 'paid' when sufficient advance credit exists
+    if ($is_flat) {
+        $sql_insert = "
+            INSERT INTO arrears (property_id, month, year, amount, status)
+            SELECT tep.property_id, ?, ?, ?,
+                CASE WHEN tep.current_net_balance < 0
+                          AND ABS(tep.current_net_balance) >= ?
+                     THEN 'paid' ELSE 'unpaid' END
+            FROM temp_eligible_properties tep
+        ";
+        $stmt = $pdo->prepare($sql_insert);
+        $stmt->execute([$month, $year, $flat_rate_amount, $flat_rate_amount]);
+    } else {
+        $sql_insert = "
+            INSERT INTO arrears (property_id, month, year, amount, status)
+            SELECT tep.property_id, ?, ?, tep.lot_area * ?,
+                CASE WHEN tep.current_net_balance < 0
+                          AND ABS(tep.current_net_balance) >= (tep.lot_area * ?)
+                     THEN 'paid' ELSE 'unpaid' END
+            FROM temp_eligible_properties tep
+        ";
+        $stmt = $pdo->prepare($sql_insert);
+        $stmt->execute([$month, $year, $pesos_per_sqm, $pesos_per_sqm]);
+    }
+
+    $rows_inserted = $stmt->rowCount();
+
+    // Pro-rate first-month arrears when acceptance date is mid-month
+    $prorate_enabled = get_setting($pdo, 'prorate_first_month') === '1';
+    if ($prorate_enabled && $rows_inserted > 0) {
+        $days_in_month = (int)date('t', mktime(0, 0, 0, $month, 1, $year));
+        // Update arrears where the property's acceptance month/year matches the billing month/year
+        // Pro-rated amount = full_amount * (remaining_days / total_days)
+        // remaining_days = total_days - (acceptance_day - 1)
+        $pdo->prepare("
+            UPDATE arrears ar
+            INNER JOIN temp_eligible_properties tep ON ar.property_id = tep.property_id
+            SET ar.amount = ROUND(ar.amount * (? - DAY(tep.buyers_acceptance_date) + 1) / ?, 2),
+                ar.notes  = CONCAT('Pro-rated: ', (? - DAY(tep.buyers_acceptance_date) + 1), '/', ?, ' days')
+            WHERE ar.month = ?
+              AND ar.year = ?
+              AND ar.type = 'dues'
+              AND MONTH(tep.buyers_acceptance_date) = ?
+              AND YEAR(tep.buyers_acceptance_date) = ?
+              AND DAY(tep.buyers_acceptance_date) > 1
+        ")->execute([
+            $days_in_month, $days_in_month,
+            $days_in_month, $days_in_month,
+            $month, $year,
+            $month, $year,
+        ]);
+    }
+
+    $pdo->exec("DROP TEMPORARY TABLE IF EXISTS temp_eligible_properties");
+
+    return $rows_inserted;
+}
+
+/**
+ * Generate all missing arrears for a single property from its acceptance date to the current month.
+ *
+ * Used when manually adding a property with a buyers_acceptance_date already set.
+ * Applies billing mode, pro-rating, and advance-credit auto-pay.
+ *
+ * @param PDO $pdo
+ * @param int $property_id
+ * @return array{generated: int, total_amount: string, months: list<array{month: int, year: int, amount: string}>}
+ */
+function generate_arrears_for_single_property(PDO $pdo, int $property_id): array {
+    $stmt = $pdo->prepare(
+        "SELECT id, lot_area, buyers_acceptance_date, consolidated_with_id, model
+         FROM properties WHERE id = ? LIMIT 1"
+    );
+    $stmt->execute([$property_id]);
+    $prop = $stmt->fetch(\PDO::FETCH_ASSOC);
+    if (!$prop) {
+        return ['generated' => 0, 'total_amount' => '0.00', 'months' => []];
+    }
+
+    $bad = $prop['buyers_acceptance_date'] ?? '';
+    if (empty($bad) || $bad === '0000-00-00') {
+        return ['generated' => 0, 'total_amount' => '0.00', 'months' => []];
+    }
+    // Skip consolidated secondary lots
+    if (!empty($prop['consolidated_with_id']) && (int)$prop['consolidated_with_id'] > 0) {
+        return ['generated' => 0, 'total_amount' => '0.00', 'months' => []];
+    }
+    if (stripos($prop['model'] ?? '', 'CONSOLIDATED') !== false) {
+        return ['generated' => 0, 'total_amount' => '0.00', 'months' => []];
+    }
+
+    $billing_mode     = get_setting($pdo, 'dues_billing_mode') ?: 'per_sqm';
+    $pesos_per_sqm    = (float)get_setting($pdo, 'pesos_per_sqm');
+    $flat_rate_amount = (float)get_setting($pdo, 'flat_rate_amount');
+    $is_flat          = ($billing_mode === 'flat_rate');
+    $prorate_enabled  = get_setting($pdo, 'prorate_first_month') === '1';
+    $lot_area         = (float)($prop['lot_area'] ?? 0);
+
+    if (!$is_flat && $lot_area <= 0) {
+        return ['generated' => 0, 'total_amount' => '0.00', 'months' => []];
+    }
+
+    $full_amount = $is_flat
+        ? number_format($flat_rate_amount, 2, '.', '')
+        : bcmul(number_format($lot_area, 2, '.', ''), number_format($pesos_per_sqm, 2, '.', ''), 2);
+
+    $acceptance_date = new \DateTime($bad);
+    $start_month     = (int)$acceptance_date->format('n');
+    $start_year      = (int)$acceptance_date->format('Y');
+    $acceptance_day  = (int)$acceptance_date->format('j');
+
+    $now        = new \DateTime();
+    $end_month  = (int)$now->format('n');
+    $end_year   = (int)$now->format('Y');
+
+    // Check HOA start boundary
+    $policy = get_billing_policy_settings($pdo);
+    $hoa_start_ym = ($policy['hoa_start_year'] * 100) + $policy['hoa_start_month'];
+
+    $chk_stmt = $pdo->prepare("SELECT COUNT(*) FROM arrears WHERE property_id = ? AND month = ? AND year = ?");
+    $ins_stmt = $pdo->prepare(
+        "INSERT INTO arrears (property_id, month, year, amount, status, type, notes) VALUES (?, ?, ?, ?, 'unpaid', 'dues', ?)"
+    );
+
+    $generated    = 0;
+    $total_amount = '0.00';
+    $months       = [];
+    $m            = $start_month;
+    $y            = $start_year;
+
+    while ($y < $end_year || ($y === $end_year && $m <= $end_month)) {
+        $target_ym = ($y * 100) + $m;
+        if ($target_ym < $hoa_start_ym) {
+            // Advance to next month
+            $m++;
+            if ($m > 12) { $m = 1; $y++; }
+            continue;
+        }
+
+        $chk_stmt->execute([$property_id, $m, $y]);
+        if ((int)$chk_stmt->fetchColumn() > 0) {
+            $m++;
+            if ($m > 12) { $m = 1; $y++; }
+            continue;
+        }
+
+        $amount = $full_amount;
+        $notes  = null;
+
+        // Pro-rate the acceptance month if enabled and acceptance day > 1
+        if ($prorate_enabled && $m === $start_month && $y === $start_year && $acceptance_day > 1) {
+            $days_in_month   = (int)date('t', mktime(0, 0, 0, $m, 1, $y));
+            $remaining_days  = $days_in_month - $acceptance_day + 1;
+            $amount          = bcdiv(bcmul($full_amount, (string)$remaining_days, 4), (string)$days_in_month, 2);
+            $notes           = "Pro-rated: {$remaining_days}/{$days_in_month} days";
+        }
+
+        $ins_stmt->execute([$property_id, $m, $y, $amount, $notes]);
+        $generated++;
+        $total_amount = bcadd($total_amount, $amount, 2);
+        $months[]     = ['month' => $m, 'year' => $y, 'amount' => $amount];
+
+        $m++;
+        if ($m > 12) { $m = 1; $y++; }
+    }
+
+    return ['generated' => $generated, 'total_amount' => $total_amount, 'months' => $months];
+}
+
+/**
+ * Preview arrears that would be generated for a property based on lot area and acceptance date.
+ *
+ * Does NOT insert anything — read-only preview for the Add Property form.
+ *
+ * @return array{month_count: int, total_amount: string, monthly_amount: string, first_month_amount: string|null}
+ */
+function preview_arrears_for_property(PDO $pdo, float $lot_area, string $acceptance_date): array {
+    $result = ['month_count' => 0, 'total_amount' => '0.00', 'monthly_amount' => '0.00', 'first_month_amount' => null];
+
+    if (empty($acceptance_date) || $acceptance_date === '0000-00-00') {
+        return $result;
+    }
+
+    $billing_mode     = get_setting($pdo, 'dues_billing_mode') ?: 'per_sqm';
+    $pesos_per_sqm    = (float)get_setting($pdo, 'pesos_per_sqm');
+    $flat_rate_amount = (float)get_setting($pdo, 'flat_rate_amount');
+    $is_flat          = ($billing_mode === 'flat_rate');
+    $prorate_enabled  = get_setting($pdo, 'prorate_first_month') === '1';
+
+    if (!$is_flat && $lot_area <= 0) {
+        return $result;
+    }
+
+    $monthly = $is_flat
+        ? number_format($flat_rate_amount, 2, '.', '')
+        : bcmul(number_format($lot_area, 2, '.', ''), number_format($pesos_per_sqm, 2, '.', ''), 2);
+
+    $result['monthly_amount'] = $monthly;
+
+    $dt = new \DateTime($acceptance_date);
+    $start_month    = (int)$dt->format('n');
+    $start_year     = (int)$dt->format('Y');
+    $acceptance_day = (int)$dt->format('j');
+
+    $now       = new \DateTime();
+    $end_month = (int)$now->format('n');
+    $end_year  = (int)$now->format('Y');
+
+    $policy       = get_billing_policy_settings($pdo);
+    $hoa_start_ym = ($policy['hoa_start_year'] * 100) + $policy['hoa_start_month'];
+
+    $total = '0.00';
+    $count = 0;
+    $first_amount = null;
+    $m = $start_month;
+    $y = $start_year;
+
+    while ($y < $end_year || ($y === $end_year && $m <= $end_month)) {
+        $target_ym = ($y * 100) + $m;
+        if ($target_ym < $hoa_start_ym) {
+            $m++;
+            if ($m > 12) { $m = 1; $y++; }
+            continue;
+        }
+
+        $amount = $monthly;
+        if ($prorate_enabled && $m === $start_month && $y === $start_year && $acceptance_day > 1) {
+            $days_in_month  = (int)date('t', mktime(0, 0, 0, $m, 1, $y));
+            $remaining_days = $days_in_month - $acceptance_day + 1;
+            $amount         = bcdiv(bcmul($monthly, (string)$remaining_days, 4), (string)$days_in_month, 2);
+        }
+
+        if ($count === 0) {
+            $first_amount = $amount;
+        }
+
+        $total = bcadd($total, $amount, 2);
+        $count++;
+
+        $m++;
+        if ($m > 12) { $m = 1; $y++; }
+    }
+
+    $result['month_count']        = $count;
+    $result['total_amount']       = $total;
+    $result['first_month_amount'] = $first_amount;
+
+    return $result;
+}
+
+/**
+ * Create/update the MySQL event that generates arrears daily at the cutoff time.
+ *
+ * @return bool  True on success, false if DB user lacks EVENT privilege
+ */
+function apply_arrears_event(PDO $pdo): bool {
+    try {
+        $cutoff_time = get_setting($pdo, 'soa_cutoff_time') ?: '00:00';
+        if (!preg_match('/^\d{1,2}:\d{2}$/', $cutoff_time)) {
+            $cutoff_time = '00:00';
+        }
+        [$eh, $em] = array_map('intval', explode(':', $cutoff_time));
+
+        $next = new \DateTime('today');
+        $next->setTime($eh, $em, 0);
+        if ($next <= new \DateTime()) {
+            $next->modify('+1 day');
+        }
+        $starts = $next->format('Y-m-d H:i:s');
+
+        $event_sql = "
+            CREATE EVENT IF NOT EXISTS `generate_monthly_arrears_event`
+              ON SCHEDULE EVERY 1 DAY STARTS '{$starts}'
+              ON COMPLETION PRESERVE ENABLE
+            DO
+            main_block: BEGIN
+                DECLARE v_pesos_per_sqm   DECIMAL(10,2);
+                DECLARE v_flat_rate_amount DECIMAL(10,2);
+                DECLARE v_billing_mode     VARCHAR(20);
+                DECLARE v_current_date     DATE;
+                DECLARE v_cutoff_day       INT;
+                DECLARE v_bill_month       INT;
+                DECLARE v_bill_year        INT;
+                DECLARE v_hoa_start_month  INT;
+                DECLARE v_hoa_start_year   INT;
+
+                SET v_current_date = CURDATE();
+
+                SELECT CAST(setting_value AS UNSIGNED) INTO v_cutoff_day
+                  FROM settings WHERE setting_key = 'soa_cutoff_day';
+                IF v_cutoff_day IS NULL OR v_cutoff_day < 1 OR v_cutoff_day > 31 THEN
+                    SET v_cutoff_day = 17;
+                END IF;
+
+                IF DAY(v_current_date) <> LEAST(v_cutoff_day, DAY(LAST_DAY(v_current_date))) THEN
+                    LEAVE main_block;
+                END IF;
+
+                SET v_bill_month = MONTH(DATE_SUB(v_current_date, INTERVAL 1 MONTH));
+                SET v_bill_year  = YEAR(DATE_SUB(v_current_date, INTERVAL 1 MONTH));
+
+                                SELECT CAST(setting_value AS UNSIGNED) INTO v_hoa_start_month
+                                    FROM settings WHERE setting_key = 'hoa_billing_start_month';
+                                SELECT CAST(setting_value AS UNSIGNED) INTO v_hoa_start_year
+                                    FROM settings WHERE setting_key = 'hoa_billing_start_year';
+                                IF v_hoa_start_month IS NULL OR v_hoa_start_month < 1 OR v_hoa_start_month > 12 THEN
+                                        SET v_hoa_start_month = 1;
+                                END IF;
+                                IF v_hoa_start_year IS NULL OR v_hoa_start_year < 2000 OR v_hoa_start_year > 2100 THEN
+                                        SET v_hoa_start_year = 2000;
+                                END IF;
+
+                                IF (v_bill_year * 100 + v_bill_month) < (v_hoa_start_year * 100 + v_hoa_start_month) THEN
+                                        LEAVE main_block;
+                                END IF;
+
+                SELECT COALESCE(setting_value, 'per_sqm') INTO v_billing_mode
+                  FROM settings WHERE setting_key = 'dues_billing_mode';
+                IF v_billing_mode IS NULL THEN SET v_billing_mode = 'per_sqm'; END IF;
+
+                SELECT CAST(setting_value AS DECIMAL(10,2)) INTO v_pesos_per_sqm
+                  FROM settings WHERE setting_key = 'pesos_per_sqm';
+                SELECT CAST(setting_value AS DECIMAL(10,2)) INTO v_flat_rate_amount
+                  FROM settings WHERE setting_key = 'flat_rate_amount';
+
+                CREATE TEMPORARY TABLE IF NOT EXISTS temp_eligible_properties (
+                    property_id         INT PRIMARY KEY,
+                    lot_area            DECIMAL(10,2),
+                    current_net_balance DECIMAL(10,2)
+                );
+                TRUNCATE TABLE temp_eligible_properties;
+
+                INSERT INTO temp_eligible_properties (property_id, lot_area, current_net_balance)
+                SELECT p.id, p.lot_area,
+                    (COALESCE(SUM(a.amount), 0)
+                     - COALESCE(SUM(CASE WHEN pay.payment_type = 'monthly_dues'
+                                         THEN pay.amount ELSE 0 END), 0))
+                FROM properties p
+                LEFT JOIN arrears a   ON p.id = a.property_id AND a.status != 'voided'
+                LEFT JOIN payments pay ON p.id = pay.property_id
+                                      AND pay.payment_type = 'monthly_dues'
+                WHERE (p.model IS NULL OR p.model NOT LIKE '%CONSOLIDATED%')
+                  AND (p.consolidated_with_id IS NULL OR p.consolidated_with_id = 0)
+                  AND p.buyers_acceptance_date IS NOT NULL
+                  AND p.buyers_acceptance_date != '0000-00-00'
+                  AND p.buyers_acceptance_date <= LAST_DAY(CONCAT(v_bill_year, '-', LPAD(v_bill_month, 2, '0'), '-01'))
+                  AND (v_billing_mode = 'flat_rate' OR p.lot_area > 0)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM arrears ea
+                      WHERE ea.property_id = p.id
+                        AND ea.month = v_bill_month AND ea.year = v_bill_year
+                  )
+                GROUP BY p.id, p.lot_area;
+
+                IF v_billing_mode = 'flat_rate' THEN
+                    INSERT INTO arrears (property_id, month, year, amount, status)
+                    SELECT tep.property_id, v_bill_month, v_bill_year, v_flat_rate_amount,
+                        CASE WHEN tep.current_net_balance < 0
+                                  AND ABS(tep.current_net_balance) >= v_flat_rate_amount
+                             THEN 'paid' ELSE 'unpaid' END
+                    FROM temp_eligible_properties tep;
+                ELSE
+                    INSERT INTO arrears (property_id, month, year, amount, status)
+                    SELECT tep.property_id, v_bill_month, v_bill_year, tep.lot_area * v_pesos_per_sqm,
+                        CASE WHEN tep.current_net_balance < 0
+                                  AND ABS(tep.current_net_balance) >= (tep.lot_area * v_pesos_per_sqm)
+                             THEN 'paid' ELSE 'unpaid' END
+                    FROM temp_eligible_properties tep;
+                END IF;
+
+                DROP TEMPORARY TABLE IF EXISTS temp_eligible_properties;
+            END main_block
+        ";
+
+        try {
+            $pdo->exec("SET GLOBAL event_scheduler = ON");
+        } catch (\Throwable $ignore) {
+        }
+
+        $pdo->exec("DROP EVENT IF EXISTS `generate_monthly_arrears_event`");
+        $pdo->exec($event_sql);
+        return true;
+    } catch (\Throwable $e) {
+        error_log('apply_arrears_event failed: ' . $e->getMessage());
+        return false;
+    }
+}
+
+/**
+ * Auto-generate arrears for the billing month if not yet present.
+ *
+ * Called on every admin/superadmin page load. Completely replaces the
+ * old JS-based timing logic.
+ *
+ * @return array{generated: int, months: list<string>, skipped: bool}
+ */
+function auto_generate_arrears_if_needed(PDO $pdo, int $user_id): array {
+    $result = ['generated' => 0, 'months' => [], 'skipped' => true];
+
+    $cutoff_day = (int)(get_setting($pdo, 'soa_cutoff_day') ?: 17);
+    $today_day  = (int)date('j');
+
+    // Clamp cutoff to last day of month for short months
+    $last_day_of_month = (int)date('t');
+    $effective_cutoff  = min($cutoff_day, $last_day_of_month);
+
+    if ($today_day < $effective_cutoff) {
+        return $result;
+    }
+
+    // On the exact cutoff day, respect the configured time
+    if ($today_day === $effective_cutoff) {
+        $cutoff_time = get_setting($pdo, 'soa_cutoff_time') ?: '00:00';
+        if (preg_match('/^(\d{1,2}):(\d{2})$/', $cutoff_time, $tm)) {
+            $cutoff_minutes  = (int)$tm[1] * 60 + (int)$tm[2];
+            $current_minutes = (int)date('G') * 60 + (int)date('i');
+            if ($current_minutes < $cutoff_minutes) {
+                return $result;
+            }
+        }
+    }
+
+    // Billing month = previous calendar month
+    $billing       = new \DateTime('first day of last month');
+    $billing_month = (int)$billing->format('n');
+    $billing_year  = (int)$billing->format('Y');
+
+    // Check if billing month already has arrears
+    $chk = $pdo->prepare(
+        "SELECT COUNT(*) FROM arrears
+         WHERE month = ? AND year = ?
+           AND LOWER(COALESCE(status,''))
+               NOT IN ('void','voided','cancelled','canceled','waived','writeoff')"
+    );
+    $chk->execute([$billing_month, $billing_year]);
+
+    if ((int)$chk->fetchColumn() > 0) {
+        return $result;
+    }
+
+    $count       = generate_monthly_arrears($pdo, $billing_month, $billing_year);
+    $month_label = \DateTime::createFromFormat('!m', (string)$billing_month)->format('F')
+                 . ' ' . $billing_year;
+
+    if ($count > 0) {
+        $pdo->prepare(
+            "INSERT INTO system_log (log_key, log_value, created_at) VALUES ('last_arrears_generation', NOW(), NOW())"
+        )->execute();
+        log_action($pdo, $user_id, 'ARREARS_GENERATE',
+            "Auto-generated arrears on login for: {$month_label}. Properties: {$count}");
+
+        $result['generated'] = $count;
+        $result['months']    = [$month_label];
+        $result['skipped']   = false;
+    }
+
+    return $result;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PENALTY ENGINE
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Read penalty-related settings with safe defaults.
+ *
+ * @return array{enabled:bool, type:string, rate:string, grace_days:int, cap_pct:string, trigger_day:int, compounding:string}
+ */
+function get_penalty_settings(PDO $pdo): array {
+    $enabled     = get_setting($pdo, 'penalty_enabled') === '1';
+    $type        = get_setting($pdo, 'penalty_type') ?: 'percentage';
+    $rate        = get_setting($pdo, 'penalty_rate') ?: '2.00';
+    $grace_days  = (int)(get_setting($pdo, 'penalty_grace_days') ?: 30);
+    $cap_pct     = get_setting($pdo, 'penalty_cap_pct') ?: '0';
+    $trigger_day = (int)(get_setting($pdo, 'penalty_trigger_day') ?: 1);
+    $compounding = get_setting($pdo, 'penalty_compounding') ?: 'simple';
+
+    if (!is_numeric($rate) || bccomp($rate, '0', 2) < 0) {
+        $rate = '2.00';
+    }
+    if (!is_numeric($cap_pct) || bccomp($cap_pct, '0', 2) < 0) {
+        $cap_pct = '0';
+    }
+    if ($grace_days < 0) {
+        $grace_days = 0;
+    }
+    if ($trigger_day < 1 || $trigger_day > 28) {
+        $trigger_day = 1;
+    }
+    if (!in_array($type, ['percentage', 'fixed'], true)) {
+        $type = 'percentage';
+    }
+    if (!in_array($compounding, ['simple', 'compound'], true)) {
+        $compounding = 'simple';
+    }
+
+    return [
+        'enabled'     => $enabled,
+        'type'        => $type,
+        'rate'        => $rate,
+        'grace_days'  => $grace_days,
+        'cap_pct'     => $cap_pct,
+        'trigger_day' => $trigger_day,
+        'compounding' => $compounding,
+    ];
+}
+
+/**
+ * Generate penalty arrear rows for all overdue unpaid dues.
+ *
+ * Runs monthly (on penalty_trigger_day). For each unpaid dues arrear that
+ * has exceeded the grace period, inserts a penalty arrear row with
+ * type='penalty' and source_arrear_id pointing to the original dues.
+ *
+ * Penalty is calculated as:
+ * - Simple:   rate % of original dues amount (or fixed amount)
+ * - Compound: rate % of (original dues + sum of existing unpaid penalties)
+ *
+ * Capped at penalty_cap_pct % of the original dues (0 = no cap).
+ *
+ * @param PDO $pdo
+ * @param int $target_month Month to generate penalties for (current month)
+ * @param int $target_year  Year to generate penalties for (current year)
+ * @return int Number of penalty rows inserted
+ */
+function generate_penalty_arrears(PDO $pdo, int $target_month, int $target_year): int {
+    $ps = get_penalty_settings($pdo);
+    if (!$ps['enabled']) {
+        return 0;
+    }
+
+    $rate        = $ps['rate'];
+    $type        = $ps['type'];
+    $grace_days  = $ps['grace_days'];
+    $cap_pct     = $ps['cap_pct'];
+    $compounding = $ps['compounding'];
+
+    // Find all unpaid dues arrears that have exceeded the grace period
+    // and don't already have a penalty for this target month/year.
+    //
+    // Grace period: arrear billing date + grace_days < today.
+    // We approximate the billing date as the last day of the arrear's month/year.
+    $stmt = $pdo->prepare("
+        SELECT a.id, a.property_id, a.amount, a.month, a.year
+        FROM arrears a
+        WHERE a.type = 'dues'
+          AND a.status = 'unpaid'
+          AND DATEDIFF(CURDATE(), LAST_DAY(CONCAT(a.year, '-', LPAD(a.month, 2, '0'), '-01'))) > ?
+          AND NOT EXISTS (
+              SELECT 1 FROM arrears p
+              WHERE p.source_arrear_id = a.id
+                AND p.type = 'penalty'
+                AND p.month = ?
+                AND p.year = ?
+          )
+        ORDER BY a.year ASC, a.month ASC
+    ");
+    $stmt->execute([$grace_days, $target_month, $target_year]);
+    $qualifying = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+
+    if (empty($qualifying)) {
+        return 0;
+    }
+
+    // For compound mode, pre-fetch existing penalty totals per source arrear
+    $existing_penalties = [];
+    if ($compounding === 'compound') {
+        $source_ids = array_column($qualifying, 'id');
+        $placeholders = implode(',', array_fill(0, count($source_ids), '?'));
+        $ep_stmt = $pdo->prepare("
+            SELECT source_arrear_id, COALESCE(SUM(amount), 0) AS total_penalties
+            FROM arrears
+            WHERE type = 'penalty'
+              AND status = 'unpaid'
+              AND source_arrear_id IN ({$placeholders})
+            GROUP BY source_arrear_id
+        ");
+        $ep_stmt->execute($source_ids);
+        foreach ($ep_stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $existing_penalties[(int)$row['source_arrear_id']] = $row['total_penalties'];
+        }
+    }
+
+    // Also pre-fetch total penalties (paid + unpaid) for cap calculation
+    $total_penalties_all = [];
+    if (bccomp($cap_pct, '0', 2) > 0) {
+        $source_ids = array_column($qualifying, 'id');
+        $placeholders = implode(',', array_fill(0, count($source_ids), '?'));
+        $tp_stmt = $pdo->prepare("
+            SELECT source_arrear_id, COALESCE(SUM(amount), 0) AS total_penalties
+            FROM arrears
+            WHERE type = 'penalty'
+              AND source_arrear_id IN ({$placeholders})
+            GROUP BY source_arrear_id
+        ");
+        $tp_stmt->execute($source_ids);
+        foreach ($tp_stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $total_penalties_all[(int)$row['source_arrear_id']] = $row['total_penalties'];
+        }
+    }
+
+    $insert_stmt = $pdo->prepare("
+        INSERT IGNORE INTO arrears (type, property_id, month, year, amount, status, source_arrear_id, notes)
+        VALUES ('penalty', ?, ?, ?, ?, 'unpaid', ?, ?)
+    ");
+
+    $count = 0;
+    $pdo->beginTransaction();
+    try {
+        foreach ($qualifying as $arrear) {
+            $arrear_id      = (int)$arrear['id'];
+            $property_id    = (int)$arrear['property_id'];
+            $original_amount = $arrear['amount'];
+
+            // Calculate penalty amount
+            if ($type === 'fixed') {
+                $penalty_amount = $rate;
+            } elseif ($compounding === 'compound') {
+                // Compound: rate % of (original + existing unpaid penalties)
+                $existing = $existing_penalties[$arrear_id] ?? '0.00';
+                $base = bcadd($original_amount, $existing, 2);
+                $penalty_amount = bcdiv(bcmul($base, $rate, 4), '100', 2);
+            } else {
+                // Simple: rate % of original amount
+                $penalty_amount = bcdiv(bcmul($original_amount, $rate, 4), '100', 2);
+            }
+
+            // Apply cap if configured
+            if (bccomp($cap_pct, '0', 2) > 0) {
+                $max_total = bcdiv(bcmul($original_amount, $cap_pct, 4), '100', 2);
+                $already_penalized = $total_penalties_all[$arrear_id] ?? '0.00';
+                $remaining_cap = bcsub($max_total, $already_penalized, 2);
+
+                if (bccomp($remaining_cap, '0', 2) <= 0) {
+                    // Already at cap — skip this arrear
+                    continue;
+                }
+                if (bccomp($penalty_amount, $remaining_cap, 2) > 0) {
+                    $penalty_amount = $remaining_cap;
+                }
+            }
+
+            // Don't insert zero or negative penalties
+            if (bccomp($penalty_amount, '0.01', 2) < 0) {
+                continue;
+            }
+
+            $arrear_label = date('F Y', mktime(0, 0, 0, (int)$arrear['month'], 1, (int)$arrear['year']));
+            $note = "Late penalty for {$arrear_label} dues";
+
+            $insert_stmt->execute([
+                $property_id,
+                $target_month,
+                $target_year,
+                $penalty_amount,
+                $arrear_id,
+                $note,
+            ]);
+            $count++;
+        }
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('generate_penalty_arrears failed: ' . $e->getMessage());
+        return 0;
+    }
+
+    return $count;
+}
+
+/**
+ * Auto-generate penalty arrears if today is the penalty trigger day.
+ *
+ * Called from auto_check_arrears API after arrears generation.
+ *
+ * @return array{generated: int, skipped: bool}
+ */
+function auto_generate_penalties_if_needed(PDO $pdo, int $user_id): array {
+    $result = ['generated' => 0, 'skipped' => true];
+
+    $ps = get_penalty_settings($pdo);
+    if (!$ps['enabled']) {
+        return $result;
+    }
+
+    $today_day = (int)date('j');
+    if ($today_day !== $ps['trigger_day']) {
+        return $result;
+    }
+
+    // Check if already run this month
+    $now_month = (int)date('n');
+    $now_year  = (int)date('Y');
+
+    $chk = $pdo->prepare(
+        "SELECT COUNT(*) FROM arrears
+         WHERE type = 'penalty' AND month = ? AND year = ?"
+    );
+    $chk->execute([$now_month, $now_year]);
+    if ((int)$chk->fetchColumn() > 0) {
+        return $result;
+    }
+
+    $count = generate_penalty_arrears($pdo, $now_month, $now_year);
+
+    if ($count > 0) {
+        $month_label = date('F Y');
+        log_action($pdo, $user_id, 'PENALTY_GENERATE',
+            "Auto-generated {$count} penalty arrears for {$month_label}.");
+        $result['generated'] = $count;
+        $result['skipped']   = false;
+    }
+
+    return $result;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DELINQUENCY STANDING
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Resolve billing-policy settings with safe defaults.
+ *
+ * @return array{hoa_start_month:int, hoa_start_year:int, delinquency_threshold:int, membership_affects_standing:bool}
+ */
+function get_billing_policy_settings(PDO $pdo): array {
+    $hoa_start_month = (int)(get_setting($pdo, 'hoa_billing_start_month') ?: 1);
+    $hoa_start_year = (int)(get_setting($pdo, 'hoa_billing_start_year') ?: 2000);
+    $delinquency_threshold = (int)(get_setting($pdo, 'delinquency_unpaid_months_threshold') ?: 4);
+    $membership_affects = get_setting($pdo, 'membership_fee_affects_standing') === '1';
+
+    if ($hoa_start_month < 1 || $hoa_start_month > 12) {
+        $hoa_start_month = 1;
+    }
+    if ($hoa_start_year < 2000 || $hoa_start_year > 2100) {
+        $hoa_start_year = 2000;
+    }
+    if ($delinquency_threshold < 1 || $delinquency_threshold > 24) {
+        $delinquency_threshold = 4;
+    }
+
+    return [
+        'hoa_start_month' => $hoa_start_month,
+        'hoa_start_year' => $hoa_start_year,
+        'delinquency_threshold' => $delinquency_threshold,
+        'membership_affects_standing' => $membership_affects,
+    ];
+}
+
+/**
+ * Calculate standing for ALL properties as of a specific date.
+ *
+ * Point-in-time calculation:
+ *  1. Arrears billed up to that date (month/year <= date)
+ *  2. Dues payments made on or before that date
+ *  3. Walk arrears FIFO: allocate payments oldest-first, count remaining unpaid
+ *  4. Delinquent rule: unpaid_months >= 4 AND outstanding_balance > 0.01
+ *
+ * @return array<int, array<string, mixed>>
+ */
+function calculate_standing_as_of(PDO $pdo, string $date): array {
+    $dt           = new \DateTime($date);
+    $as_of_year   = (int)$dt->format('Y');
+    $as_of_month  = (int)$dt->format('n');
+    $as_of_ym     = ($as_of_year * 100) + $as_of_month;
+    $policy       = get_billing_policy_settings($pdo);
+    $hoa_start_ym = ($policy['hoa_start_year'] * 100) + $policy['hoa_start_month'];
+
+    // All non-consolidated properties
+    $props = $pdo->query("
+        SELECT p.id, p.block, p.lot, p.buyers_acceptance_date, p.membership_fee_paid,
+               o.first_name, o.last_name
+        FROM properties p
+        LEFT JOIN owners o ON p.owner_id = o.id
+        WHERE (p.model IS NULL OR p.model NOT LIKE '%CONSOLIDATED%')
+          AND p.consolidated_with_id IS NULL
+        ORDER BY CAST(p.block AS UNSIGNED), CAST(p.lot AS UNSIGNED)
+    ")->fetchAll(PDO::FETCH_ASSOC);
+
+    // All non-voided arrears billed up to the date
+    $arrears_stmt = $pdo->prepare("
+        SELECT property_id, month, year, amount, type
+        FROM arrears
+        WHERE status != 'voided'
+                    AND (year > ? OR (year = ? AND month >= ?))
+          AND (year < ? OR (year = ? AND month <= ?))
+        ORDER BY property_id, year, month
+    ");
+        $arrears_stmt->execute([
+                $policy['hoa_start_year'], $policy['hoa_start_year'], $policy['hoa_start_month'],
+                $as_of_year, $as_of_year, $as_of_month,
+        ]);
+
+    $arrears_by_prop = [];
+    foreach ($arrears_stmt->fetchAll(PDO::FETCH_ASSOC) as $a) {
+        $arrears_by_prop[(int)$a['property_id']][] = $a;
+    }
+
+    // All dues payments made on or before the date
+    $pay_stmt = $pdo->prepare("
+        SELECT property_id, SUM(amount) as total_paid
+        FROM payments
+        WHERE LOWER(payment_type) IN ('monthly_dues','monthly dues')
+          AND payment_date <= ?
+        GROUP BY property_id
+    ");
+    $pay_stmt->execute([$date]);
+
+    $payments_by_prop = [];
+    foreach ($pay_stmt->fetchAll(PDO::FETCH_ASSOC) as $p) {
+        $payments_by_prop[(int)$p['property_id']] = (float)$p['total_paid'];
+    }
+
+    // Active payment terms
+    $terms_map = [];
+    foreach ($pdo->query("SELECT property_id FROM payment_terms WHERE status = 'active'")->fetchAll(PDO::FETCH_ASSOC) as $t) {
+        $terms_map[(int)$t['property_id']] = true;
+    }
+    $pt_good_standing = get_setting($pdo, 'payment_terms_good_standing') === '1';
+
+    $results = [];
+    foreach ($props as $prop) {
+        $pid   = (int)$prop['id'];
+        $is_na = empty($prop['buyers_acceptance_date'])
+              || $prop['buyers_acceptance_date'] === '0000-00-00';
+
+        if (!$is_na && $as_of_ym < $hoa_start_ym) {
+            $is_na = true;
+        }
+
+        $prop_arrears  = $arrears_by_prop[$pid] ?? [];
+        $total_charges = 0.0;
+        foreach ($prop_arrears as $a) {
+            $total_charges += (float)$a['amount'];
+        }
+
+        $total_paid = $payments_by_prop[$pid] ?? 0.0;
+        $balance    = round($total_charges - $total_paid, 2);
+        if ($balance < 0) {
+            $balance = 0.0;
+        }
+
+        // Walk FIFO to count unpaid months (only dues, not penalties)
+        $remaining     = $total_paid;
+        $unpaid_months = 0;
+        foreach ($prop_arrears as $a) {
+            $amt = (float)$a['amount'];
+            if ($remaining >= $amt) {
+                $remaining -= $amt;
+            } else {
+                if (($a['type'] ?? 'dues') === 'dues') {
+                    $unpaid_months++;
+                }
+            }
+        }
+
+        $is_membership_unpaid = $policy['membership_affects_standing']
+                     && (empty($prop['membership_fee_paid']) || (int)$prop['membership_fee_paid'] === 0);
+
+        // Canonical delinquency rule: unpaid_months >= configured threshold AND balance > 0.01
+        $is_delinquent = !$is_na
+                  && (($unpaid_months >= $policy['delinquency_threshold'] && $balance > 0.01) || $is_membership_unpaid);
+
+        $has_terms  = isset($terms_map[$pid]);
+        $is_on_terms = $is_delinquent && $has_terms;
+        if ($is_on_terms && $pt_good_standing) {
+            $is_delinquent = false;
+        }
+
+        if ($is_na) {
+            $standing = 'na';
+        } elseif ($is_on_terms) {
+            $standing = 'on_terms';
+        } elseif ($is_delinquent) {
+            $standing = 'delinquent';
+        } else {
+            $standing = 'good_standing';
+        }
+
+        $owner_name = trim(($prop['last_name'] ?? '') . ', ' . ($prop['first_name'] ?? ''));
+
+        $results[] = [
+            'property_id'         => $pid,
+            'block'               => $prop['block'],
+            'lot'                 => $prop['lot'],
+            'owner_name'          => $owner_name,
+            'unpaid_months'       => $unpaid_months,
+            'total_arrears'       => $balance,
+            'standing'            => $standing,
+            'membership_fee_paid' => $is_membership_unpaid ? 0 : 1,
+            'has_payment_terms'   => $has_terms ? 1 : 0,
+        ];
+    }
+
+    return $results;
+}
+
+/**
+ * Calculate delinquency standing trend over N months.
+ *
+ * @return array<int, array{label: string, month: int, year: int, delinquent: int,
+ *                          good_standing: int, on_terms: int, na: int, billable: int}>
+ */
+function calculate_standing_trend(PDO $pdo, int $months = 12, ?string $end_date = null): array {
+    $end_date = $end_date ?? date('Y-m-d');
+    $end_dt   = new \DateTime($end_date);
+    $policy   = get_billing_policy_settings($pdo);
+    $hoa_start_ym = ($policy['hoa_start_year'] * 100) + $policy['hoa_start_month'];
+
+    // Build month list (last day of each)
+    $month_list = [];
+    $dt = clone $end_dt;
+    $dt->modify('last day of this month');
+    for ($i = 0; $i < $months; $i++) {
+        $month_list[] = [
+            'label'    => $dt->format('M Y'),
+            'year'     => (int)$dt->format('Y'),
+            'month'    => (int)$dt->format('n'),
+            'end_date' => $dt->format('Y-m-d'),
+        ];
+        $dt->modify('first day of this month');
+        $dt->modify('-1 day');
+    }
+    $month_list = array_reverse($month_list);
+
+    // Load properties
+    $props = $pdo->query("
+        SELECT p.id, p.buyers_acceptance_date, p.membership_fee_paid
+        FROM properties p
+        WHERE (p.model IS NULL OR p.model NOT LIKE '%CONSOLIDATED%')
+          AND p.consolidated_with_id IS NULL
+    ")->fetchAll(PDO::FETCH_ASSOC);
+
+    // Load arrears
+    $arrears_by_prop = [];
+    foreach ($pdo->query("
+        SELECT property_id, month, year, amount
+        FROM arrears
+        WHERE status != 'voided'
+          AND (year > {$policy['hoa_start_year']} OR (year = {$policy['hoa_start_year']} AND month >= {$policy['hoa_start_month']}))
+        ORDER BY property_id, year, month
+    ")->fetchAll(PDO::FETCH_ASSOC) as $a) {
+        $arrears_by_prop[(int)$a['property_id']][] = $a;
+    }
+
+    // Load payments with dates
+    $payments_by_prop = [];
+    foreach ($pdo->query("
+        SELECT property_id, amount, payment_date
+        FROM payments
+        WHERE LOWER(payment_type) IN ('monthly_dues','monthly dues')
+        ORDER BY property_id, payment_date
+    ")->fetchAll(PDO::FETCH_ASSOC) as $p) {
+        $payments_by_prop[(int)$p['property_id']][] = $p;
+    }
+
+    // Payment terms
+    $terms_map = [];
+    foreach ($pdo->query("SELECT property_id FROM payment_terms WHERE status = 'active'")->fetchAll(PDO::FETCH_ASSOC) as $t) {
+        $terms_map[(int)$t['property_id']] = true;
+    }
+    $pt_good_standing = get_setting($pdo, 'payment_terms_good_standing') === '1';
+
+    $results = [];
+    foreach ($month_list as $m) {
+        $as_of_year   = $m['year'];
+        $as_of_month  = $m['month'];
+        $end_date_str = $m['end_date'];
+
+        $counts = [
+            'delinquent'   => 0,
+            'good_standing' => 0,
+            'on_terms'     => 0,
+            'na'           => 0,
+            'billable'     => 0,
+        ];
+
+        foreach ($props as $prop) {
+            $pid        = (int)$prop['id'];
+            $acceptance = $prop['buyers_acceptance_date'] ?? '';
+            $is_na      = empty($acceptance) || $acceptance === '0000-00-00';
+            $as_of_ym   = ($as_of_year * 100) + $as_of_month;
+
+            if (!$is_na && $as_of_ym < $hoa_start_ym) {
+                $is_na = true;
+            }
+
+            if (!$is_na && $acceptance > $end_date_str) {
+                $is_na = true;
+            }
+
+            if ($is_na) {
+                $counts['na']++;
+                continue;
+            }
+            $counts['billable']++;
+
+            // Filter arrears up to this month
+            $prop_arrears  = $arrears_by_prop[$pid] ?? [];
+            $filtered      = [];
+            $total_charges = 0.0;
+            foreach ($prop_arrears as $a) {
+                if ((int)$a['year'] < $as_of_year
+                    || ((int)$a['year'] === $as_of_year && (int)$a['month'] <= $as_of_month)
+                ) {
+                    $filtered[]     = $a;
+                    $total_charges += (float)$a['amount'];
+                }
+            }
+
+            // Sum payments up to end of month
+            $total_paid = 0.0;
+            foreach ($payments_by_prop[$pid] ?? [] as $pay) {
+                if ($pay['payment_date'] <= $end_date_str) {
+                    $total_paid += (float)$pay['amount'];
+                }
+            }
+
+            $balance = round($total_charges - $total_paid, 2);
+            if ($balance < 0) {
+                $balance = 0.0;
+            }
+
+            // FIFO walk
+            $remaining     = $total_paid;
+            $unpaid_months = 0;
+            foreach ($filtered as $a) {
+                $amt = (float)$a['amount'];
+                if ($remaining >= $amt) {
+                    $remaining -= $amt;
+                } else {
+                    $unpaid_months++;
+                }
+            }
+
+            $is_membership_unpaid = $policy['membership_affects_standing']
+                                 && (empty($prop['membership_fee_paid']) || (int)$prop['membership_fee_paid'] === 0);
+            $is_delinquent = ($unpaid_months >= $policy['delinquency_threshold'] && $balance > 0.01)
+                          || $is_membership_unpaid;
+            $has_terms     = isset($terms_map[$pid]);
+            $is_on_terms   = $is_delinquent && $has_terms;
+            if ($is_on_terms && $pt_good_standing) {
+                $is_delinquent = false;
+            }
+
+            if ($is_on_terms) {
+                $counts['on_terms']++;
+            } elseif ($is_delinquent) {
+                $counts['delinquent']++;
+            } else {
+                $counts['good_standing']++;
+            }
+        }
+
+        $results[] = [
+            'label'         => $m['label'],
+            'month'         => $m['month'],
+            'year'          => $m['year'],
+            'delinquent'    => $counts['delinquent'],
+            'good_standing' => $counts['good_standing'],
+            'on_terms'      => $counts['on_terms'],
+            'na'            => $counts['na'],
+            'billable'      => $counts['billable'],
+        ];
+    }
+
+    return $results;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// FINANCIAL QUERY HELPERS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Total arrears charges for a property (excludes voided/cancelled/waived). */
+function get_total_arrears_charges(PDO $pdo, int $property_id): float {
+    $stmt = $pdo->prepare("
+        SELECT COALESCE(SUM(amount), 0)
+        FROM arrears
+        WHERE property_id = ?
+          AND COALESCE(LOWER(status),'')
+              NOT IN ('void','voided','cancelled','canceled','waived','writeoff')
+    ");
+    $stmt->execute([$property_id]);
+    return (float)$stmt->fetchColumn();
+}
+
+/** Total monthly dues payments for a property. */
+function get_total_monthly_dues_payments(PDO $pdo, int $property_id): float {
+    $stmt = $pdo->prepare("
+        SELECT COALESCE(SUM(amount), 0)
+        FROM payments
+        WHERE property_id = ?
+          AND LOWER(payment_type) IN ('monthly_dues','monthly dues')
+    ");
+    $stmt->execute([$property_id]);
+    return (float)$stmt->fetchColumn();
+}
+
+/** Arrears charges for a specific month/year period. */
+function get_arrears_for_period(PDO $pdo, int $property_id, int $month, int $year): float {
+    $stmt = $pdo->prepare("
+        SELECT COALESCE(SUM(amount), 0)
+        FROM arrears
+        WHERE property_id = ? AND month = ? AND year = ?
+          AND COALESCE(LOWER(status),'')
+              NOT IN ('void','voided','cancelled','canceled','waived','writeoff')
+    ");
+    $stmt->execute([$property_id, $month, $year]);
+    return (float)$stmt->fetchColumn();
+}
+
+/** Total arrears charges before a given date. */
+function get_charges_before_date(PDO $pdo, int $property_id, string $date_string): float {
+    $stmt = $pdo->prepare("
+        SELECT COALESCE(SUM(amount), 0)
+        FROM arrears
+        WHERE property_id = ?
+          AND COALESCE(LOWER(status),'')
+              NOT IN ('void','voided','cancelled','canceled','waived','writeoff')
+          AND STR_TO_DATE(CONCAT(year,'-',month,'-01'), '%Y-%m-%d') < ?
+    ");
+    $stmt->execute([$property_id, $date_string]);
+    return (float)$stmt->fetchColumn();
+}
+
+/** Total monthly dues payments before a given date. */
+function get_payments_before_date(PDO $pdo, int $property_id, string $date_string): float {
+    $stmt = $pdo->prepare("
+        SELECT COALESCE(SUM(amount), 0)
+        FROM payments
+        WHERE property_id = ?
+          AND LOWER(payment_type) IN ('monthly_dues','monthly dues')
+          AND payment_date < ?
+    ");
+    $stmt->execute([$property_id, $date_string]);
+    return (float)$stmt->fetchColumn();
+}
+
+/** Total monthly dues payments between two dates (inclusive). */
+function get_payments_between_dates(
+    PDO $pdo,
+    int $property_id,
+    string $start_date,
+    string $end_date
+): float {
+    $stmt = $pdo->prepare("
+        SELECT COALESCE(SUM(amount), 0)
+        FROM payments
+        WHERE property_id = ?
+          AND LOWER(payment_type) IN ('monthly_dues','monthly dues')
+          AND payment_date BETWEEN ? AND ?
+    ");
+    $stmt->execute([$property_id, $start_date, $end_date]);
+    return (float)$stmt->fetchColumn();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LOOKUP VALUES
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Return all active lookup values for a category, ordered by sort_order.
+ *
+ * Results are cached per-request via static variable.
+ *
+ * @return array<int, array{lookup_key: string, label: string, badge_color: string,
+ *                          icon: string, is_default: int, metadata: string}>
+ */
+function get_lookup_values(PDO $pdo, string $category): array {
+    static $cache = [];
+
+    if (isset($cache[$category])) {
+        return $cache[$category];
+    }
+
+    $stmt = $pdo->prepare(
+        "SELECT lookup_key, label, badge_color, icon, is_default, metadata
+         FROM lookup_values
+         WHERE category = ? AND is_active = 1
+         ORDER BY sort_order"
+    );
+    $stmt->execute([$category]);
+    $cache[$category] = $stmt->fetchAll();
+    return $cache[$category];
+}
+
+/**
+ * Return the default lookup_key for a category.
+ *
+ * Falls back to the first active row if no row is marked default.
+ */
+function get_lookup_default(PDO $pdo, string $category, string $fallback = ''): string {
+    $rows = get_lookup_values($pdo, $category);
+    foreach ($rows as $row) {
+        if ($row['is_default']) {
+            return $row['lookup_key'];
+        }
+    }
+    return $rows[0]['lookup_key'] ?? $fallback;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// RECEIPT HELPERS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Determine receipt type for a payment type.
+ * Construction bonds → AR (Acknowledgement Receipt); everything else → OR.
+ */
+function get_receipt_type_for_payment(string $payment_type): string {
+    return (stripos($payment_type, 'bond') !== false) ? 'AR' : 'OR';
+}
+
+/**
+ * Get the next suggested receipt number for a given type (OR or AR).
+ */
+function get_next_receipt_number(PDO $pdo, string $receipt_type = 'OR'): int {
+    $current_year = date('Y');
+    $stmt = $pdo->prepare("
+        SELECT MAX(CAST(or_number AS UNSIGNED)) as max_num
+        FROM payments
+        WHERE receipt_type = ?
+          AND YEAR(payment_date) = ?
+          AND or_number REGEXP '^[0-9]+$'
+    ");
+    $stmt->execute([$receipt_type, $current_year]);
+    return (int)$stmt->fetchColumn() + 1;
+}
+
+/**
+ * Get recent payments for a property (POS preview).
+ *
+ * @return array<int, array<string, mixed>>
+ */
+function get_recent_property_payments(PDO $pdo, int $property_id, int $limit = 5): array {
+    $limit = max(1, min($limit, 50));
+    $stmt = $pdo->prepare(
+        "SELECT p.id, p.payment_date, p.or_number, p.receipt_type, p.payment_type, p.amount,
+                CONCAT(u.first_name, ' ', u.last_name) as cashier_name
+         FROM payments p
+         LEFT JOIN users u ON p.processed_by_user_id = u.id
+         WHERE p.property_id = ?
+         ORDER BY p.payment_date DESC, p.id DESC
+         LIMIT ?"
+    );
+    $stmt->execute([$property_id, $limit]);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Recalculate arrears status for a property (e.g. after payment deletion).
+ *
+ * Resets all non-voided arrears to 'unpaid', then walks oldest-first
+ * applying total remaining dues payments to mark them 'paid'.
+ */
+function recalculate_property_arrears(PDO $pdo, int $property_id): void {
+    $reset = $pdo->prepare("
+        UPDATE arrears
+        SET status = 'unpaid', sync_status = 0, last_synced_at = NULL
+        WHERE property_id = ?
+          AND COALESCE(LOWER(status),'')
+              NOT IN ('void','voided','cancelled','canceled','waived','writeoff')
+    ");
+    $reset->execute([$property_id]);
+
+    $total_paid = get_total_monthly_dues_payments($pdo, $property_id);
+
+    $arrears_stmt = $pdo->prepare("
+        SELECT id, amount FROM arrears
+        WHERE property_id = ?
+          AND COALESCE(LOWER(status),'')
+              NOT IN ('void','voided','cancelled','canceled','waived','writeoff')
+        ORDER BY year ASC, month ASC
+    ");
+    $arrears_stmt->execute([$property_id]);
+
+    $remaining = $total_paid;
+    $update    = $pdo->prepare("UPDATE arrears SET status = 'paid' WHERE id = ?");
+
+    foreach ($arrears_stmt->fetchAll() as $arrear) {
+        $amt = (float)$arrear['amount'];
+        if ($remaining >= $amt) {
+            $remaining -= $amt;
+            $update->execute([$arrear['id']]);
+        }
+    }
+}

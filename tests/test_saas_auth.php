@@ -1,0 +1,719 @@
+<?php
+declare(strict_types=1);
+/**
+ * tests/test_saas_auth.php — Unit tests for SaaS registration, login,
+ * email verification, rate limiting, and provisioning edge cases.
+ *
+ * Run:  php tests/test_saas_auth.php
+ *
+ * Uses a dedicated test database (hoaph_saas_test_db) so production data is
+ * never touched. The test DB is created/torn down automatically.
+ */
+
+// ── Bootstrap ─────────────────────────────────────────────────────────────────
+error_reporting(E_ALL);
+set_error_handler(function (int $errno, string $errstr, string $errfile, int $errline): bool {
+    // Suppress http_response_code() "headers already sent" warnings in CLI
+    if (str_contains($errstr, 'http_response_code()') || str_contains($errstr, 'headers already sent')) {
+        return true;
+    }
+    // Suppress session_regenerate_id() warnings in CLI
+    if (str_contains($errstr, 'session_regenerate_id()') || str_contains($errstr, 'Cannot regenerate')) {
+        return true;
+    }
+    // Suppress setcookie() warnings in CLI (from logout)
+    if (str_contains($errstr, 'setcookie()')) {
+        return true;
+    }
+    throw new \ErrorException($errstr, 0, $errno, $errfile, $errline);
+});
+
+// Prevent session_start() / session_regenerate_id() from failing in CLI
+if (session_status() === PHP_SESSION_NONE) {
+    // Use a temp file-based session so handlers that touch $_SESSION work
+    ini_set('session.use_cookies', '0');
+    ini_set('session.use_only_cookies', '0');
+    ini_set('session.cache_limiter', '');
+    session_start();
+}
+
+// Fake REMOTE_ADDR for rate-limiting tests
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+
+require_once __DIR__ . '/../php/modules/saas_auth.php';
+
+// ── Configuration ─────────────────────────────────────────────────────────────
+$cfg       = require '/etc/hoaph-saas/config.php';
+$test_db   = 'hoaph_saas_test_db';
+$root_dsn  = sprintf('mysql:host=%s;charset=utf8mb4', $cfg['db_host'] ?? 'localhost');
+$root_user = $cfg['db_user'];
+$root_pass = $cfg['db_pass'];
+
+// ── Test harness ──────────────────────────────────────────────────────────────
+$tests_run    = 0;
+$tests_passed = 0;
+$tests_failed = 0;
+$failures     = [];
+
+function assert_eq($expected, $actual, string $label): void
+{
+    global $tests_run, $tests_passed, $tests_failed, $failures;
+    $tests_run++;
+    if ($expected === $actual) {
+        $tests_passed++;
+        echo "  ✓ $label\n";
+    } else {
+        $tests_failed++;
+        $msg = "  ✗ $label — expected " . var_export($expected, true) . ", got " . var_export($actual, true);
+        echo "$msg\n";
+        $failures[] = $msg;
+    }
+}
+
+function assert_true(bool $cond, string $label): void
+{
+    assert_eq(true, $cond, $label);
+}
+
+function assert_contains(string $needle, string $haystack, string $label): void
+{
+    global $tests_run, $tests_passed, $tests_failed, $failures;
+    $tests_run++;
+    if (str_contains($haystack, $needle)) {
+        $tests_passed++;
+        echo "  ✓ $label\n";
+    } else {
+        $tests_failed++;
+        $msg = "  ✗ $label — '$needle' not found in '$haystack'";
+        echo "$msg\n";
+        $failures[] = $msg;
+    }
+}
+
+// Suppress http_response_code() side effects in CLI; capture last code set
+$last_http_code = 200;
+if (!function_exists('http_response_code_orig')) {
+    // Override: http_response_code() is a built-in so we can't directly
+    // replace it. We'll capture via output buffering and reset after each test.
+}
+
+// ── Setup: create test database + tables ──────────────────────────────────────
+echo "=== SETUP: Creating test database $test_db ===\n";
+
+$root_pdo = new PDO($root_dsn, $root_user, $root_pass, [
+    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+]);
+$root_pdo->exec("DROP DATABASE IF EXISTS `$test_db`");
+$root_pdo->exec("CREATE DATABASE `$test_db` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+
+$pdo = new PDO(
+    sprintf('mysql:host=%s;dbname=%s;charset=utf8mb4', $cfg['db_host'] ?? 'localhost', $test_db),
+    $root_user, $root_pass,
+    [
+        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES   => false,
+    ]
+);
+
+// Create SaaS tables (same schema as production)
+$pdo->exec("
+CREATE TABLE saas_tenants (
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    hoa_name    VARCHAR(200)  NOT NULL,
+    slug        VARCHAR(100)  NOT NULL UNIQUE,
+    plan        ENUM('trial','basic','professional','enterprise') NOT NULL DEFAULT 'trial',
+    status      ENUM('pending_verification','pending_provisioning','active','suspended','cancelled')
+                NOT NULL DEFAULT 'pending_verification',
+    db_name     VARCHAR(100),
+    db_user     VARCHAR(100),
+    instance_url VARCHAR(500),
+    created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at  DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+");
+
+$pdo->exec("
+CREATE TABLE saas_users (
+    id                  INT AUTO_INCREMENT PRIMARY KEY,
+    tenant_id           INT NOT NULL,
+    full_name           VARCHAR(200) NOT NULL,
+    email               VARCHAR(255) NOT NULL UNIQUE,
+    password_hash       VARCHAR(255) NOT NULL,
+    role                ENUM('owner','admin') NOT NULL DEFAULT 'owner',
+    is_email_verified   TINYINT(1) DEFAULT 0,
+    email_verified_at   DATETIME,
+    last_login_at       DATETIME,
+    created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_tenant (tenant_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+");
+
+$pdo->exec("
+CREATE TABLE saas_email_verifications (
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    user_id     INT NOT NULL,
+    token_hash  CHAR(64) NOT NULL UNIQUE,
+    expires_at  DATETIME NOT NULL,
+    is_used     TINYINT(1) DEFAULT 0,
+    created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+");
+
+$pdo->exec("
+CREATE TABLE saas_login_attempts (
+    id            BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    ip_address    VARCHAR(45) NOT NULL,
+    email         VARCHAR(255) NOT NULL,
+    attempted_at  DATETIME NOT NULL,
+    INDEX idx_ip_time (ip_address, attempted_at),
+    INDEX idx_email_time (email, attempted_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+");
+
+echo "  Tables created.\n\n";
+
+// Helper: reset tables between test groups
+function reset_tables(PDO $pdo): void
+{
+    $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+    $pdo->exec('TRUNCATE TABLE saas_login_attempts');
+    $pdo->exec('TRUNCATE TABLE saas_email_verifications');
+    $pdo->exec('TRUNCATE TABLE saas_users');
+    $pdo->exec('TRUNCATE TABLE saas_tenants');
+    $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
+    // Reset session
+    $_SESSION = [];
+    $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+}
+
+// Helper: seed a verified user + active tenant for login tests
+function seed_verified_user(PDO $pdo, string $email = 'test@example.com', string $password = 'StrongPass123!'): array
+{
+    $hash = password_hash($password, PASSWORD_BCRYPT);
+    $pdo->exec("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES ('Test HOA', 'test-hoa', 'trial', 'active')");
+    $tenant_id = (int)$pdo->lastInsertId();
+    $pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_hash, role, is_email_verified, email_verified_at) VALUES (?, 'Test User', ?, ?, 'owner', 1, NOW())")
+        ->execute([$tenant_id, $email, $hash]);
+    $user_id = (int)$pdo->lastInsertId();
+    return ['tenant_id' => $tenant_id, 'user_id' => $user_id, 'email' => $email, 'password' => $password];
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// TEST GROUP 1: Registration
+// ══════════════════════════════════════════════════════════════════════════════
+echo "═══ TEST GROUP 1: Registration ═══\n";
+reset_tables($pdo);
+
+// 1.1 Successful registration
+$result = handle_saas_register($pdo, [
+    'hoa_name'  => 'Acme HOA',
+    'full_name' => 'John Doe',
+    'email'     => 'john@acme.test',
+    'password'  => 'SecurePass123!',
+]);
+assert_eq('success', $result['status'], '1.1 Registration returns success');
+assert_contains('check your email', $result['message'], '1.1 Message mentions email verification');
+
+// Verify DB records
+$tenant = $pdo->query("SELECT * FROM saas_tenants WHERE slug = 'acme-hoa'")->fetch();
+assert_true($tenant !== false, '1.1 Tenant row created');
+assert_eq('pending_verification', $tenant['status'], '1.1 Tenant status is pending_verification');
+assert_eq('trial', $tenant['plan'], '1.1 Tenant plan is trial');
+
+$user = $pdo->query("SELECT * FROM saas_users WHERE email = 'john@acme.test'")->fetch();
+assert_true($user !== false, '1.1 User row created');
+assert_eq(0, (int)$user['is_email_verified'], '1.1 User is not verified yet');
+assert_true(password_verify('SecurePass123!', $user['password_hash']), '1.1 Password hash is valid');
+
+$verif = $pdo->query("SELECT * FROM saas_email_verifications WHERE user_id = " . $user['id'])->fetch();
+assert_true($verif !== false, '1.1 Verification token row created');
+assert_eq(64, strlen($verif['token_hash']), '1.1 Token hash is 64 chars (SHA-256)');
+assert_eq(0, (int)$verif['is_used'], '1.1 Token is not used');
+
+// 1.2 Missing required fields
+foreach (['hoa_name', 'full_name', 'email', 'password'] as $field) {
+    $data = [
+        'hoa_name'  => 'Test',
+        'full_name' => 'Test User',
+        'email'     => 'missing@test.com',
+        'password'  => 'TestPass123!',
+    ];
+    $data[$field] = '';
+    $r = handle_saas_register($pdo, $data);
+    assert_eq('error', $r['status'], "1.2 Missing '$field' returns error");
+}
+
+// 1.3 Invalid email
+$r = handle_saas_register($pdo, [
+    'hoa_name' => 'Test', 'full_name' => 'Test', 'email' => 'not-an-email', 'password' => 'TestPass123!',
+]);
+assert_eq('error', $r['status'], '1.3 Invalid email returns error');
+assert_contains('Invalid email', $r['message'], '1.3 Error mentions invalid email');
+
+// 1.4 Short password
+$r = handle_saas_register($pdo, [
+    'hoa_name' => 'Test', 'full_name' => 'Test', 'email' => 'short@test.com', 'password' => '1234567',
+]);
+assert_eq('error', $r['status'], '1.4 Short password returns error');
+assert_contains('8 characters', $r['message'], '1.4 Error mentions minimum length');
+
+// 1.5 Name too long (>200 chars)
+$long_name = str_repeat('A', 201);
+$r = handle_saas_register($pdo, [
+    'hoa_name' => $long_name, 'full_name' => 'Test', 'email' => 'long@test.com', 'password' => 'TestPass123!',
+]);
+assert_eq('error', $r['status'], '1.5 Name >200 chars returns error');
+
+// 1.6 Duplicate email — returns success (anti-enumeration)
+$r = handle_saas_register($pdo, [
+    'hoa_name' => 'Dupe HOA', 'full_name' => 'Dupe User', 'email' => 'john@acme.test', 'password' => 'AnotherPass123!',
+]);
+assert_eq('success', $r['status'], '1.6 Duplicate email returns success (anti-enumeration)');
+// Verify no second tenant was created
+$cnt = (int)$pdo->query("SELECT COUNT(*) FROM saas_tenants WHERE hoa_name = 'Dupe HOA'")->fetchColumn();
+assert_eq(0, $cnt, '1.6 No duplicate tenant created');
+
+// 1.7 SQL injection in fields
+$r = handle_saas_register($pdo, [
+    'hoa_name'  => "'; DROP TABLE saas_tenants; --",
+    'full_name' => "Robert'); DROP TABLE saas_users;--",
+    'email'     => 'sqli@test.com',
+    'password'  => 'ValidPass123!',
+]);
+assert_eq('success', $r['status'], '1.7 SQL injection in names is safely handled');
+// Verify tables still exist
+$tables = $pdo->query("SHOW TABLES")->fetchAll(PDO::FETCH_COLUMN);
+assert_true(in_array('saas_tenants', $tables), '1.7 saas_tenants table still exists');
+assert_true(in_array('saas_users', $tables), '1.7 saas_users table still exists');
+
+// 1.8 XSS in fields
+$r = handle_saas_register($pdo, [
+    'hoa_name'  => '<script>alert("xss")</script>',
+    'full_name' => '<img onerror=alert(1) src=x>',
+    'email'     => 'xss@test.com',
+    'password'  => 'ValidPass123!',
+]);
+assert_eq('success', $r['status'], '1.8 XSS payloads handled');
+$xss_user = $pdo->query("SELECT full_name FROM saas_users WHERE email = 'xss@test.com'")->fetchColumn();
+// The raw data is stored; XSS prevention happens on output via htmlspecialchars
+assert_true($xss_user !== false, '1.8 User created despite XSS payload');
+
+// 1.9 Slug generation
+$slug = $pdo->query("SELECT slug FROM saas_tenants WHERE hoa_name = 'Acme HOA'")->fetchColumn();
+assert_eq('acme-hoa', $slug, '1.9 Slug generated correctly from HOA name');
+
+// 1.10 Slug uniqueness — register another with same name
+reset_tables($pdo);
+handle_saas_register($pdo, [
+    'hoa_name' => 'Sunshine Village', 'full_name' => 'User One',
+    'email' => 'one@test.com', 'password' => 'TestPass123!',
+]);
+handle_saas_register($pdo, [
+    'hoa_name' => 'Sunshine Village', 'full_name' => 'User Two',
+    'email' => 'two@test.com', 'password' => 'TestPass123!',
+]);
+$slugs = $pdo->query("SELECT slug FROM saas_tenants ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+assert_eq('sunshine-village', $slugs[0], '1.10 First slug is base');
+assert_eq('sunshine-village-2', $slugs[1], '1.10 Second slug gets -2 suffix');
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// TEST GROUP 2: Login
+// ══════════════════════════════════════════════════════════════════════════════
+echo "\n═══ TEST GROUP 2: Login ═══\n";
+reset_tables($pdo);
+$seed = seed_verified_user($pdo);
+
+// 2.1 Successful login
+$result = handle_saas_login($pdo, ['email' => $seed['email'], 'password' => $seed['password']]);
+assert_eq('success', $result['status'], '2.1 Login succeeds with valid credentials');
+assert_true(isset($result['user']), '2.1 Response includes user object');
+assert_eq('test@example.com', $result['user']['email'], '2.1 Correct email in response');
+assert_eq('Test HOA', $result['user']['hoa_name'], '2.1 Correct HOA name');
+assert_true(isset($result['csrf_token']), '2.1 CSRF token returned');
+assert_eq(64, strlen($result['csrf_token']), '2.1 CSRF token is 64 hex chars');
+
+// 2.2 Session set correctly
+assert_eq($seed['user_id'], $_SESSION['saas_user_id'] ?? null, '2.2 Session user_id set');
+assert_eq($seed['tenant_id'], $_SESSION['saas_tenant_id'] ?? null, '2.2 Session tenant_id set');
+
+// 2.3 Wrong password
+$_SESSION = [];
+$result = handle_saas_login($pdo, ['email' => $seed['email'], 'password' => 'WrongPassword!']);
+assert_eq('error', $result['status'], '2.3 Wrong password returns error');
+assert_contains('Invalid email or password', $result['message'], '2.3 Generic error (no info leak)');
+
+// 2.4 Non-existent email
+$result = handle_saas_login($pdo, ['email' => 'nobody@test.com', 'password' => 'AnyPass123!']);
+assert_eq('error', $result['status'], '2.4 Non-existent email returns error');
+assert_contains('Invalid email or password', $result['message'], '2.4 Same error as wrong password (anti-enumeration)');
+
+// 2.5 Empty fields
+$result = handle_saas_login($pdo, ['email' => '', 'password' => '']);
+assert_eq('error', $result['status'], '2.5 Empty fields returns error');
+
+// 2.6 Unverified email
+reset_tables($pdo);
+$pdo->exec("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES ('Unverif HOA', 'unverif-hoa', 'trial', 'pending_verification')");
+$tid = (int)$pdo->lastInsertId();
+$hash = password_hash('TestPass123!', PASSWORD_BCRYPT);
+$pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_hash, role, is_email_verified) VALUES (?, 'Unverified User', 'unverif@test.com', ?, 'owner', 0)")
+    ->execute([$tid, $hash]);
+$result = handle_saas_login($pdo, ['email' => 'unverif@test.com', 'password' => 'TestPass123!']);
+assert_eq('error', $result['status'], '2.6 Unverified user cannot login');
+assert_eq('email_not_verified', $result['code'] ?? '', '2.6 Code is email_not_verified');
+
+// 2.7 Suspended tenant
+reset_tables($pdo);
+$pdo->exec("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES ('Susp HOA', 'susp-hoa', 'trial', 'suspended')");
+$tid = (int)$pdo->lastInsertId();
+$hash = password_hash('TestPass123!', PASSWORD_BCRYPT);
+$pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_hash, role, is_email_verified, email_verified_at) VALUES (?, 'Susp User', 'susp@test.com', ?, 'owner', 1, NOW())")
+    ->execute([$tid, $hash]);
+$result = handle_saas_login($pdo, ['email' => 'susp@test.com', 'password' => 'TestPass123!']);
+assert_eq('error', $result['status'], '2.7 Suspended tenant cannot login');
+assert_contains('not active', $result['message'], '2.7 Error mentions account not active');
+
+// 2.8 last_login_at updated
+reset_tables($pdo);
+$seed = seed_verified_user($pdo);
+handle_saas_login($pdo, ['email' => $seed['email'], 'password' => $seed['password']]);
+$last_login = $pdo->query("SELECT last_login_at FROM saas_users WHERE id = " . $seed['user_id'])->fetchColumn();
+assert_true($last_login !== null, '2.8 last_login_at is updated after login');
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// TEST GROUP 3: Rate Limiting
+// ══════════════════════════════════════════════════════════════════════════════
+echo "\n═══ TEST GROUP 3: Rate Limiting ═══\n";
+reset_tables($pdo);
+$seed = seed_verified_user($pdo);
+
+// 3.1 IP-based rate limit (20 attempts per 15 min)
+// Pre-seed 19 attempts from the same IP
+$_SERVER['REMOTE_ADDR'] = '10.0.0.1';
+for ($i = 0; $i < 19; $i++) {
+    $pdo->exec("INSERT INTO saas_login_attempts (ip_address, email, attempted_at) VALUES ('10.0.0.1', 'any@test.com', NOW())");
+}
+// 20th attempt should go through (attempt is recorded before check completes)
+$r = handle_saas_login($pdo, ['email' => $seed['email'], 'password' => 'wrong']);
+assert_eq('error', $r['status'], '3.1 20th attempt still processes (limit is >=20)');
+assert_contains('Invalid email', $r['message'], '3.1 Returns auth error, not rate limit');
+
+// 21st attempt should be rate-limited
+$r = handle_saas_login($pdo, ['email' => $seed['email'], 'password' => $seed['password']]);
+assert_eq('error', $r['status'], '3.1 21st attempt blocked by IP rate limit');
+assert_contains('Too many attempts', $r['message'], '3.1 Rate limit message returned');
+
+// 3.2 Email-based rate limit (10 attempts per 15 min)
+reset_tables($pdo);
+$seed = seed_verified_user($pdo);
+$_SERVER['REMOTE_ADDR'] = '10.0.0.2'; // Fresh IP
+for ($i = 0; $i < 9; $i++) {
+    $pdo->exec("INSERT INTO saas_login_attempts (ip_address, email, attempted_at) VALUES ('10.0.0.$i', 'test@example.com', NOW())");
+}
+// 10th attempt should go through
+$r = handle_saas_login($pdo, ['email' => 'test@example.com', 'password' => 'wrong']);
+assert_eq('error', $r['status'], '3.2 10th email attempt processes');
+assert_contains('Invalid email', $r['message'], '3.2 Auth error, not rate limit');
+
+// 11th attempt should be rate-limited
+$_SERVER['REMOTE_ADDR'] = '10.0.0.99'; // Different IP, same email
+$r = handle_saas_login($pdo, ['email' => 'test@example.com', 'password' => $seed['password']]);
+assert_eq('error', $r['status'], '3.2 11th email attempt blocked');
+assert_contains('Too many attempts', $r['message'], '3.2 Email rate limit message');
+
+// 3.3 Old attempts don't count (>15 min ago)
+reset_tables($pdo);
+$seed = seed_verified_user($pdo);
+$_SERVER['REMOTE_ADDR'] = '10.0.0.3';
+$old_time = date('Y-m-d H:i:s', strtotime('-20 minutes'));
+for ($i = 0; $i < 25; $i++) {
+    $pdo->prepare("INSERT INTO saas_login_attempts (ip_address, email, attempted_at) VALUES ('10.0.0.3', 'test@example.com', ?)")
+        ->execute([$old_time]);
+}
+$r = handle_saas_login($pdo, ['email' => $seed['email'], 'password' => $seed['password']]);
+assert_eq('success', $r['status'], '3.3 Old attempts (>15 min) not counted');
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// TEST GROUP 4: Email Verification
+// ══════════════════════════════════════════════════════════════════════════════
+echo "\n═══ TEST GROUP 4: Email Verification ═══\n";
+reset_tables($pdo);
+
+// 4.1 Successful verification with known token
+$pdo->exec("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES ('Verify HOA', 'verify-hoa', 'trial', 'pending_verification')");
+$tid = (int)$pdo->lastInsertId();
+$hash = password_hash('TestPass123!', PASSWORD_BCRYPT);
+$pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_hash, role, is_email_verified) VALUES (?, 'Verify User', 'verify@test.com', ?, 'owner', 0)")
+    ->execute([$tid, $hash]);
+$uid = (int)$pdo->lastInsertId();
+
+$raw_token = bin2hex(random_bytes(32));
+$token_hash = hash('sha256', $raw_token);
+$pdo->prepare("INSERT INTO saas_email_verifications (user_id, token_hash, expires_at) VALUES (?, ?, ?)")
+    ->execute([$uid, $token_hash, date('Y-m-d H:i:s', strtotime('+24 hours'))]);
+
+// Verification will attempt provisioning which will fail (no schema.sql for test),
+// but the email verification itself should succeed
+$result = handle_saas_verify_email($pdo, ['token' => $raw_token]);
+// It may return 'success' with code 'provisioning' or 'active' depending on whether
+// provisioning succeeds (it won't in test env since there's no schema.sql/root creds)
+assert_eq('success', $result['status'], '4.1 Verification succeeds');
+
+// Check DB state
+$user_row = (int)$pdo->query("SELECT is_email_verified FROM saas_users WHERE id = $uid")->fetchColumn();
+assert_eq(1, $user_row, '4.1 User is now email_verified');
+
+$verif_row = (int)$pdo->query("SELECT is_used FROM saas_email_verifications WHERE token_hash = '$token_hash'")->fetchColumn();
+assert_eq(1, $verif_row, '4.1 Token is marked as used');
+
+$tenant_row = $pdo->query("SELECT status FROM saas_tenants WHERE id = $tid")->fetchColumn();
+// Status is either 'pending_provisioning' (if provision_tenant failed) or 'active' (if it succeeded)
+assert_true(in_array($tenant_row, ['pending_provisioning', 'active']), '4.1 Tenant status advanced from pending_verification');
+
+// 4.2 Empty token
+$r = handle_saas_verify_email($pdo, ['token' => '']);
+assert_eq('error', $r['status'], '4.2 Empty token returns error');
+
+// 4.3 Token too long
+$r = handle_saas_verify_email($pdo, ['token' => str_repeat('a', 200)]);
+assert_eq('error', $r['status'], '4.3 Oversized token returns error');
+
+// 4.4 Invalid token (not in DB)
+$r = handle_saas_verify_email($pdo, ['token' => bin2hex(random_bytes(32))]);
+assert_eq('error', $r['status'], '4.4 Unknown token returns error');
+
+// 4.5 Already-used token
+$r = handle_saas_verify_email($pdo, ['token' => $raw_token]);
+assert_eq('error', $r['status'], '4.5 Re-used token returns error');
+assert_contains('already been used', $r['message'], '4.5 Error mentions already used');
+
+// 4.6 Expired token
+reset_tables($pdo);
+$pdo->exec("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES ('Exp HOA', 'exp-hoa', 'trial', 'pending_verification')");
+$tid = (int)$pdo->lastInsertId();
+$hash = password_hash('TestPass123!', PASSWORD_BCRYPT);
+$pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_hash, role) VALUES (?, 'Exp User', 'exp@test.com', ?, 'owner')")
+    ->execute([$tid, $hash]);
+$uid = (int)$pdo->lastInsertId();
+
+$expired_token = bin2hex(random_bytes(32));
+$pdo->prepare("INSERT INTO saas_email_verifications (user_id, token_hash, expires_at) VALUES (?, ?, ?)")
+    ->execute([$uid, hash('sha256', $expired_token), date('Y-m-d H:i:s', strtotime('-1 hour'))]);
+
+$r = handle_saas_verify_email($pdo, ['token' => $expired_token]);
+assert_eq('error', $r['status'], '4.6 Expired token returns error');
+assert_eq('token_expired', $r['code'] ?? '', '4.6 Code is token_expired');
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// TEST GROUP 5: Resend Verification
+// ══════════════════════════════════════════════════════════════════════════════
+echo "\n═══ TEST GROUP 5: Resend Verification ═══\n";
+reset_tables($pdo);
+
+// Seed an unverified user
+$pdo->exec("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES ('Resend HOA', 'resend-hoa', 'trial', 'pending_verification')");
+$tid = (int)$pdo->lastInsertId();
+$hash = password_hash('TestPass123!', PASSWORD_BCRYPT);
+$pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_hash, role, is_email_verified) VALUES (?, 'Resend User', 'resend@test.com', ?, 'owner', 0)")
+    ->execute([$tid, $hash]);
+$uid = (int)$pdo->lastInsertId();
+
+// 5.1 Resend for unverified user
+$r = handle_saas_resend_verification($pdo, ['email' => 'resend@test.com']);
+assert_eq('success', $r['status'], '5.1 Resend returns success');
+assert_contains('link has been sent', $r['message'], '5.1 Generic success message');
+
+// Check that a verification token was created
+$cnt = (int)$pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHERE user_id = $uid")->fetchColumn();
+assert_true($cnt >= 1, '5.1 Verification token created');
+
+// 5.2 Resend for non-existent email — same response (anti-enumeration)
+$r = handle_saas_resend_verification($pdo, ['email' => 'nobody@test.com']);
+assert_eq('success', $r['status'], '5.2 Non-existent email still returns success');
+assert_contains('link has been sent', $r['message'], '5.2 Same message (anti-enumeration)');
+
+// 5.3 Resend for already-verified user — same response
+reset_tables($pdo);
+$seed = seed_verified_user($pdo, 'verified@test.com');
+$r = handle_saas_resend_verification($pdo, ['email' => 'verified@test.com']);
+assert_eq('success', $r['status'], '5.3 Already-verified user returns success');
+$cnt = (int)$pdo->query("SELECT COUNT(*) FROM saas_email_verifications")->fetchColumn();
+assert_eq(0, $cnt, '5.3 No token created for verified user');
+
+// 5.4 Invalid email format
+$r = handle_saas_resend_verification($pdo, ['email' => 'not-valid']);
+assert_eq('error', $r['status'], '5.4 Invalid email returns error');
+
+// 5.5 Cooldown (2 min)
+reset_tables($pdo);
+$pdo->exec("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES ('Cool HOA', 'cool-hoa', 'trial', 'pending_verification')");
+$tid = (int)$pdo->lastInsertId();
+$hash = password_hash('TestPass123!', PASSWORD_BCRYPT);
+$pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_hash, role, is_email_verified) VALUES (?, 'Cool User', 'cool@test.com', ?, 'owner', 0)")
+    ->execute([$tid, $hash]);
+$uid = (int)$pdo->lastInsertId();
+
+// First resend creates a token with created_at = NOW()
+handle_saas_resend_verification($pdo, ['email' => 'cool@test.com']);
+$cnt1 = (int)$pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHERE user_id = $uid AND is_used = 0")->fetchColumn();
+
+// Second resend within 2 min should be throttled (no new token)
+handle_saas_resend_verification($pdo, ['email' => 'cool@test.com']);
+$cnt2 = (int)$pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHERE user_id = $uid AND is_used = 0")->fetchColumn();
+assert_eq($cnt1, $cnt2, '5.5 Second resend within 2 min throttled — no new token');
+
+// 5.6 Previous tokens expired on new resend (test with old timestamp)
+reset_tables($pdo);
+$pdo->exec("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES ('Exp HOA 2', 'exp-hoa-2', 'trial', 'pending_verification')");
+$tid = (int)$pdo->lastInsertId();
+$hash = password_hash('TestPass123!', PASSWORD_BCRYPT);
+$pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_hash, role, is_email_verified) VALUES (?, 'Exp User 2', 'exp2@test.com', ?, 'owner', 0)")
+    ->execute([$tid, $hash]);
+$uid = (int)$pdo->lastInsertId();
+
+// Insert an old token (3 min ago) so cooldown doesn't apply
+$old_time = date('Y-m-d H:i:s', strtotime('-3 minutes'));
+$pdo->prepare("INSERT INTO saas_email_verifications (user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?)")
+    ->execute([$uid, hash('sha256', 'old-token'), date('Y-m-d H:i:s', strtotime('+24 hours')), $old_time]);
+
+handle_saas_resend_verification($pdo, ['email' => 'exp2@test.com']);
+$used_count = (int)$pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHERE user_id = $uid AND is_used = 1")->fetchColumn();
+assert_true($used_count >= 1, '5.6 Previous tokens marked as used on new resend');
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// TEST GROUP 6: Logout
+// ══════════════════════════════════════════════════════════════════════════════
+echo "\n═══ TEST GROUP 6: Logout ═══\n";
+reset_tables($pdo);
+$seed = seed_verified_user($pdo);
+handle_saas_login($pdo, ['email' => $seed['email'], 'password' => $seed['password']]);
+
+assert_true(isset($_SESSION['saas_user_id']), '6.0 Pre-condition: session has user_id');
+
+// We can't fully test session_destroy() in CLI, but we can verify the function clears $_SESSION
+// Note: session_destroy() may warn in CLI; suppress it
+$r = @handle_saas_logout();
+assert_eq('success', $r['status'], '6.1 Logout returns success');
+assert_true(empty($_SESSION['saas_user_id']), '6.1 Session user_id cleared');
+assert_true(empty($_SESSION['csrf_token']), '6.1 Session csrf_token cleared');
+
+// Restart session for remaining tests
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
+}
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// TEST GROUP 7: Helper Functions
+// ══════════════════════════════════════════════════════════════════════════════
+echo "\n═══ TEST GROUP 7: Helper Functions ═══\n";
+
+// 7.1 generate_slug
+assert_eq('la-belle-hoa', generate_slug('La Belle HOA'), '7.1 Basic slug generation');
+assert_eq('test-123', generate_slug('  Test  123  '), '7.2 Slug trims and collapses spaces');
+assert_eq('specialchars', generate_slug('Special!@#$%Chars'), '7.3 Slug strips special chars');
+assert_eq('', generate_slug('!!!'), '7.4 All-special-char name gives empty slug');
+assert_eq(str_repeat('a', 60), generate_slug(str_repeat('a', 100)), '7.5 Slug truncated to 60 chars');
+
+// 7.6 ensure_unique_slug
+reset_tables($pdo);
+$pdo->exec("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES ('Test', 'test-hoa', 'trial', 'active')");
+$pdo->exec("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES ('Test', 'test-hoa-2', 'trial', 'active')");
+$unique = ensure_unique_slug($pdo, 'test-hoa');
+assert_eq('test-hoa-3', $unique, '7.6 Unique slug appends next available suffix');
+
+$fresh = ensure_unique_slug($pdo, 'brand-new');
+assert_eq('brand-new', $fresh, '7.7 Unused slug returned as-is');
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// TEST GROUP 8: Edge Cases
+// ══════════════════════════════════════════════════════════════════════════════
+echo "\n═══ TEST GROUP 8: Edge Cases ═══\n";
+reset_tables($pdo);
+
+// 8.1 Register with Unicode HOA name
+$r = handle_saas_register($pdo, [
+    'hoa_name'  => 'Barrio Ñoño Résidents',
+    'full_name' => 'José García',
+    'email'     => 'jose@test.com',
+    'password'  => 'TestPass123!',
+]);
+assert_eq('success', $r['status'], '8.1 Unicode HOA name registers successfully');
+$slug = $pdo->query("SELECT slug FROM saas_tenants ORDER BY id DESC LIMIT 1")->fetchColumn();
+assert_true(strlen($slug) > 0, '8.1 Slug generated from Unicode name');
+
+// 8.2 Case-insensitive email
+handle_saas_register($pdo, [
+    'hoa_name' => 'Case HOA', 'full_name' => 'User',
+    'email' => 'UPPER@TEST.COM', 'password' => 'TestPass123!',
+]);
+$stored = $pdo->query("SELECT email FROM saas_users WHERE email = 'upper@test.com'")->fetchColumn();
+assert_eq('upper@test.com', $stored, '8.2 Email stored lowercase');
+
+// 8.3 Login is case-insensitive for email
+reset_tables($pdo);
+$seed = seed_verified_user($pdo, 'mixed@test.com');
+$r = handle_saas_login($pdo, ['email' => 'MIXED@TEST.COM', 'password' => $seed['password']]);
+assert_eq('success', $r['status'], '8.3 Login works with different email casing');
+
+// 8.4 Empty dataset — verify_email with no rows
+reset_tables($pdo);
+$r = handle_saas_verify_email($pdo, ['token' => bin2hex(random_bytes(32))]);
+assert_eq('error', $r['status'], '8.4 Verify on empty DB returns error');
+
+// 8.5 Multiple registrations create separate tenants
+reset_tables($pdo);
+handle_saas_register($pdo, [
+    'hoa_name' => 'HOA Alpha', 'full_name' => 'Alice',
+    'email' => 'alice@test.com', 'password' => 'TestPass123!',
+]);
+handle_saas_register($pdo, [
+    'hoa_name' => 'HOA Beta', 'full_name' => 'Bob',
+    'email' => 'bob@test.com', 'password' => 'TestPass123!',
+]);
+$tenant_count = (int)$pdo->query("SELECT COUNT(*) FROM saas_tenants")->fetchColumn();
+$user_count = (int)$pdo->query("SELECT COUNT(*) FROM saas_users")->fetchColumn();
+assert_eq(2, $tenant_count, '8.5 Two separate tenants created');
+assert_eq(2, $user_count, '8.5 Two separate users created');
+
+// 8.6 Cancelled tenant cannot login
+reset_tables($pdo);
+$pdo->exec("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES ('Cancel HOA', 'cancel-hoa', 'trial', 'cancelled')");
+$tid = (int)$pdo->lastInsertId();
+$hash = password_hash('TestPass123!', PASSWORD_BCRYPT);
+$pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_hash, role, is_email_verified, email_verified_at) VALUES (?, 'Cancel User', 'cancel@test.com', ?, 'owner', 1, NOW())")
+    ->execute([$tid, $hash]);
+$r = handle_saas_login($pdo, ['email' => 'cancel@test.com', 'password' => 'TestPass123!']);
+assert_eq('error', $r['status'], '8.6 Cancelled tenant cannot login');
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+// TEARDOWN
+// ══════════════════════════════════════════════════════════════════════════════
+echo "\n=== TEARDOWN: Dropping test database ===\n";
+$root_pdo->exec("DROP DATABASE IF EXISTS `$test_db`");
+echo "  Done.\n";
+
+// ── Summary ───────────────────────────────────────────────────────────────────
+echo "\n" . str_repeat('═', 60) . "\n";
+echo "RESULTS: $tests_run tests, $tests_passed passed, $tests_failed failed\n";
+echo str_repeat('═', 60) . "\n";
+
+if (!empty($failures)) {
+    echo "\nFailed tests:\n";
+    foreach ($failures as $f) {
+        echo "$f\n";
+    }
+}
+
+exit($tests_failed > 0 ? 1 : 0);

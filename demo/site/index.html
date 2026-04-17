@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HOA PH — Modern HOA Management for Philippine Communities</title>
+    <meta name="description" content="The complete HOA management platform built specifically for Philippine homeowners associations. Automated billing, homeowner portals, guard gate security, and 55+ modules. Born from Nuvista Lipa La Belle HOA.">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="css/marketing.css" rel="stylesheet">
+    <style>
+        .hero-home {
+            background: var(--gradient-1);
+            color: white;
+            padding: 6rem 0 5rem;
+            position: relative;
+            overflow: hidden;
+        }
+        .hero-home::before {
+            content: '';
+            position: absolute;
+            top: -50%;
+            right: -20%;
+            width: 700px;
+            height: 700px;
+            background: rgba(255,255,255,0.04);
+            border-radius: 50%;
+        }
+        .hero-home::after {
+            content: '';
+            position: absolute;
+            bottom: -40%;
+            left: -15%;
+            width: 500px;
+            height: 500px;
+            background: rgba(255,255,255,0.03);
+            border-radius: 50%;
+        }
+        .trusted-by {
+            background: rgba(255,255,255,0.08);
+            border-radius: 16px;
+            padding: 1.5rem 2rem;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        .portal-preview {
+            background: white;
+            border-radius: 20px;
+            overflow: hidden;
+            box-shadow: 0 30px 80px rgba(0,0,0,0.15);
+            border: 1px solid var(--border);
+        }
+        .portal-preview .preview-header {
+            background: var(--bg-alt);
+            padding: 0.75rem 1.25rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            border-bottom: 1px solid var(--border);
+        }
+        .portal-preview .dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+        }
+        .portal-preview .preview-body {
+            padding: 2rem;
+            text-align: center;
+            color: var(--text);
+        }
+        .module-scroll {
+            display: flex;
+            gap: 0.5rem;
+            overflow-x: auto;
+            padding: 0.5rem 0;
+            scrollbar-width: none;
+        }
+        .module-scroll::-webkit-scrollbar { display: none; }
+        .module-pill {
+            white-space: nowrap;
+            background: var(--primary-light);
+            color: var(--primary);
+            padding: 0.35rem 1rem;
+            border-radius: 50px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            flex-shrink: 0;
+        }
+        @media (max-width: 768px) {
+            .hero-home { padding: 4rem 0 3rem; }
+            .hero-home h1 { font-size: 2.2rem; }
+        }
+    </style>
+</head>
+<body>
+
+<!-- ═══════════════ NAVBAR ═══════════════ -->
+<nav class="site-nav">
+    <div class="container d-flex justify-content-between align-items-center">
+        <a href="index.html" class="brand">
+            <i class="bi bi-buildings" style="font-size:1.5rem;color:var(--primary)"></i>
+            <div>
+                <span>HOA PH</span>
+                <span class="brand-sub">HOA Management System</span>
+            </div>
+        </a>
+        <button class="nav-toggle" onclick="document.querySelector('.nav-links').classList.toggle('open')">
+            <i class="bi bi-list"></i>
+        </button>
+        <ul class="nav-links">
+            <li><a href="https://hoaph.site/#features">Features</a></li>
+            <li><a href="https://hoaph.site/site/for-homeowners.html">For Homeowners</a></li>
+            <li><a href="https://hoaph.site/site/for-developers.html">For Developers</a></li>
+            <li><a href="https://hoaph.site/site/about.html">About</a></li>
+            <li><a href="https://hoaph.site/site/blog.html">Blog</a></li>
+            <li><a href="https://hoaph.site/site/contact.html">Contact</a></li>
+            <li><a href="https://hoaph.site/#pricing" class="btn-nav">Get Started</a></li>
+        </ul>
+    </div>
+</nav>
+
+<!-- ═══════════════ HERO ═══════════════ -->
+<section class="hero-home">
+    <div class="container">
+        <div class="row align-items-center">
+            <div class="col-lg-6">
+                <div class="hero-badge" style="display:inline-block;background:rgba(255,255,255,0.15);backdrop-filter:blur(10px);border-radius:50px;padding:0.4rem 1.2rem;font-size:0.8rem;font-weight:600;margin-bottom:1.25rem;border:1px solid rgba(255,255,255,0.2)">
+                    <i class="bi bi-flag me-1"></i> Built in the Philippines, for the Philippines
+                </div>
+                <h1 style="font-size:3rem;font-weight:800;letter-spacing:-0.5px;line-height:1.15;margin-bottom:1.25rem">
+                    Run Your HOA<br>Like a Professional<br>Enterprise
+                </h1>
+                <p style="font-size:1.15rem;opacity:0.9;max-width:520px;margin-bottom:2rem">
+                    The complete management platform for Philippine homeowners associations. Automate billing, enforce penalties, track payments, and give homeowners 24/7 portal access.
+                </p>
+                <div class="d-flex gap-3 flex-wrap mb-4">
+                    <a href="https://hoaph.site/site/contact.html" class="btn-primary-custom" style="background:white;color:var(--primary-dark);padding:0.85rem 2rem">
+                        <i class="bi bi-rocket-takeoff me-1"></i> Start Free Trial
+                    </a>
+                    <a href="https://hoaph.site/#features" class="btn-outline-custom" style="padding:0.85rem 2rem">
+                        <i class="bi bi-play-circle me-1"></i> See All Features
+                    </a>
+                </div>
+                <div class="d-flex gap-3 flex-wrap" style="font-size:0.82rem;opacity:0.7">
+                    <span><i class="bi bi-check me-1"></i>30-day free trial</span>
+                    <span><i class="bi bi-check me-1"></i>No credit card</span>
+                    <span><i class="bi bi-check me-1"></i>Full data migration</span>
+                </div>
+            </div>
+            <div class="col-lg-6 mt-4 mt-lg-0">
+                <div class="portal-preview">
+                    <div class="preview-header">
+                        <div class="dot" style="background:#ff5f57"></div>
+                        <div class="dot" style="background:#ffbd2e"></div>
+                        <div class="dot" style="background:#28c840"></div>
+                        <small class="ms-2 text-muted fw-semibold" style="font-size:0.75rem">yourhoa.hoaph.site</small>
+                    </div>
+                    <div class="preview-body">
+                        <div class="row g-3 text-start">
+                            <div class="col-6">
+                                <div class="p-3 rounded-3" style="background:var(--primary-light)">
+                                    <small class="text-muted fw-bold" style="font-size:0.7rem;text-transform:uppercase;letter-spacing:1px">Collection Rate</small>
+                                    <div class="fw-bold fs-3" style="color:var(--primary)">87.3%</div>
+                                    <small class="text-success"><i class="bi bi-arrow-up"></i> +4.2% vs last month</small>
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="p-3 rounded-3" style="background:#fef3c7">
+                                    <small class="text-muted fw-bold" style="font-size:0.7rem;text-transform:uppercase;letter-spacing:1px">Outstanding</small>
+                                    <div class="fw-bold fs-3" style="color:#d97706">₱142K</div>
+                                    <small class="text-danger"><i class="bi bi-arrow-down"></i> -12% vs last month</small>
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="p-3 rounded-3" style="background:#dbeafe">
+                                    <small class="text-muted fw-bold" style="font-size:0.7rem;text-transform:uppercase;letter-spacing:1px">Properties</small>
+                                    <div class="fw-bold fs-3" style="color:#2563eb">324</div>
+                                    <small class="text-muted">managed units</small>
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="p-3 rounded-3" style="background:#d1fae5">
+                                    <small class="text-muted fw-bold" style="font-size:0.7rem;text-transform:uppercase;letter-spacing:1px">Good Standing</small>
+                                    <div class="fw-bold fs-3" style="color:#059669">78%</div>
+                                    <small class="text-success"><i class="bi bi-arrow-up"></i> +6 accounts</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ═══════════════ TRUSTED BY ═══════════════ -->
+<section style="padding:3rem 0;background:var(--bg-alt)">
+    <div class="container">
+        <div class="text-center">
+            <small class="text-muted fw-bold" style="text-transform:uppercase;letter-spacing:2px;font-size:0.7rem">Born from real HOA operations</small>
+            <p class="mt-2 mb-0 fw-semibold" style="color:var(--primary)">
+                <i class="bi bi-buildings me-1"></i> 
+                First deployed at Nuvista Lipa La Belle Homeowners Association, Inc. — Lipa City, Batangas
+            </p>
+        </div>
+    </div>
+</section>
+
+<!-- ═══════════════ KEY MODULES ═══════════════ -->
+<section>
+    <div class="container">
+        <div class="text-center mb-5">
+            <div class="section-label">All-in-One Platform</div>
+            <h2 class="section-title">Everything Your HOA Needs</h2>
+            <p class="section-subtitle mx-auto">56+ modules covering every aspect of HOA management. Here are the highlights:</p>
+        </div>
+        <div class="row g-4">
+            <div class="col-lg-4 col-md-6">
+                <div class="feature-card">
+                    <div class="icon-wrap" style="background:#fef3c7;color:#d97706"><i class="bi bi-receipt-cutoff"></i></div>
+                    <h5>Automated Billing &amp; Penalties</h5>
+                    <p>Monthly dues computed automatically. Late penalties enforced after configurable grace period. No more spreadsheet calculations — the system handles it all.</p>
+                </div>
+            </div>
+            <div class="col-lg-4 col-md-6">
+                <div class="feature-card">
+                    <div class="icon-wrap" style="background:#dbeafe;color:#2563eb"><i class="bi bi-house-heart"></i></div>
+                    <h5>Homeowner Self-Service Portal</h5>
+                    <p>Homeowners check their balance, view payments, register visitors, and message the HOA — 24/7, from any device. Zero calls to the office.</p>
+                </div>
+            </div>
+            <div class="col-lg-4 col-md-6">
+                <div class="feature-card">
+                    <div class="icon-wrap" style="background:#fee2e2;color:#dc2626"><i class="bi bi-shield-check"></i></div>
+                    <h5>Guard Gate Security Portal</h5>
+                    <p>Instant vehicle lookup with homeowner standing. Visitor management, incident reporting, and shift handover — all on a tablet at the gate.</p>
+                </div>
+            </div>
+            <div class="col-lg-4 col-md-6">
+                <div class="feature-card">
+                    <div class="icon-wrap" style="background:#d1fae5;color:#059669"><i class="bi bi-file-earmark-pdf"></i></div>
+                    <h5>SOA &amp; PDF Generation</h5>
+                    <p>Generate professional Statement of Account PDFs, receipts, and demand letters — individually or in bulk. Email them to homeowners with one click.</p>
+                </div>
+            </div>
+            <div class="col-lg-4 col-md-6">
+                <div class="feature-card">
+                    <div class="icon-wrap" style="background:#f3e8ff;color:#9333ea"><i class="bi bi-graph-up-arrow"></i></div>
+                    <h5>Dashboard &amp; AI Analytics</h5>
+                    <p>Real-time KPI dashboard, collection rate trends, delinquency hotspots, and AI-powered insights that help your board make smarter decisions.</p>
+                </div>
+            </div>
+            <div class="col-lg-4 col-md-6">
+                <div class="feature-card">
+                    <div class="icon-wrap" style="background:#e0e7ff;color:#4f46e5"><i class="bi bi-lock"></i></div>
+                    <h5>Enterprise Security</h5>
+                    <p>7 user roles, OTP authentication, full audit trail, SQL injection protection, and HTTPS encryption. Your financial data is bank-grade secure.</p>
+                </div>
+            </div>
+        </div>
+        <div class="text-center mt-4">
+            <a href="https://hoaph.site/#features" class="btn-outline-dark"><i class="bi bi-grid me-1"></i> See All 56+ Modules</a>
+        </div>
+
+        <!-- Module ticker -->
+        <div class="mt-5">
+            <div class="module-scroll">
+                <span class="module-pill">Automated Billing</span>
+                <span class="module-pill">Late Penalties</span>
+                <span class="module-pill">Payment POS</span>
+                <span class="module-pill">SOA Generation</span>
+                <span class="module-pill">Email Reminders</span>
+                <span class="module-pill">Homeowner Portal</span>
+                <span class="module-pill">Guard Gate Portal</span>
+                <span class="module-pill">Car Stickers</span>
+                <span class="module-pill">Violations &amp; Fines</span>
+                <span class="module-pill">Construction Bonds</span>
+                <span class="module-pill">Expense Tracking</span>
+                <span class="module-pill">Maintenance</span>
+                <span class="module-pill">Bookings</span>
+                <span class="module-pill">Events Calendar</span>
+                <span class="module-pill">AI Insights</span>
+                <span class="module-pill">Audit Center</span>
+                <span class="module-pill">Tenant Tracking</span>
+                <span class="module-pill">Discounts</span>
+                <span class="module-pill">Documents</span>
+                <span class="module-pill">Reports</span>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ═══════════════ 3 PORTALS ═══════════════ -->
+<section>
+    <div class="container">
+        <div class="text-center mb-5">
+            <div class="section-label">Three Portals, One Platform</div>
+            <h2 class="section-title">Built for Everyone in Your Community</h2>
+        </div>
+        <div class="row g-4">
+            <div class="col-lg-4">
+                <div class="feature-card text-center" style="border-top:4px solid var(--primary)">
+                    <div style="font-size:3rem;margin-bottom:1rem">🏢</div>
+                    <h5>HOA Management</h5>
+                    <p class="small text-muted mb-2">For officers, cashiers, auditors</p>
+                    <p>The full management system — billing, payments, properties, reports, and 55+ modules for running your HOA professionally.</p>
+                    <span class="badge bg-success rounded-pill" style="font-size:0.7rem">Live &amp; Deployed</span>
+                </div>
+            </div>
+            <div class="col-lg-4">
+                <div class="feature-card text-center" style="border-top:4px solid #2563eb">
+                    <div style="font-size:3rem;margin-bottom:1rem">🏠</div>
+                    <h5>Homeowner Portal</h5>
+                    <p class="small text-muted mb-2">For residents &amp; lot owners</p>
+                    <p>Self-service portal for checking balance, viewing payments, registering visitors, car stickers, and messaging the HOA.</p>
+                    <a href="https://hoaph.site/site/for-homeowners.html" class="btn-outline-dark btn-sm mt-2" style="font-size:0.8rem">Learn More</a>
+                </div>
+            </div>
+            <div class="col-lg-4">
+                <div class="feature-card text-center" style="border-top:4px solid #ea580c">
+                    <div style="font-size:3rem;margin-bottom:1rem">🛡️</div>
+                    <h5>Guard Gate Portal</h5>
+                    <p class="small text-muted mb-2">For security personnel</p>
+                    <p>Instant vehicle lookup with standing status, visitor check-in, incident reporting, and shift handover notes.</p>
+                    <span class="badge bg-success rounded-pill" style="font-size:0.7rem">Live &amp; Deployed</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ═══════════════ COMPARISON ═══════════════ -->
+<section>
+    <div class="container">
+        <div class="text-center mb-5">
+            <div class="section-label">The Difference</div>
+            <h2 class="section-title">Spreadsheets vs. HOA PH</h2>
+        </div>
+        <div class="row justify-content-center">
+            <div class="col-lg-10">
+                <div class="table-responsive" style="border-radius:16px;overflow:hidden;border:1px solid var(--border)">
+                    <table class="table mb-0">
+                        <thead>
+                            <tr style="background:var(--primary);color:white">
+                                <th style="padding:1rem;border:none;width:35%">Task</th>
+                                <th style="padding:1rem;border:none;width:30%"><i class="bi bi-file-earmark-spreadsheet me-1"></i> Manual / Excel</th>
+                                <th style="padding:1rem;border:none;width:35%"><i class="bi bi-buildings me-1"></i> HOA PH</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="fw-semibold" style="padding:0.85rem 1rem">Monthly billing (300 units)</td>
+                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> 4–6 hours manual</td>
+                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Automatic</td>
+                            </tr>
+                            <tr style="background:var(--bg-alt)">
+                                <td class="fw-semibold" style="padding:0.85rem 1rem">SOA generation &amp; email</td>
+                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> 3–4 hours each</td>
+                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Bulk in 2 clicks</td>
+                            </tr>
+                            <tr>
+                                <td class="fw-semibold" style="padding:0.85rem 1rem">Homeowner balance inquiry</td>
+                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> Call office hours only</td>
+                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Portal — 24/7</td>
+                            </tr>
+                            <tr style="background:var(--bg-alt)">
+                                <td class="fw-semibold" style="padding:0.85rem 1rem">Late penalty enforcement</td>
+                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> Manual, inconsistent</td>
+                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Auto with grace &amp; cap</td>
+                            </tr>
+                            <tr>
+                                <td class="fw-semibold" style="padding:0.85rem 1rem">Audit trail</td>
+                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> None</td>
+                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Every action logged</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="text-center mt-3">
+                    <a href="https://hoaph.site/#comparison" class="text-muted small fw-semibold" style="text-decoration:none">See full comparison <i class="bi bi-arrow-right"></i></a>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ═══════════════ TESTIMONIAL ═══════════════ -->
+<section>
+    <div class="container">
+        <div class="row justify-content-center">
+            <div class="col-lg-8">
+                <div class="testimonial text-center" style="border:2px solid var(--primary-light)">
+                    <p class="quote" style="font-size:1.15rem;padding-top:2rem">Before HOA PH, we spent weekends computing dues on Excel. Now the system does it automatically. Our homeowners can check their balance anytime, and our guards verify vehicles in seconds. It's completely changed how we run the association.</p>
+                    <div class="author mt-3">La Belle HOA Officer</div>
+                    <div class="author-role">Nuvista Lipa La Belle Homeowners Association, Inc.</div>
+                    <div class="mt-3">
+                        <i class="bi bi-star-fill text-warning"></i>
+                        <i class="bi bi-star-fill text-warning"></i>
+                        <i class="bi bi-star-fill text-warning"></i>
+                        <i class="bi bi-star-fill text-warning"></i>
+                        <i class="bi bi-star-fill text-warning"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ═══════════════ PRICING PREVIEW ═══════════════ -->
+<section>
+    <div class="container">
+        <div class="text-center mb-5">
+            <div class="section-label">Simple Pricing</div>
+            <h2 class="section-title">All Modules Included. Pay Per Property.</h2>
+            <p class="section-subtitle mx-auto">No feature gating. No hidden fees. Every plan includes all 56+ modules, 3 portals, cloud hosting, and backups.</p>
+        </div>
+        <div class="row g-4 justify-content-center">
+            <div class="col-md-4">
+                <div class="stat-card" style="padding:2.5rem">
+                    <div class="mb-2" style="font-size:0.7rem;text-transform:uppercase;letter-spacing:2px;font-weight:700;color:var(--text-muted)">Up to 150 units</div>
+                    <span class="stat-number">₱20</span>
+                    <span class="stat-label">/ unit / month</span>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="stat-card" style="padding:2.5rem;border:2px solid var(--primary)">
+                    <div class="mb-2" style="font-size:0.7rem;text-transform:uppercase;letter-spacing:2px;font-weight:700;color:var(--primary)">151 – 500 units</div>
+                    <span class="stat-number">₱15</span>
+                    <span class="stat-label">/ unit / month</span>
+                    <div class="mt-2"><span class="badge rounded-pill px-3 py-1" style="background:var(--primary-light);color:var(--primary);font-size:0.7rem;font-weight:700">BEST VALUE</span></div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="stat-card" style="padding:2.5rem">
+                    <div class="mb-2" style="font-size:0.7rem;text-transform:uppercase;letter-spacing:2px;font-weight:700;color:var(--text-muted)">500+ units</div>
+                    <span class="stat-number">₱10</span>
+                    <span class="stat-label">/ unit / month</span>
+                </div>
+            </div>
+        </div>
+        <div class="row justify-content-center mt-4">
+            <div class="col-lg-10">
+                <div class="stat-card" style="padding:1.5rem">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <div>
+                            <div class="section-label mb-1" style="display:inline-block">Live Data Preview</div>
+                            <h3 style="font-size:1.15rem;margin:0;color:var(--text-dark)">Neighborhood Map Preview (Live Demo Data)</h3>
+                            <p class="mb-0" style="color:var(--text-muted);font-size:.92rem">Lots are rendered from the same demo dataset used across officer, portal, and guard experiences.</p>
+                        </div>
+                        <span class="badge rounded-pill px-3 py-2" style="background:#e0f2fe;color:#0369a1" id="demo-map-total">0 lots</span>
+                    </div>
+                    <div id="demo-map-preview" style="height:260px;border:1px solid #dbe3ef;border-radius:12px;overflow:hidden;background:#f8fafc"></div>
+                    <div class="d-flex flex-wrap gap-2 mt-3" style="font-size:.82rem">
+                        <span class="badge" style="background:rgba(34,197,94,.16);color:#166534" id="demo-map-good">Good: 0</span>
+                        <span class="badge" style="background:rgba(239,68,68,.14);color:#b91c1c" id="demo-map-delinquent">Delinquent: 0</span>
+                        <span class="badge" style="background:rgba(245,158,11,.18);color:#92400e" id="demo-map-terms">On Terms: 0</span>
+                        <span class="badge" style="background:rgba(148,163,184,.26);color:#334155" id="demo-map-vacant">Vacant: 0</span>
+                        <span class="badge" style="background:#111827;color:#f9fafb" id="demo-map-concerns">With Concerns: 0</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="text-center mt-4">
+            <a href="https://hoaph.site/#pricing" class="btn-outline-dark"><i class="bi bi-tag me-1"></i> Full Pricing Details</a>
+        </div>
+    </div>
+</section>
+
+<!-- ═══════════════ CTA ═══════════════ -->
+<section class="cta-section">
+    <div class="container">
+        <h2>Ready to Modernize Your HOA?</h2>
+        <p>Join Nuvista Lipa La Belle and other forward-thinking communities. Start your free 30-day trial today — no credit card required.</p>
+        <div class="d-flex gap-3 justify-content-center flex-wrap">
+            <a href="https://hoaph.site/site/contact.html" class="btn-primary-custom" style="background:white;color:var(--primary-dark);padding:0.85rem 2.5rem">
+                <i class="bi bi-rocket-takeoff me-1"></i> Start Free Trial
+            </a>
+            <a href="https://hoaph.site/site/contact.html" class="btn-outline-custom" style="padding:0.85rem 2.5rem">
+                <i class="bi bi-calendar-event me-1"></i> Schedule a Demo
+            </a>
+        </div>
+    </div>
+</section>
+
+<!-- ═══════════════ FOOTER ═══════════════ -->
+<footer class="site-footer">
+    <div class="container">
+        <div class="row g-4">
+            <div class="col-lg-4">
+                <div class="footer-brand">
+                    <i class="bi bi-buildings" style="font-size:1.8rem;color:#10b981"></i>
+                    <div>
+                        <span class="brand-text">HOA PH</span>
+                        <span class="brand-sub">HOA Management System</span>
+                    </div>
+                </div>
+                <p class="footer-desc">Modern HOA management platform built specifically for Philippine homeowners associations.</p>
+                <ul class="footer-contact">
+                    <li><i class="bi bi-geo-alt"></i> Unit #3, Amari Building, MenDi Complex, Purok 4 Mining Road, Angeles City, Philippines, 2009</li>
+                    <li><i class="bi bi-telephone"></i> +63 945 351 3307</li>
+                    <li><i class="bi bi-envelope"></i> support@hoaph.site</li>
+                </ul>
+                <div class="footer-socials">
+                    <a href="#" aria-label="Facebook"><i class="bi bi-facebook"></i></a>
+                    <a href="#" aria-label="TikTok"><i class="bi bi-tiktok"></i></a>
+                </div>
+            </div>
+            <div class="col-lg-2 col-md-4 col-6">
+                <h6>Product</h6>
+                <ul class="footer-links">
+                    <li><a href="https://hoaph.site/#features">Features</a></li>
+                    <li><a href="https://hoaph.site/site/for-homeowners.html">For Homeowners</a></li>
+                    <li><a href="https://hoaph.site/site/for-developers.html">For Developers</a></li>
+                    <li><a href="https://hoaph.site/#pricing">Pricing</a></li>
+                    <li><a href="https://hoaph.site/site/contact.html">Sign Up</a></li>
+                </ul>
+            </div>
+            <div class="col-lg-2 col-md-4 col-6">
+                <h6>Company</h6>
+                <ul class="footer-links">
+                    <li><a href="https://hoaph.site/site/about.html">About</a></li>
+                    <li><a href="https://hoaph.site/site/blog.html">Blog</a></li>
+                    <li><a href="https://hoaph.site/site/contact.html">Contact</a></li>
+                    <li><a href="https://hoaph.site/site/contact.html">Support</a></li>
+                    <li><a href="https://hoaph.site/resources/hoa-portal-guide.html">Documentation</a></li>
+                </ul>
+            </div>
+            <div class="col-lg-2 col-md-4 col-6">
+                <h6>Legal</h6>
+                <ul class="footer-links">
+                    <li><a href="https://hoaph.site/site/data-security.html">Data Security</a></li>
+                    <li><a href="https://hoaph.site/site/privacy.html">Privacy Policy</a></li>
+                    <li><a href="https://hoaph.site/site/terms.html">Terms of Service</a></li>
+                </ul>
+            </div>
+        </div>
+        <div class="footer-bottom">
+            &copy; 2026 hoaph.site. All rights reserved.
+        </div>
+    </div>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+window.addEventListener('scroll', () => {
+    document.querySelector('.site-nav').classList.toggle('scrolled', window.scrollY > 10);
+});
+
+function demoMapHash(str) {
+    let h = 0;
+    for (let i = 0; i < str.length; i += 1) {
+        h = ((h << 5) - h) + str.charCodeAt(i);
+        h |= 0;
+    }
+    return Math.abs(h);
+}
+
+function renderDemoMapPreview() {
+    const mount = document.getElementById('demo-map-preview');
+    if (!mount) return;
+
+    Promise.all([
+        fetch('https://hoaph.site/MapLaBelle.svg').then(r => r.ok ? r.text() : Promise.reject(new Error('SVG unavailable'))),
+        fetch('/php/public_map.php')
+            .then(r => r.ok ? r.json() : Promise.reject(new Error('Data unavailable')))
+            .catch(() => ({ status: 'error', lots: {} }))
+    ])
+        .then(([svgText, mapData]) => {
+            const parser = new DOMParser();
+            const doc = parser.parseFromString(svgText, 'image/svg+xml');
+            const root = doc.documentElement;
+            if (!root) return;
+
+            root.setAttribute('width', '100%');
+            root.setAttribute('height', '100%');
+            root.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+
+            const lots = [];
+            root.querySelectorAll('title').forEach(t => {
+                const key = (t.textContent || '').trim();
+                if (!/^b\d+-l.+$/i.test(key)) return;
+                const el = t.parentElement;
+                if (!el) return;
+                lots.push({ key, el });
+            });
+
+            let good = 0;
+            let delinquent = 0;
+            let terms = 0;
+            let vacant = 0;
+            let concerns = 0;
+
+            const lotData = (mapData && mapData.status === 'success' && mapData.lots)
+                ? mapData.lots
+                : {};
+
+            lots.forEach(({ key, el }) => {
+                const normalizedKey = String(key || '').toLowerCase();
+                const live = lotData[normalizedKey] || null;
+                const seed = demoMapHash(normalizedKey);
+                let status = live ? live.status : 'good';
+                if (!live) {
+                    const pick = seed % 10;
+                    if (pick <= 1) status = 'vacant';
+                    else if (pick <= 4) status = 'delinquent';
+                    else if (pick <= 6) status = 'on-terms';
+                }
+
+                if (status === 'good') {
+                    good += 1;
+                    el.setAttribute('fill', 'rgba(34,197,94,.68)');
+                } else if (status === 'delinquent') {
+                    delinquent += 1;
+                    if (live) {
+                        concerns += (live.concerns || 0) > 0 ? 1 : 0;
+                    } else {
+                        concerns += (seed % 3 === 0) ? 1 : 0;
+                    }
+                    el.setAttribute('fill', 'rgba(239,68,68,.75)');
+                } else if (status === 'on-terms') {
+                    terms += 1;
+                    if (live) {
+                        concerns += (live.concerns || 0) > 0 ? 1 : 0;
+                    } else {
+                        concerns += (seed % 7 === 0) ? 1 : 0;
+                    }
+                    el.setAttribute('fill', 'rgba(245,158,11,.75)');
+                } else {
+                    vacant += 1;
+                    el.setAttribute('fill', 'rgba(148,163,184,.40)');
+                }
+
+                el.setAttribute('stroke', '#111827');
+                el.setAttribute('stroke-width', '2.5');
+                el.style.pointerEvents = 'none';
+            });
+
+            mount.innerHTML = '';
+            mount.appendChild(root);
+
+            const totalEl = document.getElementById('demo-map-total');
+            const goodEl = document.getElementById('demo-map-good');
+            const delinquentEl = document.getElementById('demo-map-delinquent');
+            const termsEl = document.getElementById('demo-map-terms');
+            const vacantEl = document.getElementById('demo-map-vacant');
+            const concernsEl = document.getElementById('demo-map-concerns');
+
+            if (totalEl) totalEl.textContent = lots.length + ' lots';
+            if (goodEl) goodEl.textContent = 'Good: ' + good;
+            if (delinquentEl) delinquentEl.textContent = 'Delinquent: ' + delinquent;
+            if (termsEl) termsEl.textContent = 'On Terms: ' + terms;
+            if (vacantEl) vacantEl.textContent = 'Vacant: ' + vacant;
+            if (concernsEl) concernsEl.textContent = 'With Concerns: ' + concerns;
+        })
+        .catch(() => {
+            mount.innerHTML = '<div style="padding:1rem;color:var(--text-muted);font-size:.9rem">Map preview unavailable.</div>';
+        });
+}
+
+renderDemoMapPreview();
+</script>
+</body>
+</html>
