@@ -1,0 +1,53 @@
+# OS and editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE settings (allow recommended extensions only)
+.vscode/*
+!.vscode/extensions.json
+
+# Logs and runtime artifacts
+*.log
+*.out
+*.err
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# Dependencies and build output
+node_modules/
+vendor/
+dist/
+build/
+coverage/
+
+# PHP and test caches
+.phpunit.result.cache
+.php-cs-fixer.cache
+
+# Local database / backup artifacts
+*.sql.gz
+*.dump
+*.bak
+
+# Temporary operational outputs (keep scripts, ignore generated outputs)
+temp/*.tmp
+temp/*.out
+temp/*_out.txt
+temp/cleanup_out.txt
+
+# Local uploads / generated files
+uploads/
+storage/
+public/uploads/
