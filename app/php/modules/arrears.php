@@ -148,6 +148,12 @@ function handle_generate_arrears_for_properties(PDO $pdo, array $data, int $user
     }
 
     $propIds  = $data['property_ids'] ?? [];
+    if (!is_array($propIds)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'property_ids must be an array.'];
+    }
+    $propIds  = array_map('intval', $propIds);
+    $propIds  = array_filter($propIds, fn(int $id) => $id > 0);
     $genMonth = (int)($data['month'] ?? 0);
     $genYear  = (int)($data['year']  ?? 0);
 
@@ -156,17 +162,15 @@ function handle_generate_arrears_for_properties(PDO $pdo, array $data, int $user
         return ['status' => 'error', 'message' => 'Invalid parameters.'];
     }
 
-    $billingMode    = get_setting($pdo, 'dues_billing_mode') ?: 'per_sqm';
-    $pesosPerSqm    = (float)get_setting($pdo, 'pesos_per_sqm');
-    $flatRateAmount = (float)get_setting($pdo, 'flat_rate_amount');
-    $isFlat         = ($billingMode === 'flat_rate');
-
-    if ($isFlat && $flatRateAmount <= 0) {
-        return ['status' => 'error', 'message' => 'Flat rate billing mode is active but flat_rate_amount is not configured.'];
+    try {
+        $duesProduct = get_active_dues_product($pdo);
+    } catch (\RuntimeException $e) {
+        error_log('[arrears] Dues product unavailable: ' . $e->getMessage());
+        return ['status' => 'error', 'message' => 'Billing rate is not configured. Please contact the administrator.'];
     }
-    if (!$isFlat && $pesosPerSqm <= 0) {
-        return ['status' => 'error', 'message' => 'Monthly dues rate not configured.'];
-    }
+    $pricingType = $duesProduct['pricing_type'];
+    $unitAmount  = $duesProduct['unit_amount'];
+    $isFlat      = ($pricingType === 'fixed');
 
     $generated = 0;
     $skipped   = 0;
@@ -208,7 +212,7 @@ function handle_generate_arrears_for_properties(PDO $pdo, array $data, int $user
             continue;
         }
 
-        $amount = $isFlat ? $flatRateAmount : round((float)$prop['lot_area'] * $pesosPerSqm, 2);
+        $amount = calculate_dues_amount($pricingType, $unitAmount, (string)($prop['lot_area'] ?? '0'));
         $insStmt->execute([$pid, $genMonth, $genYear, $amount]);
         $generated++;
     }

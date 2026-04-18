@@ -1,0 +1,16 @@
+{
+    "recommendations": [
+        "dbaeumer.vscode-eslint",
+        "bmewburn.vscode-intelephense-client",
+        "editorconfig.editorconfig",
+        "sanaajani.taskrunnercode",
+        "sonarsource.sonarlint-vscode",
+        "devsense.phptools-vscode",
+        "neilbrayfield.php-docblocker",
+        "mehedidracula.php-namespace-resolver",
+        "ms-vscode.js-debug-nightly",
+        "ecmel.vscode-html-css",
+        "streetsidesoftware.code-spell-checker"
+    ],
+    "unwantedRecommendations": []
+}

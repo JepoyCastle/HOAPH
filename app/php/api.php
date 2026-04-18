@@ -22,14 +22,12 @@ ini_set('display_errors', '0');
 error_reporting(E_ALL);
 date_default_timezone_set('Asia/Manila');
 
-header('Content-Type: application/json; charset=utf-8');
-header('X-Frame-Options: SAMEORIGIN');
-header('X-Content-Type-Options: nosniff');
-header('X-XSS-Protection: 1; mode=block');
-header('Referrer-Policy: no-referrer');
-header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
-header('Cache-Control: no-store, no-cache, must-revalidate, private');
-header_remove('X-Powered-By');
+require_once __DIR__ . '/middleware/security_headers.php';
+require_once __DIR__ . '/middleware/session_hardening.php';
+require_once __DIR__ . '/middleware/auth_gate.php';
+require_once __DIR__ . '/middleware/csrf_guard.php';
+
+apply_security_headers();
 
 use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\Exception as PHPMailerException;
@@ -49,21 +47,14 @@ try {
     }
 
     // Core modules
+    require_once __DIR__ . '/modules/billing_catalog.php';
     require_once __DIR__ . '/database.php';
     require_once __DIR__ . '/modules/helpers.php';
     require_once __DIR__ . '/modules/email.php';
     require_once __DIR__ . '/modules/calculations.php';
     require_once __DIR__ . '/modules/pdf_generators.php';
 
-    // Session hardening
-    ini_set('session.cookie_httponly', '1');
-    ini_set('session.cookie_samesite', 'Strict');
-    ini_set('session.use_strict_mode', '1');
-    ini_set('session.use_only_cookies', '1');
-    if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
-        ini_set('session.cookie_secure', '1');
-    }
-    session_start();
+    start_hardened_session();
 
     $pdo = get_db_connection();
 
@@ -142,22 +133,8 @@ try {
     // SESSION GATE — everything below requires an authenticated session
     // ═══════════════════════════════════════════════════════════════════════
 
-    if (!isset($_SESSION['user_id'])) {
-        http_response_code(403);
-        echo json_encode(['status' => 'error', 'message' => 'Authentication required.']);
-        exit;
-    }
-
-    // CSRF enforcement on non-GET requests
-    if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
-        $csrf_token  = $_SESSION['csrf_token'] ?? '';
-        $csrf_header = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
-        if (!$csrf_token || !hash_equals($csrf_token, $csrf_header)) {
-            http_response_code(403);
-            echo json_encode(['status' => 'error', 'message' => 'CSRF token validation failed.']);
-            exit;
-        }
-    }
+    enforce_auth_gate();
+    enforce_csrf_guard();
 
     $role         = $_SESSION['role'];
     $user_id      = (int)$_SESSION['user_id'];
@@ -227,12 +204,14 @@ try {
                 'invoices', 'invoices_edit', 'invoices_delete',
                 'concerns', 'concerns_edit', 'concerns_delete',
                 'products_services', 'discount_rules', 'dues_matrix',
+                'property_services', 'property_services_edit',
                 'chart_of_accounts', 'chart_of_accounts_edit', 'chart_of_accounts_delete',
                 'journal_entries', 'journal_entries_edit', 'journal_entries_delete',
                 'fund_transfers', 'fund_transfers_edit',
                 'transaction_history', 'financial_reports',
                 'module_management', 'backup_export', 'portal_editor', 'feature_roadmap',
                 'audit_center', 'neighborhood_map',
+                'gate_log', 'gate_pass_edit',
             ],
             'admin' => [
                 'dashboard', 'profile',
@@ -264,11 +243,13 @@ try {
                 'property_transfer', 'property_transfer_edit',
                 'invoices', 'invoices_edit', 'invoices_delete',
                 'concerns', 'concerns_edit', 'concerns_delete',
+                'property_services', 'property_services_edit',
                 'chart_of_accounts', 'chart_of_accounts_edit',
                 'journal_entries', 'journal_entries_edit',
                 'fund_transfers', 'fund_transfers_edit',
                 'transaction_history', 'financial_reports',
                 'dues_matrix', 'audit_center', 'neighborhood_map',
+                'gate_log', 'gate_pass_edit',
             ],
             'auditor' => [
                 'dashboard', 'profile', 'reports', 'audit_log', 'audit_center',
@@ -327,6 +308,7 @@ try {
         // Payments
         'save_payment'                            => 'payments_edit',
         'process_payment'                         => ['payments_edit', 'pos'],
+        'process_service_payment'                 => ['payments_edit', 'pos'],
         'delete_payment'                          => 'payments_delete',
         'reconcile_payments'                      => 'payments_edit',
         'bulk_update_payments'                    => 'payments_edit',
@@ -423,6 +405,11 @@ try {
         'apply_arrears_event'                     => 'settings_edit',
         'import_data'                             => 'settings_edit',
         'save_module_config'                      => 'settings_edit',
+        // SOA Templates
+        'get_soa_templates'                       => 'settings',
+        'save_soa_template'                       => 'settings_edit',
+        'delete_soa_template'                     => 'settings_edit',
+        'preview_soa_template'                    => 'settings',
         // Backup & Export
         'create_backup'                           => 'settings_edit',
         'list_backups'                            => 'settings_edit',
@@ -488,6 +475,11 @@ try {
         'update_invoice_status'                   => 'invoices_edit',
         'apply_payment_to_invoice'                => 'invoices_edit',
         'remove_payment_from_invoice'             => 'invoices_edit',
+        // Property Services
+        'get_property_services'                   => 'property_services',
+        'assign_property_service'                 => 'property_services_edit',
+        'update_property_service'                 => 'property_services_edit',
+        'remove_property_service'                 => 'property_services_edit',
         // Concerns
         'get_concerns'                            => 'concerns',
         'get_concern_detail'                      => 'concerns',
@@ -615,6 +607,40 @@ try {
         'audit_get_reports'                       => 'audit_center',
         'audit_get_report_detail'                 => 'audit_center',
         'audit_delete_report'                     => 'audit_center',
+        // DHSUD Financial Reports (#62)
+        'generate_dhsud_report'                   => 'financial_reports',
+        'get_dhsud_reports'                       => 'financial_reports',
+        'get_dhsud_report_detail'                 => 'financial_reports',
+        'review_dhsud_report'                     => 'audit_center',
+        'submit_dhsud_report'                     => 'financial_reports',
+        'download_dhsud_report'                   => 'financial_reports',
+        'get_dhsud_coa_mapping'                   => ['financial_reports', 'chart_of_accounts'],
+        'update_dhsud_coa_mapping'                => 'chart_of_accounts_edit',
+        // QR Gate Pass (#63)
+        'create_gate_pass'                        => 'gate_log',
+        'get_gate_passes'                         => 'gate_log',
+        'get_gate_pass_detail'                    => 'gate_log',
+        'approve_gate_pass'                       => 'gate_pass_edit',
+        'revoke_gate_pass'                        => 'gate_pass_edit',
+        'scan_gate_pass'                          => 'gate_log',
+        'get_gate_pass_log'                       => 'gate_log',
+        'get_gate_pass_qr'                        => 'gate_log',
+        // Facility Calendar (#64)
+        'get_facilities'                          => 'bookings',
+        'manage_facility'                         => 'settings_edit',
+        'block_facility_dates'                    => 'settings_edit',
+        'check_booking_availability'              => 'bookings',
+        'get_calendar_events'                     => 'bookings',
+        // Maintenance Dashboard (#65)
+        'get_maintenance_board'                   => 'maintenance',
+        'get_maintenance_stats'                   => 'maintenance',
+        'assign_maintenance'                      => 'maintenance_edit',
+        'update_maintenance_status'               => 'maintenance_edit',
+        'add_maintenance_activity'                => 'maintenance_edit',
+        'rate_maintenance'                        => 'maintenance',
+        'get_maintenance_timeline'                => 'maintenance',
+        'escalate_maintenance'                    => 'maintenance_edit',
+        'get_maintenance_sla_report'              => 'maintenance',
     ];
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -734,6 +760,7 @@ function get_module_routes(): array {
         'get_payments'                => ['payments.php', 'handle_get_payments'],
         'save_payment'                => ['payments.php', 'handle_save_payment'],
         'process_payment'             => ['payments.php', 'handle_process_payment'],
+        'process_service_payment'     => ['payments.php', 'handle_process_service_payment'],
         'delete_payment'              => ['payments.php', 'handle_delete_payment'],
         'reconcile_payments'          => ['payments.php', 'handle_reconcile_payments'],
         'bulk_update_payments'        => ['payments.php', 'handle_bulk_update_payments'],
@@ -887,6 +914,12 @@ function get_module_routes(): array {
         'import_data'                 => ['settings.php', 'handle_import_data'],
         'save_module_config'          => ['settings.php', 'handle_save_module_config'],
 
+        // ── SOA Templates ────────────────────────────────────────────
+        'get_soa_templates'           => ['soa_templates.php', 'handle_get_soa_templates'],
+        'save_soa_template'           => ['soa_templates.php', 'handle_save_soa_template'],
+        'delete_soa_template'         => ['soa_templates.php', 'handle_delete_soa_template'],
+        'preview_soa_template'        => ['soa_templates.php', 'handle_preview_soa_template'],
+
         // ── Backup & Export ──────────────────────────────────────────
         'create_backup'               => ['backup.php', 'handle_create_backup'],
         'list_backups'                => ['backup.php', 'handle_list_backups'],
@@ -931,6 +964,12 @@ function get_module_routes(): array {
         'update_invoice_status'       => ['invoices.php', 'handle_update_invoice_status'],
         'apply_payment_to_invoice'    => ['invoices.php', 'handle_apply_payment_to_invoice'],
         'remove_payment_from_invoice' => ['invoices.php', 'handle_remove_payment_from_invoice'],
+
+        // ── Property Services ────────────────────────────────────────
+        'get_property_services'       => ['property_services.php', 'handle_get_property_services'],
+        'assign_property_service'     => ['property_services.php', 'handle_assign_property_service'],
+        'update_property_service'     => ['property_services.php', 'handle_update_property_service'],
+        'remove_property_service'     => ['property_services.php', 'handle_remove_property_service'],
 
         // ── Concerns ─────────────────────────────────────────────────
         'get_concerns'                => ['concerns.php', 'handle_get_concerns'],
@@ -1079,5 +1118,43 @@ function get_module_routes(): array {
         'audit_get_reports'           => ['audit_center.php', 'handle_audit_get_reports'],
         'audit_get_report_detail'     => ['audit_center.php', 'handle_audit_get_report_detail'],
         'audit_delete_report'         => ['audit_center.php', 'handle_audit_delete_report'],
+
+        // ── DHSUD Financial Reports (#62) ─────────────────────────────
+        'generate_dhsud_report'       => ['dhsud_reports.php', 'handle_generate_dhsud_report'],
+        'get_dhsud_reports'           => ['dhsud_reports.php', 'handle_get_dhsud_reports'],
+        'get_dhsud_report_detail'     => ['dhsud_reports.php', 'handle_get_dhsud_report_detail'],
+        'review_dhsud_report'         => ['dhsud_reports.php', 'handle_review_dhsud_report'],
+        'submit_dhsud_report'         => ['dhsud_reports.php', 'handle_submit_dhsud_report'],
+        'download_dhsud_report'       => ['dhsud_reports.php', 'handle_download_dhsud_report'],
+        'get_dhsud_coa_mapping'       => ['dhsud_reports.php', 'handle_get_dhsud_coa_mapping'],
+        'update_dhsud_coa_mapping'    => ['dhsud_reports.php', 'handle_update_dhsud_coa_mapping'],
+
+        // ── QR Gate Pass (#63) ────────────────────────────────────────
+        'create_gate_pass'            => ['gate_passes.php', 'handle_create_gate_pass'],
+        'get_gate_passes'             => ['gate_passes.php', 'handle_get_gate_passes'],
+        'get_gate_pass_detail'        => ['gate_passes.php', 'handle_get_gate_pass_detail'],
+        'approve_gate_pass'           => ['gate_passes.php', 'handle_approve_gate_pass'],
+        'revoke_gate_pass'            => ['gate_passes.php', 'handle_revoke_gate_pass'],
+        'scan_gate_pass'              => ['gate_passes.php', 'handle_scan_gate_pass'],
+        'get_gate_pass_log'           => ['gate_passes.php', 'handle_get_gate_pass_log'],
+        'get_gate_pass_qr'            => ['gate_passes.php', 'handle_get_gate_pass_qr'],
+
+        // ── Facility Calendar (#64) ───────────────────────────────────
+        'get_facilities'              => ['bookings.php', 'handle_get_facilities'],
+        'manage_facility'             => ['bookings.php', 'handle_manage_facility'],
+        'block_facility_dates'        => ['bookings.php', 'handle_block_facility_dates'],
+        'check_booking_availability'  => ['bookings.php', 'handle_check_booking_availability'],
+        'get_calendar_events'         => ['bookings.php', 'handle_get_calendar_events'],
+
+        // ── Maintenance Dashboard (#65) ───────────────────────────────
+        'get_maintenance_board'       => ['maintenance.php', 'handle_get_maintenance_board'],
+        'get_maintenance_stats'       => ['maintenance.php', 'handle_get_maintenance_stats'],
+        'assign_maintenance'          => ['maintenance.php', 'handle_assign_maintenance'],
+        'update_maintenance_status'   => ['maintenance.php', 'handle_update_maintenance_status'],
+        'add_maintenance_activity'    => ['maintenance.php', 'handle_add_maintenance_activity'],
+        'rate_maintenance'            => ['maintenance.php', 'handle_rate_maintenance'],
+        'get_maintenance_timeline'    => ['maintenance.php', 'handle_get_maintenance_timeline'],
+        'escalate_maintenance'        => ['maintenance.php', 'handle_escalate_maintenance'],
+        'get_maintenance_sla_report'  => ['maintenance.php', 'handle_get_maintenance_sla_report'],
     ];
 }

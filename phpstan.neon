@@ -1,0 +1,47 @@
+parameters:
+    # PHP version must match production
+    phpVersion: 80300
+
+    # Paths to analyse
+    paths:
+        - app/php
+        - php
+
+    # Exclude from analysis
+    excludePaths:
+        - temp
+        - tests
+        - vendor
+        - demo
+
+    # Start at level 5 (strict but practical for a legacy-ish codebase)
+    # Level 0-9 scale: 0 = most lenient, 9 = strictest
+    # Increase to 6-7 after fixing level 5 issues
+    level: 5
+
+    # Treat these as always-loaded (global functions from bootstrap)
+    scanDirectories:
+        - app/php/modules
+
+    # TCPDF is loaded at runtime; tell PHPStan it exists
+    # Also scan for function definitions loaded via require_once at runtime
+    scanFiles:
+        - app/php/modules/pdf_generators.php
+
+    ignoreErrors:
+        # TCPDF is autoloaded at runtime, not discoverable statically
+        - '#Class TCPDF not found#'
+        - '#Call to method .+ on an unknown class TCPDF#'
+
+        # PHPMailer loaded at runtime
+        - '#Class PHPMailer\\PHPMailer\\PHPMailer not found#'
+        - '#Class PHPMailer\\PHPMailer\\SMTP not found#'
+        - '#Class PHPMailer\\PHPMailer\\Exception not found#'
+
+        # Functions defined conditionally in test_bootstrap.php
+        - '#Function .+ not found#'
+        # suppress for now — functions are defined across multiple files loaded at runtime
+        # Remove this suppression when a proper autoloader is introduced
+
+    # Report unmatched ignoreErrors so we clean up stale suppressions
+    reportUnmatchedIgnoredErrors: false

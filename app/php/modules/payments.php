@@ -281,11 +281,23 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
             $unpaidArrears = $arrStmt->fetchAll(PDO::FETCH_ASSOC);
 
             // For each dues arrear: pay linked penalties first, then the arrear
-            $penaltyStmt = $pdo->prepare(
-                "SELECT id, amount FROM arrears
-                 WHERE source_arrear_id = ? AND type = 'penalty' AND status = 'unpaid'
-                 ORDER BY year ASC, month ASC"
-            );
+            // Guard: source_arrear_id column may not exist if migration 001 hasn't been applied
+            $hasSourceArrearCol = (bool) $pdo->query(
+                "SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE()
+                   AND TABLE_NAME = 'arrears'
+                   AND COLUMN_NAME = 'source_arrear_id'
+                 LIMIT 1"
+            )->fetchColumn();
+
+            $penaltyStmt = null;
+            if ($hasSourceArrearCol) {
+                $penaltyStmt = $pdo->prepare(
+                    "SELECT id, amount FROM arrears
+                     WHERE source_arrear_id = ? AND type = 'penalty' AND status = 'unpaid'
+                     ORDER BY year ASC, month ASC"
+                );
+            }
             $totalPenaltiesPaid = '0.00';
             $amountForDues = number_format((float)$amountForDues, 2, '.', '');
 
@@ -294,9 +306,12 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
                     break;
                 }
 
-                // Pay linked penalties first
-                $penaltyStmt->execute([$arrear['id']]);
-                $linkedPenalties = $penaltyStmt->fetchAll(PDO::FETCH_ASSOC);
+                // Pay linked penalties first (if penalty tracking is available)
+                $linkedPenalties = [];
+                if ($penaltyStmt) {
+                    $penaltyStmt->execute([$arrear['id']]);
+                    $linkedPenalties = $penaltyStmt->fetchAll(PDO::FETCH_ASSOC);
+                }
                 foreach ($linkedPenalties as $penalty) {
                     if (bccomp($amountForDues, '0.01', 2) < 0) {
                         break;
@@ -485,6 +500,199 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
     });
 
     return $response;
+}
+
+// ── Service payment (POS "Other Services") ──────────────────────────────────
+
+/**
+ * Process a one-off service/product payment from POS.
+ * Creates: payment → auto-invoice → journal entry.
+ *
+ * @param PDO   $pdo
+ * @param array $data  Expected keys: property_id, product_id, or_number, payment_method,
+ *                     payment_date, reference_number (opt), send_email (opt)
+ * @param int   $user_id
+ * @param string $role
+ * @param bool  $granted
+ * @return array{status: string, message?: string, payment_id?: int, invoice_id?: int}
+ */
+function handle_process_service_payment(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $property_id   = (int)($data['property_id'] ?? 0);
+    $product_id    = (int)($data['product_id'] ?? 0);
+    $or_number     = trim($data['or_number'] ?? '');
+    $payment_method = trim($data['payment_method'] ?? '');
+    $payment_date  = !empty($data['payment_date']) ? trim($data['payment_date']) : date('Y-m-d');
+    $reference_num = trim($data['reference_number'] ?? '');
+
+    // ── Validate ─────────────────────────────────────────────────────────────
+    if ($property_id <= 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Property is required.'];
+    }
+    if ($product_id <= 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Product/Service is required.'];
+    }
+    if ($or_number === '') {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'OR Number is required.'];
+    }
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $payment_date)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid payment date format.'];
+    }
+
+    // ── Fetch property ───────────────────────────────────────────────────────
+    $prop_stmt = $pdo->prepare(
+        "SELECT id, block, lot, owner_id FROM properties WHERE id = ?"
+    );
+    $prop_stmt->execute([$property_id]);
+    $property = $prop_stmt->fetch(\PDO::FETCH_ASSOC);
+    if (!$property) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Property not found.'];
+    }
+
+    // ── Fetch product ────────────────────────────────────────────────────────
+    $prod_stmt = $pdo->prepare(
+        "SELECT id, code, name, unit_amount, gl_account, category FROM products_services WHERE id = ?"
+    );
+    $prod_stmt->execute([$product_id]);
+    $product = $prod_stmt->fetch(\PDO::FETCH_ASSOC);
+    if (!$product) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Product/Service not found.'];
+    }
+
+    // ── Resolve price: property override → catalog ───────────────────────────
+    $override_stmt = $pdo->prepare(
+        "SELECT override_amount FROM property_services
+         WHERE property_id = ? AND product_id = ? AND status = 'active'"
+    );
+    $override_stmt->execute([$property_id, $product_id]);
+    $override = $override_stmt->fetchColumn();
+
+    $amount = ($override !== false && $override !== null)
+        ? $override
+        : $product['unit_amount'];
+    $amount = bcadd((string)$amount, '0', 2);
+
+    if (bccomp($amount, '0.01', 2) < 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Product amount must be greater than zero.'];
+    }
+
+    // ── Convert product code to payment_type slug ────────────────────────────
+    $payment_type = strtolower($product['code']);
+
+    $pdo->beginTransaction();
+    try {
+        // ── 1. Payment record ────────────────────────────────────────────────
+        $pay_stmt = $pdo->prepare(
+            "INSERT INTO payments
+             (property_id, payment_type, amount, or_number, receipt_type,
+              payment_method, reference_number, payment_date,
+              cashier_id, processed_by_user_id)
+             VALUES (?, ?, ?, ?, 'OR', ?, ?, ?, ?, ?)"
+        );
+        $pay_stmt->execute([
+            $property_id, $payment_type, $amount, $or_number,
+            $payment_method !== '' ? $payment_method : null,
+            $reference_num !== '' ? $reference_num : null,
+            $payment_date, $user_id, $user_id,
+        ]);
+        $payment_id = (int)$pdo->lastInsertId();
+
+        // ── 2. Auto-invoice ──────────────────────────────────────────────────
+        $invoice_number = generate_invoice_number($pdo);
+        $inv_stmt = $pdo->prepare(
+            "INSERT INTO invoices
+             (invoice_number, property_id, owner_id, issue_date, due_date,
+              subtotal, total_amount, amount_paid, balance_due,
+              status, source, recurring_product_id, created_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'paid', 'product_service', ?, ?)"
+        );
+        $inv_stmt->execute([
+            $invoice_number, $property_id, $property['owner_id'] ?? null,
+            $payment_date, $payment_date,
+            $amount, $amount, $amount,
+            $product_id, $user_id,
+        ]);
+        $invoice_id = (int)$pdo->lastInsertId();
+
+        // Invoice line item
+        $item_type = match ($product['category']) {
+            'dues'    => 'dues',
+            'fee'     => 'fee',
+            'bond'    => 'bond',
+            'penalty' => 'penalty',
+            default   => 'service',
+        };
+        $pdo->prepare(
+            "INSERT INTO invoice_items
+             (invoice_id, product_service_id, description, item_type,
+              quantity, unit_price, amount, sort_order)
+             VALUES (?, ?, ?, ?, 1, ?, ?, 0)"
+        )->execute([
+            $invoice_id, $product_id, $product['name'],
+            $item_type, $amount, $amount,
+        ]);
+
+        // Link payment to invoice
+        $pdo->prepare(
+            "INSERT INTO invoice_payments (invoice_id, payment_id, amount_applied, applied_by)
+             VALUES (?, ?, ?, ?)"
+        )->execute([$invoice_id, $payment_id, $amount, $user_id]);
+
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('process_service_payment error: ' . $e->getMessage());
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'An internal error occurred. Please try again.'];
+    }
+
+    // ── Post-commit: journal entry + logging (non-critical) ──────────────────
+    $blk = $property['block'] ?? '?';
+    $lot = $property['lot'] ?? '?';
+
+    try {
+        $desc = "Payment received: {$product['name']} - Blk {$blk} Lot {$lot} (OR# {$or_number})";
+        create_payment_journal_entry(
+            $pdo, $payment_id, $payment_type,
+            $amount, $payment_method,
+            $payment_date, $or_number, $desc, $user_id
+        );
+    } catch (\Throwable $e) {
+        error_log('Auto-JE (service_payment) failed: ' . $e->getMessage());
+    }
+
+    try {
+        log_action($pdo, $user_id, 'SERVICE_PAYMENT',
+            "Service payment: {$product['name']} ₱{$amount} for Blk {$blk} Lot {$lot} (OR# {$or_number})");
+    } catch (\Throwable $e) {
+        error_log('log_action SERVICE_PAYMENT failed: ' . $e->getMessage());
+    }
+
+    try {
+        log_property_event(
+            $pdo, $property_id, 'SERVICE_PAYMENT',
+            "Service payment: {$product['name']} ₱{$amount} (OR# {$or_number})",
+            $user_id, $payment_id
+        );
+    } catch (\Throwable $e) {
+        error_log('log_property_event SERVICE_PAYMENT failed: ' . $e->getMessage());
+    }
+
+    return [
+        'status'     => 'success',
+        'message'    => 'Service payment processed.',
+        'payment_id' => $payment_id,
+        'invoice_id' => $invoice_id,
+    ];
 }
 
 /**

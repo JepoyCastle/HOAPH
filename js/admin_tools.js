@@ -8,19 +8,36 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 const MODULES = [
-    { key: 'payments', label: 'Payments', group: 'Financials' },
+    // Core modules — always visible, toggle disabled
+    { key: 'dashboard', label: 'Dashboard', group: 'Core', core: true },
+    { key: 'properties', label: 'Properties', group: 'Core', core: true },
+    { key: 'owners', label: 'Homeowners', group: 'Core', core: true },
+    { key: 'payments', label: 'Payments', group: 'Core', core: true },
+    { key: 'products_services', label: 'Products & Services', group: 'Core', core: true },
+    { key: 'dues_matrix', label: 'Dues Matrix', group: 'Core', core: true },
+    { key: 'weekly_reports', label: 'Weekly Reports', group: 'Core', core: true },
+    { key: 'delinquency_history', label: 'Delinquency History', group: 'Core', core: true },
+    { key: 'guard_accounts', label: 'Guard Portal', group: 'Core', core: true },
+    { key: 'portal_users', label: 'Portal Users', group: 'Core', core: true },
+    { key: 'letter_templates', label: 'Letter Templates', group: 'Core', core: true },
+    { key: 'module_management', label: 'Module Management', group: 'Core', core: true },
+    { key: 'backup_export', label: 'Backup & Export', group: 'Core', core: true },
+    { key: 'portal_editor', label: 'Portal Editor', group: 'Core', core: true },
+    { key: 'lookup_manager', label: 'Lookup Manager', group: 'Core', core: true },
+    { key: 'feature_roadmap', label: 'Feature Roadmap', group: 'Core', core: true },
+    // Toggleable modules
     { key: 'payment_proofs', label: 'Payment Proofs', group: 'Financials' },
     { key: 'expenses', label: 'Expenses', group: 'Financials' },
     { key: 'budget', label: 'Budget', group: 'Financials' },
     { key: 'refunds', label: 'Bond Refunds', group: 'Financials' },
     { key: 'invoices', label: 'Invoices', group: 'Financials' },
+    { key: 'discount_rules', label: 'Discounts', group: 'Financials' },
     { key: 'chart_of_accounts', label: 'Chart of Accounts', group: 'Accounting' },
     { key: 'journal_entries', label: 'Journal Entries', group: 'Accounting' },
     { key: 'fund_transfers', label: 'Fund Transfers', group: 'Accounting' },
     { key: 'transaction_history', label: 'General Ledger', group: 'Accounting' },
     { key: 'financial_reports', label: 'Financial Reports', group: 'Accounting' },
-    { key: 'properties', label: 'Properties', group: 'Community' },
-    { key: 'owners', label: 'Homeowners', group: 'Community' },
+    { key: 'tenants', label: 'Tenants', group: 'Community' },
     { key: 'property_transfer', label: 'Property Transfer', group: 'Community' },
     { key: 'communications', label: 'Messages', group: 'Community' },
     { key: 'announcements', label: 'Announcements', group: 'Community' },
@@ -33,7 +50,10 @@ const MODULES = [
     { key: 'inventory', label: 'Inventory', group: 'Assets' },
     { key: 'rentals', label: 'Rentals', group: 'Assets' },
     { key: 'bookings', label: 'Facility Booking', group: 'Assets' },
-    { key: 'maintenance', label: 'Maintenance Requests', group: 'Assets' }
+    { key: 'facilities', label: 'Facility Management', group: 'Assets' },
+    { key: 'maintenance', label: 'Maintenance Requests', group: 'Assets' },
+    { key: 'gate_passes', label: 'Gate Passes', group: 'Assets' },
+    { key: 'dhsud_reports', label: 'DHSUD Reports', group: 'Compliance' },
 ];
 
 App.renderModuleManagementPage = async function(container) {
@@ -60,7 +80,8 @@ App.renderModuleManagementPage = async function(container) {
         col.className = 'col-md-6 col-lg-4';
         const items = mods.map(m => {
             const settingKey = 'module_' + m.key + '_enabled';
-            const isOn = this.settings?.[settingKey] !== '0'; // default ON
+            const isCore = !!m.core;
+            const isOn = isCore || this.settings?.[settingKey] !== '0'; // core always ON, others default ON
             return `
             <div class="d-flex justify-content-between align-items-center py-2 border-bottom">
                 <div>
@@ -68,7 +89,7 @@ App.renderModuleManagementPage = async function(container) {
                     <div class="text-muted small">${m.key}</div>
                 </div>
                 <div class="form-check form-switch mb-0">
-                    <input class="form-check-input module-toggle" type="checkbox" data-key="${settingKey}" ${isOn ? 'checked' : ''} style="width:3em;height:1.5em;cursor:pointer">
+                    <input class="form-check-input ${isCore ? '' : 'module-toggle'}" type="checkbox" data-key="${settingKey}" ${isOn ? 'checked' : ''} ${isCore ? 'disabled' : ''} style="width:3em;height:1.5em;cursor:${isCore ? 'not-allowed' : 'pointer'}" ${isCore ? 'title="Core module — cannot be disabled"' : ''}>
                 </div>
             </div>`;
         }).join('');
@@ -88,9 +109,7 @@ App.renderModuleManagementPage = async function(container) {
             const val = sw.checked ? '1' : '0';
             sw.disabled = true;
             try {
-                const fd = new FormData();
-                fd.append(key, val);
-                const res = await this.api('save_module_config', fd, 'POST');
+                const res = await this.api('save_module_config', { [key]: val }, 'POST');
                 if (res?.status === 'success') {
                     this.settings[key] = val;
                     this.showToast(sw.checked ? 'Module enabled' : 'Module disabled', 'success');
@@ -744,29 +763,30 @@ App.renderPortalEditorPage = async function(container) {
     // Save handler
     document.getElementById('portal-editor-form').addEventListener('submit', async (e) => {
         e.preventDefault();
-        const fd = new FormData();
-        fd.append('portal_primary_color', document.getElementById('pe-primary').value);
-        fd.append('portal_accent_color', document.getElementById('pe-accent').value);
-        fd.append('portal_gradient_start', document.getElementById('pe-grad-start').value);
-        fd.append('portal_gradient_end', document.getElementById('pe-grad-end').value);
-        fd.append('portal_banner_text', document.getElementById('pe-banner').value);
-        fd.append('portal_welcome_message', document.getElementById('pe-welcome').value);
-        fd.append('portal_footer_text', document.getElementById('pe-footer').value);
-        fd.append('portal_feature_cards', JSON.stringify(fcCards));
+        const payload = {
+            portal_primary_color: document.getElementById('pe-primary').value,
+            portal_accent_color: document.getElementById('pe-accent').value,
+            portal_gradient_start: document.getElementById('pe-grad-start').value,
+            portal_gradient_end: document.getElementById('pe-grad-end').value,
+            portal_banner_text: document.getElementById('pe-banner').value,
+            portal_welcome_message: document.getElementById('pe-welcome').value,
+            portal_footer_text: document.getElementById('pe-footer').value,
+            portal_feature_cards: JSON.stringify(fcCards),
+        };
 
         // Module toggles
         document.querySelectorAll('.mod-toggle').forEach(cb => {
-            fd.append(cb.dataset.key, cb.checked ? '1' : '0');
+            payload[cb.dataset.key] = cb.checked ? '1' : '0';
         });
 
         const btn = e.target.querySelector('button[type=submit]');
         btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving...';
         try {
-            const res = await this.api('save_portal_settings', fd, 'POST');
+            const res = await this.api('save_portal_settings', payload, 'POST');
             if (res?.status === 'success') {
                 // Update local settings cache
                 PORTAL_SETTINGS_KEYS.forEach(k => {
-                    this.settings[k] = fd.get(k) || '';
+                    this.settings[k] = payload[k] || '';
                 });
                 // Also cache module toggles
                 document.querySelectorAll('.mod-toggle').forEach(cb => {
@@ -783,31 +803,54 @@ App.renderPortalEditorPage = async function(container) {
 
 // Helper: build sidebar links HTML (for module toggle refresh)
 App.buildSidebarLinks = async function() {
+    // IMPORTANT: Keep this navGroups in sync with the canonical sidebar in app.js render()
     const navGroups = {
         'Main': [ { path: 'dashboard', icon: 'house-door', text: 'Dashboard' } ],
+        'Properties & Community': [
+            { path: 'properties', icon: 'building', text: 'Properties'},
+            { path: 'owners', icon: 'people', text: 'Homeowners'},
+            { path: 'tenants', icon: 'person-lines-fill', text: 'Tenants'},
+            { path: 'property_transfer', icon: 'arrow-left-right', text: 'Property Transfer'},
+            { path: 'stickers', icon: 'car-front-fill', text: 'Car Stickers' },
+            { path: 'concerns', icon: 'chat-left-text', text: 'Concerns' },
+            { path: 'violations', icon: 'exclamation-octagon', text: 'Violations' },
+            { path: 'construction_permits', icon: 'hammer', text: 'Construction Permits' },
+        ],
         'Financials': [
             { path: 'payments', icon: 'receipt-cutoff', text: 'Payments' },
             { path: 'payment_proofs', icon: 'camera-fill', text: 'Payment Proofs' },
             { path: 'expenses', icon: 'wallet2', text: 'Expenses' },
             { path: 'budget', icon: 'clipboard-data', text: 'Budget' },
-            { path: 'refunds', icon: 'arrow-return-left', text: 'Bond Refunds' }
+            { path: 'refunds', icon: 'arrow-return-left', text: 'Bond Refunds' },
+            { path: 'invoices', icon: 'receipt', text: 'Invoices' },
+            { path: 'products_services', icon: 'tags', text: 'Products & Services' },
+            { path: 'discount_rules', icon: 'percent', text: 'Discounts' },
+            { path: 'dues_matrix', icon: 'grid-3x3', text: 'Dues Matrix' }
         ],
-        'Community Management': [
-            { path: 'properties', icon: 'building', text: 'Properties'},
-            { path: 'owners', icon: 'people', text: 'Homeowners'},
-            { path: 'property_transfer', icon: 'arrow-left-right', text: 'Property Transfer'},
-            { path: 'weekly_reports', icon: 'journal-check', text: 'Weekly Reports'},
+        'Accounting': [
+            { path: 'chart_of_accounts', icon: 'journal-bookmark', text: 'Chart of Accounts' },
+            { path: 'journal_entries', icon: 'pencil-square', text: 'Journal Entries' },
+            { path: 'fund_transfers', icon: 'arrow-left-right', text: 'Fund Transfers' },
+            { path: 'transaction_history', icon: 'clock-history', text: 'General Ledger' },
+            { path: 'financial_reports', icon: 'graph-up', text: 'Financial Reports' }
+        ],
+        'Communications': [
             { path: 'communications', icon: 'envelope-fill', text: 'Messages' },
             { path: 'announcements', icon: 'megaphone', text: 'Announcements' },
             { path: 'events', icon: 'calendar-event', text: 'Events' },
-            { path: 'violations', icon: 'exclamation-octagon', text: 'Violations' },
-            { path: 'stickers', icon: 'car-front-fill', text: 'Car Stickers' }
+            { path: 'weekly_reports', icon: 'journal-check', text: 'Weekly Reports'},
         ],
         'Assets & Facilities': [
             { path: 'inventory', icon: 'box-seam', text: 'Inventory'},
             { path: 'rentals', icon: 'cart-check', text: 'Rentals'},
             { path: 'bookings', icon: 'calendar-check', text: 'Facility Booking' },
-            { path: 'maintenance', icon: 'tools', text: 'Maintenance Requests' }
+            { path: 'facilities', icon: 'buildings', text: 'Facility Management' },
+            { path: 'maintenance', icon: 'tools', text: 'Maintenance Requests' },
+            { path: 'gate_passes', icon: 'qr-code', text: 'Gate Passes' }
+        ],
+        'Audit & Compliance': [
+            { path: 'delinquency_history', icon: 'clock-history', text: 'Delinquency History' },
+            { path: 'dhsud_reports', icon: 'file-earmark-bar-graph', text: 'DHSUD Reports' }
         ],
         'Administration': [
             { path: 'lookup_manager', icon: 'ui-checks-grid', text: 'Lookup Manager' },
@@ -820,25 +863,52 @@ App.buildSidebarLinks = async function() {
             { path: 'feature_roadmap', icon: 'map', text: 'Feature Roadmap' }
         ]
     };
-    const alwaysVisible = ['dashboard','settings','users','audit_log','lookup_manager','guard_accounts','portal_users','letter_templates','module_management','backup_export','portal_editor','feature_roadmap','profile','reports','documents','weekly_reports'];
+    const alwaysVisible = ['dashboard','properties','owners','payments','products_services','dues_matrix','settings','users','audit_log','delinquency_history','guard_accounts','portal_users','letter_templates','module_management','backup_export','portal_editor','feature_roadmap','lookup_manager','profile','reports','documents','weekly_reports'];
+
+    const professionalOnlyModules = [
+        'chart_of_accounts', 'journal_entries', 'fund_transfers',
+        'transaction_history', 'financial_reports',
+        'guard_accounts', 'concerns', 'expenses', 'budget',
+        'violations', 'construction_permits', 'refunds',
+        'inventory', 'rentals', 'bookings', 'maintenance',
+        'stickers', 'property_transfer', 'letter_templates',
+        'delinquency_history', 'audit_log',
+        'gate_passes', 'facilities', 'dhsud_reports',
+    ];
+    const currentPlan = this.settings?.saas_plan || 'professional';
+    const isStarterPlan = currentPlan === 'standard';
+
     let html = '';
     for (const groupName in navGroups) {
         const links = navGroups[groupName]
             .filter(link => {
-                // Module Management is priority: if disabled, hide for everyone
                 if (!alwaysVisible.includes(link.path)) {
                     const flag = this.settings?.['module_' + link.path + '_enabled'];
                     if (flag === '0') return false;
                 }
-                // Sidebar visibility uses role template (not custom_permissions)
                 if (!this.hasRoleAccess(link.path)) return false;
                 return true;
             })
             .map(link => {
                 const badge = link.path === 'communications' ? '<span class="badge bg-danger rounded-pill ms-auto comms-sidebar-badge d-none">0</span>' : '';
+                const isLocked = isStarterPlan && professionalOnlyModules.includes(link.path);
+                if (isLocked) {
+                    return `<li class="nav-item"><a class="nav-link d-flex align-items-center text-muted plan-locked-link" href="#/${link.path}" data-locked="true" title="Upgrade to Professional plan to unlock"><i class="bi bi-${link.icon}"></i> ${link.text}<span class="badge bg-warning text-dark ms-auto" style="font-size:0.6rem">PRO</span></a></li>`;
+                }
                 return `<li class="nav-item"><a class="nav-link d-flex align-items-center" href="#/${link.path}"><i class="bi bi-${link.icon}"></i> ${link.text}${badge}</a></li>`;
             }).join('');
-        if (links) html += `<h6 class="sidebar-heading">${groupName}</h6><ul class="nav flex-column">${links}</ul>`;
+        if (links) {
+            if (groupName === 'Main') {
+                html += `<ul class="nav flex-column">${links}</ul>`;
+            } else {
+                const groupId = groupName.toLowerCase().replace(/[^a-z0-9]/g, '_');
+                const currentPath = window.location.hash.replace('#/', '').split('/')[0] || 'dashboard';
+                const hasActivePage = navGroups[groupName].some(l => l.path === currentPath);
+                const savedGroupState = JSON.parse(localStorage.getItem('sidebarGroupState') || '{}');
+                const isCollapsed = hasActivePage ? false : (savedGroupState[groupId] === false);
+                html += `<h6 class="sidebar-heading sidebar-group-toggle${isCollapsed ? ' collapsed' : ''}" data-group="${groupId}"><span>${groupName}</span><i class="bi bi-chevron-down sidebar-chevron"></i></h6><ul class="nav flex-column sidebar-group-items${isCollapsed ? ' collapsed' : ''}" data-group="${groupId}">${links}</ul>`;
+            }
+        }
     }
     return html;
 };
@@ -1995,6 +2065,46 @@ const ROADMAP_DATA = [
 ❌ Documents & File Manager
 ❌ Vehicle Stickers & Tenants`,
         dep: 'None — pure HTML/CSS'
+    },
+    {
+        id: 57, cat: 'Administration & AI', icon: 'magic', status: 'done', effort: '-',
+        name: 'First-Login Setup Wizard',
+        desc: '7-step guided wizard that walks new tenants through initial HOA configuration on first login.',
+        capabilities: ['7-step progressive wizard', 'HOA info, billing, modules, properties, users, review, finish', 'Progress persistence across sessions', 'Module-aware Getting Started checklist'],
+        impactedModules: ['Dashboard', 'Settings'],
+        dep: ''
+    },
+    {
+        id: 58, cat: 'Administration & AI', icon: 'globe', status: 'done', effort: '-',
+        name: 'Demo Access & Live Neighborhood Map',
+        desc: 'Self-guided demo access for HOA System/Portal/Guard with shared credentials and live lot-status map integration.',
+        capabilities: ['Public demo credentials', 'Live lot status data on map', 'Local DB fallback when upstream unavailable'],
+        impactedModules: ['Landing Page', 'Demo Site'],
+        dep: ''
+    },
+    {
+        id: 59, cat: 'Billing & Invoicing', icon: 'credit-card', status: 'done', effort: '-',
+        name: 'CC-on-File Subscription Flow',
+        desc: 'Require credit card payment at subscription time via PayMongo. Card is saved and locked to the subscription. Payment methods management with set-default and remove.',
+        capabilities: ['PayMongo checkout redirect on subscribe', 'Card auto-saved from webhook payment data', 'Locked card prevents removal during active subscription', 'Payment methods card on billing page', 'Set default / remove payment method actions'],
+        impactedModules: ['SaaS Billing', 'SaaS API'],
+        dep: 'PayMongo API'
+    },
+    {
+        id: 60, cat: 'Administration & AI', icon: 'gear-wide-connected', status: 'done', effort: '-',
+        name: 'SaaS Setup Wizard',
+        desc: 'Moved the 7-step HOA setup wizard from the tenant app to the SaaS dashboard. Wizard must be completed before accessing the HOA instance. Settings are saved remotely to the tenant DB via the SaaS API.',
+        capabilities: ['7-step guided wizard on SaaS dashboard (#wizard route)', 'Saves settings to tenant DB via saas_wizard.php', 'Wizard completion gates HOA instance access', 'Step validation with save-per-step', 'SMTP presets, module toggles with dependency cascade', 'Review & Launch final step'],
+        impactedModules: ['SaaS Dashboard', 'SaaS API', 'Tenant Resolver'],
+        dep: ''
+    },
+    {
+        id: 61, cat: 'Administration & AI', icon: 'clock-history', status: 'done', effort: '-',
+        name: '14-Day Free Trial System',
+        desc: 'Every new tenant gets a 14-day free trial automatically on registration, regardless of subscription. Subscribing adds +15 days. Trial status shown on dashboard with countdown. HOA access blocked when trial expires and no active subscription.',
+        capabilities: ['14-day trial auto-created on tenant provisioning', '+15 day extension on first payment', 'Trial days countdown on dashboard stat card', 'Trial/expired status pills and alert banners', 'Tenant resolver gate: wizard + (trial OR subscription)', 'Subscription cache with wizard_done flag'],
+        impactedModules: ['SaaS Auth', 'SaaS Billing', 'SaaS Dashboard', 'Tenant Resolver'],
+        dep: ''
     }
 ];
 

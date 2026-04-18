@@ -57,7 +57,11 @@ const WIZARD_ALLOWED_KEYS = [
     'module_events_enabled', 'module_stickers_enabled',
     'module_maintenance_enabled', 'module_rentals_enabled',
     'module_inventory_enabled', 'module_property_transfer_enabled',
-    'module_neighborhood_map_enabled',
+    'module_neighborhood_map_enabled', 'module_owners_enabled',
+    'module_tenants_enabled', 'module_facilities_enabled',
+    'module_gate_passes_enabled', 'module_dhsud_reports_enabled',
+    'module_products_services_enabled', 'module_discount_rules_enabled',
+    'module_dues_matrix_enabled',
 
     // Step 7: Completion flag
     'setup_wizard_completed',
@@ -128,8 +132,16 @@ const WIZARD_VALIDATION = [
     'module_maintenance_enabled'           => ['type' => 'bool'],
     'module_rentals_enabled'               => ['type' => 'bool'],
     'module_inventory_enabled'             => ['type' => 'bool'],
+    'module_owners_enabled'                => ['type' => 'bool'],
     'module_property_transfer_enabled'     => ['type' => 'bool'],
     'module_neighborhood_map_enabled'      => ['type' => 'bool'],
+    'module_tenants_enabled'               => ['type' => 'bool'],
+    'module_facilities_enabled'            => ['type' => 'bool'],
+    'module_gate_passes_enabled'           => ['type' => 'bool'],
+    'module_dhsud_reports_enabled'         => ['type' => 'bool'],
+    'module_products_services_enabled'     => ['type' => 'bool'],
+    'module_discount_rules_enabled'        => ['type' => 'bool'],
+    'module_dues_matrix_enabled'           => ['type' => 'bool'],
     'dhsud_registration_number'            => ['max' => 100],
     'reserve_fund_percentage'              => ['type' => 'decimal', 'min' => 0, 'max' => 100],
     'penalty_trigger_day'                  => ['type' => 'int', 'min' => 1, 'max' => 28],
@@ -247,6 +259,23 @@ function handle_save_setup_wizard(PDO $pdo, array $data, int $user_id, string $r
         apply_arrears_event($pdo);
     }
 
+    // Sync billing rates to products_services catalog when Step 2 is saved
+    if ($current_step === 2) {
+        $mode       = $clean['dues_billing_mode'] ?? get_setting($pdo, 'dues_billing_mode') ?? 'per_sqm';
+        $per_sqm    = $clean['pesos_per_sqm'] ?? get_setting($pdo, 'pesos_per_sqm') ?? '0';
+        $flat_rate  = $clean['flat_rate_amount'] ?? get_setting($pdo, 'flat_rate_amount') ?? '0';
+        $pt         = ($mode === 'flat_rate') ? 'fixed' : 'per_sqm';
+        $ua         = ($pt === 'fixed') ? $flat_rate : $per_sqm;
+
+        if ((float)$ua > 0) {
+            $pdo->prepare(
+                "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, is_recurring, recurrence_interval, status, sort_order)
+                 VALUES ('MONTHLY_DUES', 'Monthly Dues', 'Regular monthly homeowner association dues', 'dues', ?, ?, 1, 'monthly', 'active', 1)
+                 ON DUPLICATE KEY UPDATE pricing_type = VALUES(pricing_type), unit_amount = VALUES(unit_amount)"
+            )->execute([$pt, $ua]);
+        }
+    }
+
     log_action(
         $pdo,
         $user_id,
@@ -289,20 +318,57 @@ function handle_complete_setup_wizard(PDO $pdo, array $data, int $user_id, strin
         ];
     }
 
-    // Validate billing rate is set for the chosen mode
-    $mode = get_setting($pdo, 'dues_billing_mode');
-    if ($mode === 'per_sqm') {
-        $rate = (float)(get_setting($pdo, 'pesos_per_sqm') ?: '0');
-        if ($rate <= 0) {
+    // Validate billing rate is set — check catalog first, then settings
+    $duesProduct = $pdo->prepare(
+        "SELECT unit_amount, pricing_type FROM products_services WHERE code = 'MONTHLY_DUES' AND status = 'active' LIMIT 1"
+    );
+    $duesProduct->execute();
+    $duesRow = $duesProduct->fetch(PDO::FETCH_ASSOC);
+
+    if (!$duesRow || (float)$duesRow['unit_amount'] <= 0) {
+        // Try to seed from settings as last resort
+        $mode      = get_setting($pdo, 'dues_billing_mode') ?: 'per_sqm';
+        $per_sqm   = get_setting($pdo, 'pesos_per_sqm') ?: '0';
+        $flat_rate = get_setting($pdo, 'flat_rate_amount') ?: '0';
+        $pt = ($mode === 'flat_rate') ? 'fixed' : 'per_sqm';
+        $ua = ($pt === 'fixed') ? $flat_rate : $per_sqm;
+
+        if ((float)$ua <= 0) {
             http_response_code(400);
-            return ['status' => 'error', 'message' => 'Please set the per-sqm billing rate in Step 2 before launching.'];
+            return ['status' => 'error', 'message' => 'Please set the billing rate in Step 2 before launching.'];
         }
-    } elseif ($mode === 'flat_rate') {
-        $rate = (float)(get_setting($pdo, 'flat_rate_amount') ?: '0');
-        if ($rate <= 0) {
-            http_response_code(400);
-            return ['status' => 'error', 'message' => 'Please set the flat rate amount in Step 2 before launching.'];
-        }
+
+        $pdo->prepare(
+            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, is_recurring, recurrence_interval, status, sort_order)
+             VALUES ('MONTHLY_DUES', 'Monthly Dues', 'Regular monthly homeowner association dues', 'dues', ?, ?, 1, 'monthly', 'active', 1)
+             ON DUPLICATE KEY UPDATE pricing_type = VALUES(pricing_type), unit_amount = VALUES(unit_amount)"
+        )->execute([$pt, $ua]);
+    }
+
+    // Ensure MEMBERSHIP_FEE exists (derive from dues if not set)
+    $memCheck = $pdo->prepare("SELECT id FROM products_services WHERE code = 'MEMBERSHIP_FEE' AND status = 'active' LIMIT 1");
+    $memCheck->execute();
+    if (!$memCheck->fetch()) {
+        $duesRow  = $duesRow ?: ['unit_amount' => $ua ?? '8.00'];
+        $memRate  = get_setting($pdo, 'membership_fee_per_sqm') ?: bcmul((string)$duesRow['unit_amount'], '4', 2);
+        $pdo->prepare(
+            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, status, sort_order)
+             VALUES ('MEMBERSHIP_FEE', 'Membership Fee', 'One-time HOA membership fee calculated per square meter', 'fee', 'per_sqm', ?, 'active', 2)
+             ON DUPLICATE KEY UPDATE unit_amount = CASE WHEN unit_amount <= 0 THEN VALUES(unit_amount) ELSE unit_amount END"
+        )->execute([$memRate]);
+    }
+
+    // Ensure bond products exist with defaults
+    $bondDefaults = [
+        ['BOND_INTERIOR', 'Construction Bond - Interior', 'Refundable construction bond for interior renovations', 'bond', '10000.00', 3],
+        ['BOND_EXTERIOR', 'Construction Bond - Exterior', 'Refundable construction bond for exterior renovations', 'bond', '20000.00', 4],
+    ];
+    foreach ($bondDefaults as [$bCode, $bName, $bDesc, $bCat, $bAmt, $bSort]) {
+        $pdo->prepare(
+            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, status, sort_order)
+             VALUES (?, ?, ?, ?, 'fixed', ?, 'active', ?)
+             ON DUPLICATE KEY UPDATE id = id"
+        )->execute([$bCode, $bName, $bDesc, $bCat, $bAmt, $bSort]);
     }
 
     $pdo->prepare(

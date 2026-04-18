@@ -98,6 +98,33 @@ function handle_save_account(PDO $pdo, array $data, int $user_id, string $role, 
         return ['status' => 'error', 'message' => "Account code '{$code}' already exists."];
     }
 
+    // Auto-detect DHSUD category from code prefix (skip header accounts like 1000, 2000)
+    $dhsud_cat = null;
+    if (!$is_header && !preg_match('/^\d000$/', $code)) {
+        $dhsud_cat = match (true) {
+            in_array($code[0] ?? '', ['1'], true) && preg_match('/cash|bank/i', $name)        => 'cash_and_equivalents',
+            in_array($code[0] ?? '', ['1'], true) && preg_match('/receiv/i', $name)            => 'receivables',
+            ($code[0] ?? '') === '1'                                                            => 'other_assets',
+            ($code[0] ?? '') === '2' && preg_match('/long.?term|mortgage/i', $name)             => 'long_term_liabilities',
+            ($code[0] ?? '') === '2'                                                            => 'current_liabilities',
+            ($code[0] ?? '') === '3' && preg_match('/reserve|retain|surplus/i', $name)          => 'reserves',
+            ($code[0] ?? '') === '3'                                                            => 'members_equity',
+            preg_match('/^41/', $code) || preg_match('/dues rev|hoa dues/i', $name)             => 'association_dues',
+            preg_match('/^42/', $code) || preg_match('/penalt|interest rev/i', $name)           => 'penalties_interest',
+            preg_match('/^44/', $code) || preg_match('/facilit|amenit/i', $name)                => 'facility_income',
+            ($code[0] ?? '') === '4'                                                            => 'other_income',
+            preg_match('/^51/', $code) || preg_match('/salari|wage/i', $name)                   => 'salaries_wages',
+            preg_match('/^52/', $code) || preg_match('/utilit/i', $name)                        => 'utilities',
+            preg_match('/^53/', $code) || preg_match('/security/i', $name)                      => 'security',
+            preg_match('/^54/', $code) || preg_match('/repair|maintenan/i', $name)              => 'maintenance_repairs',
+            preg_match('/^56/', $code) || preg_match('/insurance/i', $name)                     => 'insurance',
+            preg_match('/^57/', $code) || preg_match('/professional|legal/i', $name)            => 'administrative',
+            preg_match('/^58/', $code) || preg_match('/depreciat/i', $name)                     => 'depreciation',
+            ($code[0] ?? '') === '5'                                                            => 'other_expenses',
+            default                                                                             => null,
+        };
+    }
+
     if ($id) {
         // Cannot change type if transactions exist
         $old = $pdo->prepare("SELECT account_type FROM chart_of_accounts WHERE id = ?");
@@ -119,15 +146,16 @@ function handle_save_account(PDO $pdo, array $data, int $user_id, string $role, 
 
         $pdo->prepare(
             "UPDATE chart_of_accounts SET code = ?, name = ?, account_type = ?,
-             normal_balance = ?, parent_id = ?, opening_balance = ?, is_header = ?, is_system = ?
+             normal_balance = ?, parent_id = ?, opening_balance = ?, is_header = ?, is_system = ?,
+             dhsud_category = COALESCE(?, dhsud_category)
              WHERE id = ?"
-        )->execute([$code, $name, $type, $normal, $parent, $opening, $is_header, $is_system, $id]);
+        )->execute([$code, $name, $type, $normal, $parent, $opening, $is_header, $is_system, $dhsud_cat, $id]);
     } else {
         $pdo->prepare(
             "INSERT INTO chart_of_accounts (code, name, account_type, normal_balance, parent_id,
-             opening_balance, is_header, is_system)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-        )->execute([$code, $name, $type, $normal, $parent, $opening, $is_header, $is_system]);
+             opening_balance, is_header, is_system, dhsud_category)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        )->execute([$code, $name, $type, $normal, $parent, $opening, $is_header, $is_system, $dhsud_cat]);
         $id = (int)$pdo->lastInsertId();
     }
 

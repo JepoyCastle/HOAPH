@@ -274,17 +274,10 @@ function generate_monthly_arrears(PDO $pdo, int $month, int $year): int {
         return 0;
     }
 
-    $billing_mode     = get_setting($pdo, 'dues_billing_mode') ?: 'per_sqm';
-    $pesos_per_sqm    = (float)get_setting($pdo, 'pesos_per_sqm');
-    $flat_rate_amount = (float)get_setting($pdo, 'flat_rate_amount');
-    $is_flat          = ($billing_mode === 'flat_rate');
-
-    if ($is_flat && $flat_rate_amount <= 0) {
-        throw new \Exception('Flat rate billing mode is active but flat_rate_amount is not set.');
-    }
-    if (!$is_flat && $pesos_per_sqm <= 0) {
-        throw new \Exception('Monthly dues rate (pesos_per_sqm) is not set in settings.');
-    }
+    $dues_product = get_active_dues_product($pdo);
+    $pricing_type = $dues_product['pricing_type'];
+    $unit_amount  = $dues_product['unit_amount'];
+    $is_flat      = ($pricing_type === 'fixed');
 
     // Temporary table for eligible properties with current net balance
     $pdo->exec("DROP TEMPORARY TABLE IF EXISTS temp_eligible_properties");
@@ -297,6 +290,7 @@ function generate_monthly_arrears(PDO $pdo, int $month, int $year): int {
         )
     ");
 
+    // SECURITY: $lot_area_filter is a hardcoded SQL fragment — never derive from user input
     $lot_area_filter = $is_flat ? '' : 'AND p.lot_area > 0';
     $sql_temp = "
         INSERT INTO temp_eligible_properties (property_id, lot_area, current_net_balance, buyers_acceptance_date)
@@ -338,7 +332,7 @@ function generate_monthly_arrears(PDO $pdo, int $month, int $year): int {
             FROM temp_eligible_properties tep
         ";
         $stmt = $pdo->prepare($sql_insert);
-        $stmt->execute([$month, $year, $flat_rate_amount, $flat_rate_amount]);
+        $stmt->execute([$month, $year, $unit_amount, $unit_amount]);
     } else {
         $sql_insert = "
             INSERT INTO arrears (property_id, month, year, amount, status)
@@ -349,7 +343,7 @@ function generate_monthly_arrears(PDO $pdo, int $month, int $year): int {
             FROM temp_eligible_properties tep
         ";
         $stmt = $pdo->prepare($sql_insert);
-        $stmt->execute([$month, $year, $pesos_per_sqm, $pesos_per_sqm]);
+        $stmt->execute([$month, $year, $unit_amount, $unit_amount]);
     }
 
     $rows_inserted = $stmt->rowCount();
@@ -418,20 +412,18 @@ function generate_arrears_for_single_property(PDO $pdo, int $property_id): array
         return ['generated' => 0, 'total_amount' => '0.00', 'months' => []];
     }
 
-    $billing_mode     = get_setting($pdo, 'dues_billing_mode') ?: 'per_sqm';
-    $pesos_per_sqm    = (float)get_setting($pdo, 'pesos_per_sqm');
-    $flat_rate_amount = (float)get_setting($pdo, 'flat_rate_amount');
-    $is_flat          = ($billing_mode === 'flat_rate');
-    $prorate_enabled  = get_setting($pdo, 'prorate_first_month') === '1';
-    $lot_area         = (float)($prop['lot_area'] ?? 0);
+    $dues_product    = get_active_dues_product($pdo);
+    $pricing_type    = $dues_product['pricing_type'];
+    $unit_amount     = $dues_product['unit_amount'];
+    $is_flat         = ($pricing_type === 'fixed');
+    $prorate_enabled = get_setting($pdo, 'prorate_first_month') === '1';
+    $lot_area        = (float)($prop['lot_area'] ?? 0);
 
     if (!$is_flat && $lot_area <= 0) {
         return ['generated' => 0, 'total_amount' => '0.00', 'months' => []];
     }
 
-    $full_amount = $is_flat
-        ? number_format($flat_rate_amount, 2, '.', '')
-        : bcmul(number_format($lot_area, 2, '.', ''), number_format($pesos_per_sqm, 2, '.', ''), 2);
+    $full_amount = calculate_dues_amount($pricing_type, $unit_amount, number_format($lot_area, 2, '.', ''));
 
     $acceptance_date = new \DateTime($bad);
     $start_month     = (int)$acceptance_date->format('n');
@@ -510,19 +502,17 @@ function preview_arrears_for_property(PDO $pdo, float $lot_area, string $accepta
         return $result;
     }
 
-    $billing_mode     = get_setting($pdo, 'dues_billing_mode') ?: 'per_sqm';
-    $pesos_per_sqm    = (float)get_setting($pdo, 'pesos_per_sqm');
-    $flat_rate_amount = (float)get_setting($pdo, 'flat_rate_amount');
-    $is_flat          = ($billing_mode === 'flat_rate');
-    $prorate_enabled  = get_setting($pdo, 'prorate_first_month') === '1';
+    $dues_product    = get_active_dues_product($pdo);
+    $pricing_type    = $dues_product['pricing_type'];
+    $unit_amount     = $dues_product['unit_amount'];
+    $is_flat         = ($pricing_type === 'fixed');
+    $prorate_enabled = get_setting($pdo, 'prorate_first_month') === '1';
 
     if (!$is_flat && $lot_area <= 0) {
         return $result;
     }
 
-    $monthly = $is_flat
-        ? number_format($flat_rate_amount, 2, '.', '')
-        : bcmul(number_format($lot_area, 2, '.', ''), number_format($pesos_per_sqm, 2, '.', ''), 2);
+    $monthly = calculate_dues_amount($pricing_type, $unit_amount, number_format($lot_area, 2, '.', ''));
 
     $result['monthly_amount'] = $monthly;
 
@@ -603,9 +593,8 @@ function apply_arrears_event(PDO $pdo): bool {
               ON COMPLETION PRESERVE ENABLE
             DO
             main_block: BEGIN
-                DECLARE v_pesos_per_sqm   DECIMAL(10,2);
-                DECLARE v_flat_rate_amount DECIMAL(10,2);
-                DECLARE v_billing_mode     VARCHAR(20);
+                DECLARE v_pricing_type     VARCHAR(20);
+                DECLARE v_unit_amount      DECIMAL(10,2);
                 DECLARE v_current_date     DATE;
                 DECLARE v_cutoff_day       INT;
                 DECLARE v_bill_month       INT;
@@ -643,14 +632,16 @@ function apply_arrears_event(PDO $pdo): bool {
                                         LEAVE main_block;
                                 END IF;
 
-                SELECT COALESCE(setting_value, 'per_sqm') INTO v_billing_mode
-                  FROM settings WHERE setting_key = 'dues_billing_mode';
-                IF v_billing_mode IS NULL THEN SET v_billing_mode = 'per_sqm'; END IF;
+                /* Read pricing from products_services catalog (single source of truth) */
+                SELECT pricing_type, unit_amount INTO v_pricing_type, v_unit_amount
+                  FROM products_services
+                  WHERE code = 'MONTHLY_DUES' AND status = 'active'
+                  LIMIT 1;
 
-                SELECT CAST(setting_value AS DECIMAL(10,2)) INTO v_pesos_per_sqm
-                  FROM settings WHERE setting_key = 'pesos_per_sqm';
-                SELECT CAST(setting_value AS DECIMAL(10,2)) INTO v_flat_rate_amount
-                  FROM settings WHERE setting_key = 'flat_rate_amount';
+                IF v_pricing_type IS NULL OR v_unit_amount IS NULL OR v_unit_amount <= 0 THEN
+                    /* No valid catalog product — cannot generate arrears */
+                    LEAVE main_block;
+                END IF;
 
                 CREATE TEMPORARY TABLE IF NOT EXISTS temp_eligible_properties (
                     property_id         INT PRIMARY KEY,
@@ -673,7 +664,7 @@ function apply_arrears_event(PDO $pdo): bool {
                   AND p.buyers_acceptance_date IS NOT NULL
                   AND p.buyers_acceptance_date != '0000-00-00'
                   AND p.buyers_acceptance_date <= LAST_DAY(CONCAT(v_bill_year, '-', LPAD(v_bill_month, 2, '0'), '-01'))
-                  AND (v_billing_mode = 'flat_rate' OR p.lot_area > 0)
+                  AND (v_pricing_type = 'fixed' OR p.lot_area > 0)
                   AND NOT EXISTS (
                       SELECT 1 FROM arrears ea
                       WHERE ea.property_id = p.id
@@ -681,18 +672,18 @@ function apply_arrears_event(PDO $pdo): bool {
                   )
                 GROUP BY p.id, p.lot_area;
 
-                IF v_billing_mode = 'flat_rate' THEN
+                IF v_pricing_type = 'fixed' THEN
                     INSERT INTO arrears (property_id, month, year, amount, status)
-                    SELECT tep.property_id, v_bill_month, v_bill_year, v_flat_rate_amount,
+                    SELECT tep.property_id, v_bill_month, v_bill_year, v_unit_amount,
                         CASE WHEN tep.current_net_balance < 0
-                                  AND ABS(tep.current_net_balance) >= v_flat_rate_amount
+                                  AND ABS(tep.current_net_balance) >= v_unit_amount
                              THEN 'paid' ELSE 'unpaid' END
                     FROM temp_eligible_properties tep;
                 ELSE
                     INSERT INTO arrears (property_id, month, year, amount, status)
-                    SELECT tep.property_id, v_bill_month, v_bill_year, tep.lot_area * v_pesos_per_sqm,
+                    SELECT tep.property_id, v_bill_month, v_bill_year, tep.lot_area * v_unit_amount,
                         CASE WHEN tep.current_net_balance < 0
-                                  AND ABS(tep.current_net_balance) >= (tep.lot_area * v_pesos_per_sqm)
+                                  AND ABS(tep.current_net_balance) >= (tep.lot_area * v_unit_amount)
                              THEN 'paid' ELSE 'unpaid' END
                     FROM temp_eligible_properties tep;
                 END IF;

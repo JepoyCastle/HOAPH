@@ -306,10 +306,19 @@ function provision_tenant(PDO $saas_pdo, int $tenant_id, int $saas_user_id): voi
     $instance_url = 'https://' . $tenant['slug'] . '.hoaph.site';
 
     // ── Update tenant record ──────────────────────────────────────────────────
+    $trial_ends = date('Y-m-d H:i:s', strtotime('+14 days'));
     $upd = $saas_pdo->prepare(
-        'UPDATE saas_tenants SET db_name = ?, db_user = ?, instance_url = ?, status = ? WHERE id = ?'
+        'UPDATE saas_tenants SET db_name = ?, db_user = ?, instance_url = ?, status = ?,
+                trial_ends_at = ? WHERE id = ?'
     );
-    $upd->execute([$db_name, $db_user, $instance_url, 'active', $tenant_id]);
+    $upd->execute([$db_name, $db_user, $instance_url, 'active', $trial_ends, $tenant_id]);
+
+    // ── Create trial subscription ─────────────────────────────────────────────
+    // Require saas_billing for create_trial_subscription() if not already loaded
+    if (!function_exists('create_trial_subscription')) {
+        require_once __DIR__ . '/saas_billing.php';
+    }
+    create_trial_subscription($saas_pdo, $tenant_id, $tenant['plan'] ?? 'standard');
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -867,13 +876,14 @@ function update_tenant_password(PDO $pdo, int $saas_user_id, string $password_ha
     $slug = preg_replace('/[^a-z0-9]/', '_', $row['slug']);
     $tenant_db = 'hoaph_' . substr($slug, 0, 50);
     $config_path = '/etc/hoaph-saas/tenants/' . $tenant_db . '.php';
+    $real_config = realpath($config_path);
 
-    if (!file_exists($config_path)) {
+    if ($real_config === false || !str_starts_with($real_config, '/etc/hoaph-saas/tenants/')) {
         return;
     }
 
     try {
-        $t_cfg = require $config_path;
+        $t_cfg = require $real_config;
         $t_pdo = new \PDO(
             "mysql:host={$t_cfg['db_host']};dbname={$t_cfg['db_name']};charset=utf8mb4",
             $t_cfg['db_user'],

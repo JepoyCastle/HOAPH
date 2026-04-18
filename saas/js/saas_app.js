@@ -3,6 +3,7 @@
  *
  * Routes: #register | #login | #dashboard | #billing | #verify | #resend | (default = marketing)
  */
+/* global SaasWizard */
 
 const SaasApp = (() => {
     'use strict';
@@ -23,18 +24,27 @@ const SaasApp = (() => {
 
     // ─── Utilities ───────────────────────────────────────────────────────────
 
+    /**
+     * Get an element by ID cast to HTMLInputElement.
+     * @param {string} id
+     * @returns {HTMLInputElement}
+     */
+    function inputEl(id) {
+        return /** @type {HTMLInputElement} */ (document.getElementById(id));
+    }
+
     function sanitizeHTML(str) {
         if (str == null) return '';
         return String(str)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#x27;');
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;')
+            .replaceAll('"', '&quot;')
+            .replaceAll("'", '&#x27;');
     }
 
     function formatCurrency(amount) {
-        const num = parseFloat(amount || 0);
+        const num = Number.parseFloat(amount || 0);
         return '₱' + num.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
@@ -53,7 +63,9 @@ const SaasApp = (() => {
             container.style.cssText = 'position:fixed;top:1.2rem;right:1.2rem;z-index:9999;min-width:280px';
             document.body.appendChild(container);
         }
-        const bg = type === 'success' ? 'bg-success' : type === 'warning' ? 'bg-warning text-dark' : 'bg-danger';
+        let bg = 'bg-danger';
+        if (type === 'success') bg = 'bg-success';
+        else if (type === 'warning') bg = 'bg-warning text-dark';
         const id = 'toast-' + Date.now();
         container.insertAdjacentHTML('beforeend', `
             <div id="${id}" class="toast align-items-center text-white ${bg} border-0 mb-2" role="alert">
@@ -91,7 +103,7 @@ const SaasApp = (() => {
         if (!input) return;
         input.classList.add('is-invalid');
         let fb = input.nextElementSibling;
-        if (!fb || !fb.classList.contains('invalid-feedback')) {
+        if (!fb?.classList.contains('invalid-feedback')) {
             fb = document.createElement('div');
             fb.className = 'invalid-feedback';
             input.after(fb);
@@ -117,12 +129,12 @@ const SaasApp = (() => {
 
     // ─── Router ──────────────────────────────────────────────────────────────
 
-    const SPA_ROUTES = new Set(['register', 'login', 'dashboard', 'billing', 'account', 'verify', 'resend', 'forgot-password', 'reset-password']);
+    const SPA_ROUTES = new Set(['register', 'login', 'dashboard', 'billing', 'account', 'verify', 'resend', 'forgot-password', 'reset-password', 'wizard']);
     const appEl = () => document.getElementById('saas-app');
     const marketingEl = () => document.getElementById('marketing-content');
 
     function navigate(hash) {
-        window.location.hash = hash;
+        globalThis.location.hash = hash;
     }
 
     function showSpaView() {
@@ -140,8 +152,8 @@ const SaasApp = (() => {
     }
 
     function route() {
-        const raw   = window.location.hash.replace('#', '').split('?')[0];
-        const query = Object.fromEntries(new URLSearchParams(window.location.hash.split('?')[1] || ''));
+        const raw   = globalThis.location.hash.replace('#', '').split('?')[0];
+        const query = Object.fromEntries(new URLSearchParams(globalThis.location.hash.split('?')[1] || ''));
         const page  = raw || 'home';
         state.page  = page;
 
@@ -181,11 +193,12 @@ const SaasApp = (() => {
             case 'account':          renderAccountPage(container); break;
             case 'verify':           renderVerifyPage(container, query.token || ''); break;
             case 'resend':           renderResendPage(container);   break;
+            case 'wizard':           renderWizardPage(container);   break;
         }
     }
 
     function init() {
-        window.addEventListener('hashchange', route);
+        globalThis.addEventListener('hashchange', route);
         route();
     }
 
@@ -346,19 +359,19 @@ const SaasApp = (() => {
                 </button>
             </form>`;
         const footer = `Already have an account? <a href="#login" class="text-primary fw-semibold">Log in</a>`;
-        renderAuthCard(container, 'Get Started — Free Trial', body, footer);
+        renderAuthCard(container, 'Get Started', body, footer);
         bindRegisterForm(document.getElementById('register-form'));
     }
 
     function bindRegisterForm(form) {
         document.getElementById('toggle-reg-pass')?.addEventListener('click', () => {
-            const inp = document.getElementById('reg-password');
+            const inp = inputEl('reg-password');
             const icon = document.querySelector('#toggle-reg-pass i');
             inp.type = inp.type === 'password' ? 'text' : 'password';
             icon.className = inp.type === 'password' ? 'bi bi-eye' : 'bi bi-eye-slash';
         });
         document.getElementById('reg-password')?.addEventListener('input', function () {
-            const val = this.value;
+            const val = /** @type {HTMLInputElement} */ (this).value;
             const bar = document.getElementById('reg-pw-bar');
             const lbl = document.getElementById('reg-pw-label');
             const wrap = document.getElementById('reg-pw-strength');
@@ -367,7 +380,7 @@ const SaasApp = (() => {
             let score = 0;
             if (val.length >= 8) score++;
             if (/[A-Z]/.test(val)) score++;
-            if (/[0-9]/.test(val)) score++;
+            if (/\d/.test(val)) score++;
             if (/[^A-Za-z0-9]/.test(val)) score++;
             const levels = [
                 { pct: 25, cls: 'bg-danger', text: 'Weak' },
@@ -380,8 +393,8 @@ const SaasApp = (() => {
             bar.className = 'progress-bar ' + lvl.cls;
             lbl.textContent = lvl.text;
         });
-        document.getElementById('reg-confirm')?.addEventListener('input', function () {
-            const pw = document.getElementById('reg-password')?.value || '';
+        document.getElementById('reg-confirm')?.addEventListener('input', /** @this {HTMLInputElement} */ function () {
+            const pw = inputEl('reg-password')?.value || '';
             if (this.value && this.value !== pw) {
                 this.classList.add('is-invalid');
             } else {
@@ -393,11 +406,11 @@ const SaasApp = (() => {
             e.preventDefault();
             clearErrors(form);
             const data = {
-                hoa_name:         document.getElementById('reg-hoa-name')?.value.trim() || '',
-                full_name:        document.getElementById('reg-full-name')?.value.trim() || '',
-                email:            document.getElementById('reg-email')?.value.trim().toLowerCase() || '',
-                password:         document.getElementById('reg-password')?.value || '',
-                confirm_password: document.getElementById('reg-confirm')?.value || '',
+                hoa_name:         inputEl('reg-hoa-name')?.value.trim() || '',
+                full_name:        inputEl('reg-full-name')?.value.trim() || '',
+                email:            inputEl('reg-email')?.value.trim().toLowerCase() || '',
+                password:         inputEl('reg-password')?.value || '',
+                confirm_password: inputEl('reg-confirm')?.value || '',
             };
             const { valid, errors } = validateRegisterForm(data);
             if (!valid) {
@@ -493,7 +506,7 @@ const SaasApp = (() => {
 
     function bindLoginForm(form) {
         document.getElementById('toggle-login-pass')?.addEventListener('click', () => {
-            const inp  = document.getElementById('login-password');
+            const inp  = inputEl('login-password');
             const icon = document.querySelector('#toggle-login-pass i');
             inp.type   = inp.type === 'password' ? 'text' : 'password';
             icon.className = inp.type === 'password' ? 'bi bi-eye' : 'bi bi-eye-slash';
@@ -503,8 +516,8 @@ const SaasApp = (() => {
             clearErrors(form);
             document.getElementById('login-not-verified')?.classList.add('d-none');
             const data = {
-                email:    document.getElementById('login-email')?.value.trim().toLowerCase() || '',
-                password: document.getElementById('login-password')?.value || '',
+                email:    inputEl('login-email')?.value.trim().toLowerCase() || '',
+                password: inputEl('login-password')?.value || '',
             };
             const { valid, errors } = validateLoginForm(data);
             if (!valid) {
@@ -558,9 +571,9 @@ const SaasApp = (() => {
 
         document.getElementById('forgot-form').addEventListener('submit', async (e) => {
             e.preventDefault();
-            const form = e.target;
+            const form = /** @type {HTMLElement} */ (e.target);
             clearErrors(form);
-            const email = document.getElementById('forgot-email')?.value.trim().toLowerCase() || '';
+            const email = inputEl('forgot-email')?.value.trim().toLowerCase() || '';
             if (!email || !/\S+@\S+\.\S+/.test(email)) {
                 showFieldError('forgot-email', 'Please enter a valid email address.');
                 return;
@@ -644,7 +657,7 @@ const SaasApp = (() => {
             renderAuthCard(container, 'Reset Password', body, footer);
 
             document.getElementById('toggle-reset-pass')?.addEventListener('click', () => {
-                const inp  = document.getElementById('reset-password');
+                const inp  = inputEl('reset-password');
                 const icon = document.querySelector('#toggle-reset-pass i');
                 inp.type   = inp.type === 'password' ? 'text' : 'password';
                 icon.className = inp.type === 'password' ? 'bi bi-eye' : 'bi bi-eye-slash';
@@ -652,14 +665,15 @@ const SaasApp = (() => {
 
             document.getElementById('reset-form').addEventListener('submit', async (ev) => {
                 ev.preventDefault();
-                const form = ev.target;
+                const form = /** @type {HTMLElement} */ (ev.target);
                 clearErrors(form);
-                const password         = document.getElementById('reset-password')?.value || '';
-                const confirm_password = document.getElementById('reset-confirm')?.value || '';
+                const password         = inputEl('reset-password')?.value || '';
+                const confirm_password = inputEl('reset-confirm')?.value || '';
                 if (password.length < 8) {
                     showFieldError('reset-password', 'Password must be at least 8 characters.');
                     return;
                 }
+                // eslint-disable-next-line security/detect-possible-timing-attacks
                 if (password !== confirm_password) {
                     showFieldError('reset-confirm', 'Passwords do not match.');
                     return;
@@ -769,9 +783,9 @@ const SaasApp = (() => {
             `<a href="#login" class="text-primary fw-semibold">Back to Login</a>`);
         document.getElementById('resend-form')?.addEventListener('submit', async (e) => {
             e.preventDefault();
-            const form  = e.currentTarget;
+            const form  = /** @type {HTMLElement} */ (e.currentTarget);
             clearErrors(form);
-            const email = document.getElementById('resend-email')?.value.trim().toLowerCase() || '';
+            const email = inputEl('resend-email')?.value.trim().toLowerCase() || '';
             const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
             if (!emailRe.test(email)) {
                 showFieldError('resend-email', 'Please enter a valid email address.');
@@ -837,8 +851,31 @@ const SaasApp = (() => {
         return false;
     }
 
-    function renderDashboardPage(container) {
-        if (!state.user) {
+    // ─── Wizard Page ───────────────────────────────────────────────────────
+
+    async function renderWizardPage(container) {
+        if (!state.user) { navigate('login'); return; }
+        const ok = await ensureDashboardData();
+        if (!ok) { navigate('login'); return; }
+
+        const safeName = sanitizeHTML(state.user?.name || '');
+
+        // Initialize SaasWizard with our helpers
+        SaasWizard.init(apiCall, showToast, navigate, () => state.csrfToken);
+
+        container.innerHTML = `
+        <div class="saas-dashboard-bg">
+            ${renderDashboardNav(safeName, 'wizard')}
+            <div class="container py-4 py-md-5" id="wizard-container"></div>
+        </div>`;
+        bindLogout();
+
+        const wizContainer = document.getElementById('wizard-container');
+        if (wizContainer) await SaasWizard.render(wizContainer);
+    }
+
+    function renderDashboardPage(container) { // NOSONAR — large render function
+        if (!state.user || !state.dashboardData) {
             container.innerHTML = `
             <div class="saas-auth-bg">
                 <div class="container py-5 text-center">
@@ -910,40 +947,93 @@ const SaasApp = (() => {
                 <div><strong>Account Cancelled</strong> — Your subscription has been cancelled.
                     ${sub ? ` Access continues until ${formatDate(sub.current_period_end)}.` : ''}</div>
             </div>`;
+        } else if (!sub) {
+            const trialDays = Number.parseInt(dd.trial_days_left) || 0;
+            if (trialDays > 0) {
+                alertBanner = `<div class="alert alert-info border-0 d-flex align-items-center justify-content-between gap-2 mb-4">
+                    <div>
+                        <i class="bi bi-clock-history fs-5 me-1"></i>
+                        <strong>Free Trial — ${trialDays} day${trialDays === 1 ? '' : 's'} remaining</strong> — Subscribe to a plan to extend access by 15 days.
+                    </div>
+                    <a href="#billing" class="btn btn-primary btn-sm fw-semibold">
+                        <i class="bi bi-credit-card me-1"></i>View Plans
+                    </a>
+                </div>`;
+            } else {
+                alertBanner = `<div class="alert alert-warning border-0 d-flex align-items-center justify-content-between gap-2 mb-4">
+                    <div>
+                        <i class="bi bi-exclamation-triangle fs-5 me-1"></i>
+                        <strong>Trial Expired</strong> — Subscribe to a plan to restore access to your HOA system.
+                    </div>
+                    <a href="#billing" class="btn btn-warning btn-sm fw-semibold">
+                        <i class="bi bi-credit-card me-1"></i>Subscribe Now
+                    </a>
+                </div>`;
+            }
         }
 
         // ── Subscription status pill ──
         const subStatus = sub?.status || 'none';
-        const subStatusPill = sub
-            ? `<span class="dash-status-pill ${subStatus}">
-                   <i class="bi bi-circle-fill" style="font-size:0.5rem"></i> ${subStatus === 'active' ? 'Active' : subStatus === 'trialing' ? 'Trial' : subStatus === 'past_due' ? 'Past Due' : subStatus === 'cancelled' ? 'Cancelled' : sanitizeHTML(subStatus)}
-               </span>`
-            : '<span class="dash-status-pill cancelled"><i class="bi bi-circle-fill" style="font-size:0.5rem"></i> No Subscription</span>';
+        /** @param {string} s */
+        function subStatusLabel(s) {
+            const labels = { active: 'Active', trialing: 'Trial', past_due: 'Past Due', cancelled: 'Cancelled' };
+            return labels[s] || sanitizeHTML(s);
+        }
+        let subStatusPill;
+        if (sub) {
+            subStatusPill = `<span class="dash-status-pill ${subStatus}">
+                   <i class="bi bi-circle-fill" style="font-size:0.5rem"></i> ${subStatusLabel(subStatus)}
+               </span>`;
+        } else if (Number.parseInt(dd.trial_days_left) > 0) {
+            subStatusPill = '<span class="dash-status-pill trialing"><i class="bi bi-circle-fill" style="font-size:0.5rem"></i> Free Trial</span>';
+        } else {
+            subStatusPill = '<span class="dash-status-pill cancelled"><i class="bi bi-circle-fill" style="font-size:0.5rem"></i> Trial Expired</span>';
+        }
 
         // ── Stat cards ──
-        const daysRemaining = sub?.days_remaining ?? 0;
-          const trialHTML = sub?.is_trial
-                ? `<div class="dash-stat-label">Free access remaining</div>
-                    <div class="dash-stat-value">${sub.free_days_left || sub.trial_days_left}<small class="fs-6 fw-normal text-muted ms-1">days</small></div>`
-            : `<div class="dash-stat-label">Period remaining</div>
-               <div class="dash-stat-value">${daysRemaining}<small class="fs-6 fw-normal text-muted ms-1">days</small></div>`;
+        const trialDaysLeft = Number.parseInt(dd.trial_days_left) || 0;
+        const subDaysLeft = sub?.days_remaining ?? 0;
+        const isOnTrial = !sub || sub.status === 'trialing';
+        let trialHTML;
+        if (isOnTrial) {
+            const dangerClass = trialDaysLeft <= 3 ? 'text-danger' : '';
+            const trialMsg = sub ? 'Subscribe to extend +15 days' : '14-day free trial';
+            trialHTML = `<div class="dash-stat-label">Trial remaining</div>
+               <div class="dash-stat-value ${dangerClass}">${trialDaysLeft}<small class="fs-6 fw-normal text-muted ms-1">days</small></div>
+               <div class="text-muted small">${trialMsg}</div>`;
+        } else {
+            trialHTML = `<div class="dash-stat-label">Period remaining</div>
+               <div class="dash-stat-value">${subDaysLeft}<small class="fs-6 fw-normal text-muted ms-1">days</small></div>`;
+        }
 
         const propCount = stats.property_count || 0;
         const maxProp = stats.max_properties || 0;
         const propPct = maxProp > 0 ? Math.min(100, Math.round((propCount / maxProp) * 100)) : 0;
-        const propBarColor = propPct >= 90 ? '#ef4444' : propPct >= 70 ? '#f59e0b' : '#22c55e';
+        let propBarColor = '#22c55e';
+        if (propPct >= 90) propBarColor = '#ef4444';
+        else if (propPct >= 70) propBarColor = '#f59e0b';
 
-        const totalPaid = parseFloat(stats.total_paid || 0);
+        const totalPaid = Number.parseFloat(stats.total_paid || 0);
         const payCount = stats.payment_count || 0;
 
         // ── Quick actions ──
         const safeUrl = sanitizeHTML(tenant?.instance_url || '');
+        const wizardDone = dd.wizard_completed === true;
+        const hasActiveSub = sub && (sub.status === 'active' || sub.status === 'trialing');
+        const hasActiveTrial = (Number.parseInt(dd.trial_days_left) || 0) > 0;
+        const canAccessHoa = hasActiveSub || hasActiveTrial;
         const quickActions = [];
-        if (status === 'active' && safeUrl) {
+        if (status === 'active' && safeUrl && canAccessHoa && wizardDone) {
             quickActions.push({
                 icon: 'bi-box-arrow-up-right', bg: 'bg-success bg-opacity-10 text-success',
                 label: 'Open HOA System', desc: 'Access your management portal',
                 href: safeUrl, external: true,
+            });
+        } else if (status === 'active' && safeUrl && canAccessHoa && !wizardDone) {
+            quickActions.push({
+                icon: 'bi-gear-wide-connected', bg: 'bg-info bg-opacity-10 text-info',
+                label: 'Complete Setup', desc: 'Finish the setup wizard to access your HOA system',
+                href: '#wizard',
             });
         }
         quickActions.push({
@@ -951,10 +1041,10 @@ const SaasApp = (() => {
             label: 'Manage Billing', desc: 'Invoices, payments & subscription',
             href: '#billing',
         });
-        if (sub?.is_trial) {
+        if (sub?.status === 'trialing') {
             quickActions.push({
                 icon: 'bi-rocket-takeoff', bg: 'bg-warning bg-opacity-10 text-warning',
-                label: 'Setup Properties', desc: 'You are in your free setup window',
+                label: 'Complete Payment', desc: 'Finish payment to activate your plan',
                 href: '#billing',
             });
         }
@@ -979,9 +1069,9 @@ const SaasApp = (() => {
             ? new Date(tenant.created_at).toLocaleDateString('en-PH', { year:'numeric', month:'long', day:'numeric' })
             : '—';
 
-        // ── Instance credentials (for active tenants) ──
+        // ── Instance credentials (for active tenants with active subscription + completed wizard) ──
         let credentialsCard = '';
-        if (status === 'active' && safeUrl) {
+        if (status === 'active' && safeUrl && canAccessHoa && wizardDone) {
             const safeLogin = sanitizeHTML(tenant.admin_login || user.email);
             credentialsCard = `
             <div class="dash-card">
@@ -1020,11 +1110,21 @@ const SaasApp = (() => {
                             <h3>Welcome back, ${safeName}</h3>
                             <p><i class="bi bi-building me-1"></i>${safeHoa} &mdash; <span class="text-capitalize">${safePlan}</span> plan ${subStatusPill}</p>
                         </div>
-                        ${status === 'active' && safeUrl ? `
-                        <a href="${safeUrl}" target="_blank" rel="noopener"
+                        ${(() => {
+                            if (status === 'active' && safeUrl && canAccessHoa && wizardDone) {
+                                return `<a href="${safeUrl}" target="_blank" rel="noopener"
                            class="btn btn-light btn-lg fw-semibold text-success">
                             <i class="bi bi-box-arrow-up-right me-2"></i>Open HOA System
-                        </a>` : ''}
+                        </a>`;
+                            }
+                            if (status === 'active' && safeUrl && canAccessHoa) {
+                                return `<a href="#wizard"
+                           class="btn btn-light btn-lg fw-semibold text-info">
+                            <i class="bi bi-gear-wide-connected me-2"></i>Complete Setup Wizard
+                        </a>`;
+                            }
+                            return '';
+                        })()}
                     </div>
                 </div>
 
@@ -1065,7 +1165,7 @@ const SaasApp = (() => {
                                 </div>
                             </div>
                             <div class="dash-stat-label">Rate</div>
-                            <div class="dash-stat-value" style="font-size:1.4rem">${sub ? formatCurrency((() => { const m = {'quarterly':3,'annual':12}; const mo = m[sub.billing_cycle]||1; const mp = maxProp || 100; return (parseFloat(sub.amount)/(mp*mo)).toFixed(2); })()) : '—'}</div>
+                            <div class="dash-stat-value" style="font-size:1.4rem">${sub ? formatCurrency((() => { const m = {'quarterly':3,'annual':12}; const mo = m[sub.billing_cycle]||1; const mp = maxProp || 100; return (Number.parseFloat(sub.amount)/(mp*mo)).toFixed(2); })()) : '—'}</div>
                             <div class="text-muted small">per property / mo</div>
                         </div>
                     </div>
@@ -1078,7 +1178,7 @@ const SaasApp = (() => {
                             </div>
                             <div class="dash-stat-label">Total Paid</div>
                             <div class="dash-stat-value" style="font-size:1.4rem">${formatCurrency(totalPaid)}</div>
-                            <div class="text-muted small">${payCount} payment${payCount !== 1 ? 's' : ''}</div>
+                            <div class="text-muted small">${payCount} payment${payCount === 1 ? '' : 's'}</div>
                         </div>
                     </div>
                 </div>
@@ -1099,10 +1199,10 @@ const SaasApp = (() => {
                                     <table class="table table-sm table-hover align-middle mb-0">
                                         <thead class="table-light">
                                             <tr>
-                                                <th>Invoice</th>
-                                                <th>Amount</th>
-                                                <th>Status</th>
-                                                <th>Date</th>
+                                                <th scope="col">Invoice</th>
+                                                <th scope="col">Amount</th>
+                                                <th scope="col">Status</th>
+                                                <th scope="col">Date</th>
                                             </tr>
                                         </thead>
                                         <tbody>${invRows}</tbody>
@@ -1190,7 +1290,7 @@ const SaasApp = (() => {
                                 </div>
                                 <div class="dash-info-row">
                                     <span class="label">Rate</span>
-                                    <span class="value">${(() => { const m = {'quarterly':3,'annual':12}; const mo = m[sub.billing_cycle]||1; const mp = maxProp || 100; return formatCurrency((parseFloat(sub.amount)/(mp*mo)).toFixed(2)); })()}/prop/mo</span>
+                                    <span class="value">${(() => { const m = {'quarterly':3,'annual':12}; const mo = m[sub.billing_cycle]||1; const mp = maxProp || 100; return formatCurrency((Number.parseFloat(sub.amount)/(mp*mo)).toFixed(2)); })()}/prop/mo</span>
                                 </div>
                                 <div class="dash-info-row">
                                     <span class="label">Renews</span>
@@ -1253,6 +1353,7 @@ const SaasApp = (() => {
                         <p class="text-muted mt-2 small">Loading subscription…</p>
                     </div>
                 </div>
+                <div id="billing-payment-methods-section" class="mt-4"></div>
                 <div id="billing-payments-section" class="mt-4"></div>
             </div>
         </div>`;
@@ -1260,9 +1361,10 @@ const SaasApp = (() => {
         bindLogout();
 
         // Load billing data in parallel
-        const [subResult, payResult] = await Promise.all([
+        const [subResult, payResult, pmResult] = await Promise.all([
             apiGetSubscription(),
             apiGetPayments(),
+            apiGetPaymentMethods(),
         ]);
 
         if (subResult?.status === 'success') {
@@ -1274,6 +1376,10 @@ const SaasApp = (() => {
                 `<div class="alert alert-warning">Could not load subscription data.</div>`;
         }
 
+        if (pmResult?.status === 'success') {
+            renderPaymentMethodsCard(document.getElementById('billing-payment-methods-section'), pmResult.data);
+        }
+
         if (payResult?.status === 'success') {
             state.payments = payResult.data.payments;
             renderPaymentsCard(document.getElementById('billing-payments-section'), payResult.data);
@@ -1282,7 +1388,6 @@ const SaasApp = (() => {
 
     function renderSubscriptionCard(el, data) {
         const sub = data.subscription;
-        const plan = data.plan_details;
         const options = data.billing_options || [];
 
         if (!sub) {
@@ -1357,13 +1462,15 @@ const SaasApp = (() => {
                 const tiers = selPlan?.tiers || [];
                 const currentTier = tiers.find(t => state.propertyCount >= t.min && state.propertyCount <= t.max);
                 const nextTier = tiers.find(t => t.min > state.propertyCount);
-                const months = state.cycle === 'quarterly' ? 3 : state.cycle === 'annual' ? 12 : 1;
+                const cycleMonths = { quarterly: 3, annual: 12 };
+                const months = cycleMonths[state.cycle] || 1;
                 const pricePerProp = currentTier?.price_per_property || '0.00';
-                const monthlyTotal = (parseFloat(pricePerProp) * state.propertyCount).toFixed(2);
-                const cycleTotal = (parseFloat(monthlyTotal) * months).toFixed(2);
-                const discount = state.cycle === 'quarterly' ? 10 : state.cycle === 'annual' ? 20 : 0;
-                const discountAmount = (parseFloat(cycleTotal) * (discount / 100)).toFixed(2);
-                const finalAmount = (parseFloat(cycleTotal) - parseFloat(discountAmount)).toFixed(2);
+                const monthlyTotal = (Number.parseFloat(pricePerProp) * state.propertyCount).toFixed(2);
+                const cycleTotal = (Number.parseFloat(monthlyTotal) * months).toFixed(2);
+                const cycleDiscounts = { quarterly: 10, annual: 20 };
+                const discount = cycleDiscounts[state.cycle] || 0;
+                const discountAmount = (Number.parseFloat(cycleTotal) * (discount / 100)).toFixed(2);
+                const finalAmount = (Number.parseFloat(cycleTotal) - Number.parseFloat(discountAmount)).toFixed(2);
                 return { tiers, currentTier, nextTier, pricePerProp, monthlyTotal, cycleTotal, discount, finalAmount };
             }
 
@@ -1472,35 +1579,30 @@ const SaasApp = (() => {
                         <div id="plan-tier-wrap">${buildTierHTML(p.tiers, p.currentTier, p.nextTier, pm.label)}</div>
                         <div id="plan-summary-wrap">${buildSummaryHTML(p)}</div>
 
-                        <div class="alert alert-info border-0 mb-4">
-                            <i class="bi bi-info-circle me-1"></i>
-                            <small><strong>30 days free total:</strong> 14-day trial + 15-day setup grace before billing starts.</small>
-                        </div>
-
                         <button class="btn btn-primary btn-lg w-100 fw-semibold btn-subscribe-now" data-plan="${state.plan}" data-cycle="${state.cycle}">
-                            <i class="bi bi-play-circle me-1"></i>Start Free 30-Day Access
+                            <i class="bi bi-credit-card me-1"></i>Subscribe & Pay Now
                         </button>
                         <div class="text-center text-muted small mt-3">
-                            <i class="bi bi-calendar-check me-1"></i>No payment required today • Billing starts after day 30
+                            <i class="bi bi-shield-lock me-1"></i>Secure payment via PayMongo • Cancel anytime
                         </div>
                     </div>
                 </div>`;
 
                 // Plan buttons
                 el.querySelectorAll('.btn-plan-sel').forEach(btn => {
-                    btn.addEventListener('click', () => { state.plan = btn.dataset.plan; renderPlanSelection(); });
+                    btn.addEventListener('click', () => { state.plan = btn.dataset.plan; renderPlanSelection(); }); // NOSONAR
                 });
 
                 // Cycle buttons
                 el.querySelectorAll('.btn-cycle-sel').forEach(btn => {
-                    btn.addEventListener('click', () => { state.cycle = btn.dataset.cycle; renderPlanSelection(); });
+                    btn.addEventListener('click', () => { state.cycle = btn.dataset.cycle; renderPlanSelection(); }); // NOSONAR
                 });
 
                 // Slider — update only dynamic parts so the input element keeps focus
                 const slider = el.querySelector('#property-slider');
                 if (slider) {
                     slider.addEventListener('input', (e) => {
-                        state.propertyCount = parseInt(e.target.value);
+                        state.propertyCount = Number.parseInt(e.target.value);
                         updateSliderDependents();
                     });
                 }
@@ -1510,7 +1612,9 @@ const SaasApp = (() => {
                 if (subBtn) {
                     subBtn.addEventListener('click', async () => {
                         const confirmLabel = PLAN_META[state.plan]?.label || state.plan;
-                        if (!confirm(`Start ${confirmLabel} free access?\n\nYou'll get 14 trial days + 15 setup grace days (30 free days total) before billing starts.`)) return;
+                        const p = computePricing();
+                        const total = p ? formatCurrency(p.finalAmount) : '';
+                        if (!confirm(`Subscribe to the ${confirmLabel} plan?\n\n${total ? 'You will be charged ' + total + ' now. ' : ''}You will be redirected to our secure payment page.`)) return;
                         setLoading(subBtn, true);
                         await startCheckout(0, state.plan, state.cycle);
                         setLoading(subBtn, false);
@@ -1523,23 +1627,22 @@ const SaasApp = (() => {
         }
 
         const statusBadges = {
-            trialing: '<span class="badge bg-info">Trial</span>',
+            trialing: '<span class="badge bg-warning text-dark">Pending Payment</span>',
             active:   '<span class="badge bg-success">Active</span>',
             past_due: '<span class="badge bg-danger">Past Due</span>',
             cancelled: '<span class="badge bg-secondary">Cancelled</span>',
             expired:  '<span class="badge bg-dark">Expired</span>',
         };
 
-        const trialHTML = sub.is_trial ? `
+        const trialHTML = sub.status === 'trialing' ? `
             <div class="alert alert-warning border-0 mb-4">
                 <div class="d-flex align-items-center justify-content-between">
                     <div>
                         <i class="bi bi-clock me-1"></i>
-                        <strong>Free Access:</strong> ${sub.free_days_left || sub.trial_days_left} day${(sub.free_days_left || sub.trial_days_left) !== 1 ? 's' : ''} remaining
-                        <div class="text-muted small mt-1">Trial ends ${formatDate(sub.trial_ends_at)} · Setup grace ends ${formatDate(sub.setup_grace_ends_at || sub.current_period_end)}</div>
+                        <strong>Pending Payment</strong> — Your subscription will activate once payment is confirmed.
                     </div>
-                    <button class="btn btn-outline-primary btn-sm" id="btn-activate-now">
-                        <i class="bi bi-sliders me-1"></i>Review Billing
+                    <button class="btn btn-primary btn-sm" id="btn-pay-now">
+                        <i class="bi bi-credit-card me-1"></i>Pay Now
                     </button>
                 </div>
             </div>` : '';
@@ -1583,7 +1686,7 @@ const SaasApp = (() => {
         const getTierRate = (planKey, cycle) => {
             const opt = options.find(o => o.plan === planKey && o.billing_cycle === cycle);
             const firstTier = opt?.tiers?.[0];
-            return firstTier ? parseFloat(firstTier.price_per_property) : null;
+            return firstTier ? Number.parseFloat(firstTier.price_per_property) : null;
         };
 
         // Current plan features block
@@ -1602,12 +1705,13 @@ const SaasApp = (() => {
             const isActive = c === sub.billing_cycle;
             const baseRate = getTierRate(sub.plan, c);
             const discount = cycleDiscounts[c];
-            const label = c === 'quarterly' ? 'Quarterly' : c === 'annual' ? 'Annual' : 'Monthly';
+            const cycleLabels = { monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual' };
+            const label = cycleLabels[c] || c;
             const saveBadge = discount > 0 ? `<span class="badge bg-success-subtle text-success border border-success-subtle ms-1" style="font-size:0.65rem">Save ${discount}%</span>` : '';
             return `<button class="btn btn-sm ${isActive ? 'btn-primary' : 'btn-outline-secondary'} me-2 mb-2 btn-cycle-opt"
                             data-cycle="${c}" ${isActive ? 'disabled' : ''}>
                         ${label}${saveBadge}
-                        ${baseRate !== null ? `<br><span class="fw-normal" style="font-size:0.72rem">from ${formatCurrency(baseRate)}/prop/mo</span>` : ''}
+                        ${baseRate === null ? '' : `<br><span class="fw-normal" style="font-size:0.72rem">from ${formatCurrency(baseRate)}/prop/mo</span>`}
                     </button>`;
         }).join('');
 
@@ -1617,7 +1721,6 @@ const SaasApp = (() => {
             const isActive = p === sub.plan;
             const baseRate = getTierRate(p, sub.billing_cycle);
             const isUpgrade = pd.order > currentPlanDisplay.order;
-            const isDowngrade = pd.order < currentPlanDisplay.order;
             let actionBtn = '';
             if (p === 'enterprise' && !isActive) {
                 actionBtn = `<a href="mailto:hoamsph@gmail.com?subject=Enterprise%20Plan%20Inquiry" class="btn btn-outline-dark btn-sm mt-3 w-100"><i class="bi bi-envelope me-1"></i>Contact Sales</a>`;
@@ -1632,7 +1735,7 @@ const SaasApp = (() => {
                             <div class="card-body py-3 px-3">
                                 ${isActive ? `<span class="badge bg-${pd.color} mb-2">Current Plan</span>` : ''}
                                 <h6 class="fw-bold">${pd.label}</h6>
-                                <div class="fw-bold text-${pd.color} mb-1">${baseRate !== null ? `${formatCurrency(baseRate)}<span class="text-muted fw-normal small">/prop/mo</span>` : 'Custom'}</div>
+                                <div class="fw-bold text-${pd.color} mb-1">${baseRate === null ? 'Custom' : `${formatCurrency(baseRate)}<span class="text-muted fw-normal small">/prop/mo</span>`}</div>
                                 <div class="text-muted" style="font-size:0.75rem">${pd.props}</div>
                                 <ul class="list-unstyled mt-2 mb-0" style="font-size:0.78rem">
                                     ${features.slice(0,4).map(f => `<li class="mb-1"><i class="bi bi-check text-success me-1"></i>${f}</li>`).join('')}
@@ -1682,20 +1785,27 @@ const SaasApp = (() => {
                         </div>
                     </div>`;
                 }).join('');
+                const slotPlural = maxLinkedHoas === 1 ? '' : 's';
+                let linkedListHTML;
+                if (linkedHoas.length > 0) {
+                    linkedListHTML = '<div class="row g-2 mb-3">' + hoaCards + '</div>';
+                } else {
+                    linkedListHTML = '<p class="text-muted small mb-3"><i class="bi bi-info-circle me-1"></i>No linked HOAs yet. Enterprise accounts can manage up to ' + maxLinkedHoas + ' additional HOA instance' + slotPlural + ' under one subscription.</p>';
+                }
+                let linkedActionHTML;
+                if (canRequest) {
+                    linkedActionHTML = '<button class="btn btn-outline-dark btn-sm" id="btn-request-linked-hoa"><i class="bi bi-plus-circle me-1"></i>Request New Linked HOA</button>';
+                } else {
+                    linkedActionHTML = '<p class="text-muted small mb-0"><i class="bi bi-check-circle text-success me-1"></i>All ' + maxLinkedHoas + ' linked HOA slot' + slotPlural + ' are in use.</p>';
+                }
                 return `
                 <hr>
                 <div class="d-flex justify-content-between align-items-center mb-3">
                     <h6 class="fw-semibold mb-0"><i class="bi bi-buildings me-2"></i>Linked HOAs</h6>
                     <span class="badge bg-secondary-subtle text-dark border">${linkedHoas.length} / ${maxLinkedHoas} used</span>
                 </div>
-                ${linkedHoas.length > 0
-                    ? '<div class="row g-2 mb-3">' + hoaCards + '</div>'
-                    : '<p class="text-muted small mb-3"><i class="bi bi-info-circle me-1"></i>No linked HOAs yet. Enterprise accounts can manage up to ' + maxLinkedHoas + ' additional HOA instance' + (maxLinkedHoas !== 1 ? 's' : '') + ' under one subscription.</p>'
-                }
-                ${canRequest
-                    ? '<button class="btn btn-outline-dark btn-sm" id="btn-request-linked-hoa"><i class="bi bi-plus-circle me-1"></i>Request New Linked HOA</button>'
-                    : '<p class="text-muted small mb-0"><i class="bi bi-check-circle text-success me-1"></i>All ' + maxLinkedHoas + ' linked HOA slot' + (maxLinkedHoas !== 1 ? 's' : '') + ' are in use.</p>'
-                }`;
+                ${linkedListHTML}
+                ${linkedActionHTML}`;
             })() : '';
 
         el.innerHTML = `
@@ -1719,7 +1829,7 @@ const SaasApp = (() => {
                     </div>
                     <div class="col-sm-4">
                         <div class="text-muted small">Rate</div>
-                        <div class="fw-semibold">${(() => { const r = getTierRate(sub.plan, sub.billing_cycle); return r !== null ? formatCurrency(r) + ' / property / mo' : '—'; })()} </div>
+                        <div class="fw-semibold">${(() => { const r = getTierRate(sub.plan, sub.billing_cycle); return r === null ? '—' : formatCurrency(r) + ' / property / mo'; })()} </div>
                 <div class="row mb-4">
                     <div class="col-sm-4">
                         <div class="text-muted small">Current Period</div>
@@ -1727,11 +1837,11 @@ const SaasApp = (() => {
                     </div>
                     <div class="col-sm-4">
                         <div class="text-muted small">Days Remaining</div>
-                        <div class="fw-semibold">${sub.days_remaining} day${sub.days_remaining !== 1 ? 's' : ''}</div>
+                        <div class="fw-semibold">${sub.days_remaining} day${sub.days_remaining === 1 ? '' : 's'}</div>
                     </div>
                 </div>
 
-                ${!['cancelled', 'expired'].includes(sub.status) ? `
+                ${['cancelled', 'expired'].includes(sub.status) ? cancelledNote : `
                 ${featuresHTML}
                 <hr>
                 <h6 class="fw-semibold mb-3">Change Billing Cycle</h6>
@@ -1747,7 +1857,7 @@ const SaasApp = (() => {
                     <button class="btn btn-outline-danger btn-sm" id="btn-cancel-sub">
                         <i class="bi bi-x-circle me-1"></i>Cancel Subscription
                     </button>
-                </div>` : cancelledNote}
+                </div>`}
             </div>
         </div>`;
 
@@ -1802,7 +1912,6 @@ const SaasApp = (() => {
             });
         });
 
-        document.getElementById('btn-activate-now')?.addEventListener('click', () => startCheckout());
         document.getElementById('btn-pay-now')?.addEventListener('click', () => startCheckout());
 
         document.getElementById('btn-cancel-sub')?.addEventListener('click', async () => {
@@ -1863,9 +1972,9 @@ const SaasApp = (() => {
                 modalEl.addEventListener('hidden.bs.modal', () => modalEl.remove());
 
                 document.getElementById('btn-submit-linked-hoa').addEventListener('click', async () => {
-                    const hoaName     = document.getElementById('linked-hoa-name').value.trim();
-                    const contactName = document.getElementById('linked-hoa-contact-name').value.trim();
-                    const contactEmail = document.getElementById('linked-hoa-contact-email').value.trim();
+                    const hoaName     = inputEl('linked-hoa-name').value.trim();
+                    const contactName = inputEl('linked-hoa-contact-name').value.trim();
+                    const contactEmail = inputEl('linked-hoa-contact-email').value.trim();
                     const errEl = document.getElementById('linked-hoa-form-error');
 
                     if (!hoaName || hoaName.length < 2) {
@@ -1892,20 +2001,10 @@ const SaasApp = (() => {
     }
 
     async function startCheckout(invoiceId = 0, plan = '', cycle = '') {
-        showToast('Creating checkout session…', 'warning');
+        showToast('Redirecting to secure payment…', 'warning');
         const result = await apiCreateCheckout(invoiceId, plan, cycle);
-        if (result?.status === 'success') {
-            // Trial started - no checkout URL, show success message
-            if (!result.data?.checkout_url) {
-                showToast(result.message || 'Trial started successfully!', 'success');
-                // Redirect to dashboard after brief delay
-                setTimeout(() => {
-                    navigate('dashboard');
-                }, 1500);
-            } else {
-                // Existing invoice or expired trial - redirect to PayMongo checkout
-                window.location.href = result.data.checkout_url;
-            }
+        if (result?.status === 'success' && result.data?.checkout_url) {
+            globalThis.location.href = result.data.checkout_url;
         } else {
             showToast(result?.message || 'Could not create checkout session.', 'danger');
         }
@@ -1956,13 +2055,13 @@ const SaasApp = (() => {
                     <table class="table table-sm table-hover align-middle mb-0">
                         <thead class="table-light">
                             <tr>
-                                <th>Invoice #</th>
-                                <th>Amount</th>
-                                <th>Status</th>
-                                <th>Period</th>
-                                <th>Due</th>
-                                <th>Paid</th>
-                                <th></th>
+                                <th scope="col">Invoice #</th>
+                                <th scope="col">Amount</th>
+                                <th scope="col">Status</th>
+                                <th scope="col">Period</th>
+                                <th scope="col">Due</th>
+                                <th scope="col">Paid</th>
+                                <th scope="col"></th>
                             </tr>
                         </thead>
                         <tbody>${rows}</tbody>
@@ -1972,11 +2071,11 @@ const SaasApp = (() => {
         </div>`;
 
         el.querySelectorAll('.btn-pay-invoice').forEach(btn => {
-            btn.addEventListener('click', () => startCheckout(parseInt(btn.dataset.id, 10)));
+            btn.addEventListener('click', () => startCheckout(Number.parseInt(btn.dataset.id, 10)));
         });
 
         el.querySelectorAll('.btn-refund-invoice').forEach(btn => {
-            btn.addEventListener('click', () => openRefundModal(parseInt(btn.dataset.id, 10)));
+            btn.addEventListener('click', () => openRefundModal(Number.parseInt(btn.dataset.id, 10)));
         });
     }
 
@@ -1991,7 +2090,7 @@ const SaasApp = (() => {
                 <div class="modal-content">
                     <div class="modal-header border-0">
                         <h5 class="modal-title fw-semibold"><i class="bi bi-arrow-counterclockwise me-2"></i>Request Refund</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                     </div>
                     <div class="modal-body text-center py-4">
                         <div class="spinner-border text-primary" role="status"></div>
@@ -2033,13 +2132,13 @@ const SaasApp = (() => {
                     <dt class="col-6 text-muted">Original Amount</dt>
                     <dd class="col-6 text-end">${formatCurrency(d.original_amount)}</dd>
 
-                    ${!isFullRefund ? `
+                    ${isFullRefund ? '' : `
                     <dt class="col-6 text-muted">Days Used</dt>
                     <dd class="col-6 text-end">${d.days_used} / ${d.total_days} days</dd>
 
                     <dt class="col-6 text-muted">Deduction</dt>
-                    <dd class="col-6 text-end text-danger">-${formatCurrency((parseFloat(d.original_amount) - parseFloat(d.refund_amount)).toFixed(2))}</dd>
-                    ` : ''}
+                    <dd class="col-6 text-end text-danger">-${formatCurrency((Number.parseFloat(d.original_amount) - Number.parseFloat(d.refund_amount)).toFixed(2))}</dd>
+                    `}
 
                     <dt class="col-6 fw-bold border-top pt-2">Refund Amount</dt>
                     <dd class="col-6 text-end fw-bold fs-5 text-success border-top pt-2">${formatCurrency(d.refund_amount)}</dd>
@@ -2077,8 +2176,8 @@ const SaasApp = (() => {
 
         document.getElementById('btn-confirm-refund')?.addEventListener('click', async () => {
             const btn = document.getElementById('btn-confirm-refund');
-            const reason = document.getElementById('refund-reason')?.value || 'requested_by_customer';
-            const notes  = document.getElementById('refund-notes')?.value || '';
+            const reason = inputEl('refund-reason')?.value || 'requested_by_customer';
+            const notes  = inputEl('refund-notes')?.value || '';
 
             setLoading(btn, true);
             const refResult = await apiRequestRefund(invoiceId, reason, notes);
@@ -2107,6 +2206,91 @@ const SaasApp = (() => {
         });
 
         modalEl.addEventListener('hidden.bs.modal', () => modalEl.remove());
+    }
+
+    function renderPaymentMethodsCard(el, data) {
+        const methods = data.payment_methods || [];
+        if (methods.length === 0) {
+            el.innerHTML = '';
+            return;
+        }
+
+        const brandIcons = {
+            visa: 'bi-credit-card-2-front', mastercard: 'bi-credit-card-2-front',
+            jcb: 'bi-credit-card', amex: 'bi-credit-card-2-back',
+        };
+
+        const rows = methods.map(m => {
+            const icon = brandIcons[(m.brand || '').toLowerCase()] || 'bi-credit-card';
+            const isDefault = Number.parseInt(m.is_default) === 1;
+            const isLocked = Number.parseInt(m.is_locked) === 1;
+            const exp = m.exp_month && m.exp_year ? `${String(m.exp_month).padStart(2, '0')}/${m.exp_year}` : '';
+
+            let actions = '';
+            if (!isDefault) {
+                actions += `<button class="btn btn-sm btn-outline-primary btn-set-default-pm" data-id="${m.id}" title="Set as default"><i class="bi bi-star"></i></button> `;
+            }
+            if (!isLocked) {
+                actions += `<button class="btn btn-sm btn-outline-danger btn-remove-pm" data-id="${m.id}" title="Remove"><i class="bi bi-trash"></i></button>`;
+            }
+
+            return `
+            <div class="d-flex align-items-center justify-content-between p-3 ${isDefault ? 'bg-primary bg-opacity-10 border border-primary border-opacity-25' : 'bg-light border'} rounded-3 mb-2">
+                <div class="d-flex align-items-center gap-3">
+                    <i class="bi ${icon} fs-4 text-primary"></i>
+                    <div>
+                        <div class="fw-semibold small">${sanitizeHTML(m.label || 'Card')}</div>
+                        <div class="text-muted" style="font-size:0.75rem">
+                            ${exp ? `Exp ${exp}` : ''}
+                            ${isDefault ? ' <span class="badge bg-primary ms-1">Default</span>' : ''}
+                            ${isLocked ? ' <span class="badge bg-warning text-dark ms-1">Locked</span>' : ''}
+                        </div>
+                    </div>
+                </div>
+                <div class="d-flex gap-1">${actions}</div>
+            </div>`;
+        }).join('');
+
+        el.innerHTML = `
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-4">
+                <h5 class="fw-semibold mb-3"><i class="bi bi-wallet2 me-2"></i>Payment Methods</h5>
+                ${rows}
+            </div>
+        </div>`;
+
+        // Bind remove buttons
+        el.querySelectorAll('.btn-remove-pm').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                if (!confirm('Remove this payment method?')) return;
+                setLoading(btn, true);
+                const result = await apiRemovePaymentMethod(Number.parseInt(btn.dataset.id, 10));
+                setLoading(btn, false);
+                if (result?.status === 'success') {
+                    showToast('Payment method removed.', 'success');
+                    const fresh = await apiGetPaymentMethods();
+                    if (fresh?.status === 'success') renderPaymentMethodsCard(el, fresh.data);
+                } else {
+                    showToast(result?.message || 'Failed to remove.', 'danger');
+                }
+            });
+        });
+
+        // Bind set-default buttons
+        el.querySelectorAll('.btn-set-default-pm').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                setLoading(btn, true);
+                const result = await apiSetDefaultPaymentMethod(Number.parseInt(btn.dataset.id, 10));
+                setLoading(btn, false);
+                if (result?.status === 'success') {
+                    showToast('Default payment method updated.', 'success');
+                    const fresh = await apiGetPaymentMethods();
+                    if (fresh?.status === 'success') renderPaymentMethodsCard(el, fresh.data);
+                } else {
+                    showToast(result?.message || 'Failed to update.', 'danger');
+                }
+            });
+        });
     }
 
     function renderPaymentsCard(el, data) {
@@ -2151,12 +2335,12 @@ const SaasApp = (() => {
                     <table class="table table-sm table-hover align-middle mb-0">
                         <thead class="table-light">
                             <tr>
-                                <th>Date</th>
-                                <th>Amount</th>
-                                <th>Method</th>
-                                <th>Status</th>
-                                <th>Invoice</th>
-                                <th></th>
+                                <th scope="col">Date</th>
+                                <th scope="col">Amount</th>
+                                <th scope="col">Method</th>
+                                <th scope="col">Status</th>
+                                <th scope="col">Invoice</th>
+                                <th scope="col"></th>
                             </tr>
                         </thead>
                         <tbody>${rows}</tbody>
@@ -2173,7 +2357,7 @@ const SaasApp = (() => {
     async function apiCall(action, payload = {}, method = 'POST') {
         try {
             let url = `${API_BASE}?action=${encodeURIComponent(action)}`;
-            const opts = { method, credentials: 'same-origin', headers: {} };
+            const opts = { method, credentials: /** @type {RequestCredentials} */ ('same-origin'), headers: {} };
             if (method === 'POST') {
                 opts.headers['Content-Type'] = 'application/json';
                 if (state.csrfToken) {
@@ -2211,6 +2395,8 @@ const SaasApp = (() => {
     async function apiGetInvoices(page = 1)      { return apiCall('get_invoices', { page }, 'GET'); }
     async function apiGetPayments(page = 1)      { return apiCall('get_payments', { page }, 'GET'); }
     async function apiGetPaymentMethods()        { return apiCall('get_payment_methods', {}, 'GET'); }
+    async function apiRemovePaymentMethod(id)     { return apiCall('remove_payment_method', { payment_method_id: id }, 'POST'); }
+    async function apiSetDefaultPaymentMethod(id) { return apiCall('set_default_payment_method', { payment_method_id: id }, 'POST'); }
     async function apiChangePlan(plan)           { return apiCall('change_plan', { plan }, 'POST'); }
     async function apiChangeBillingCycle(cycle)  { return apiCall('change_billing_cycle', { billing_cycle: cycle }, 'POST'); }
     async function apiCancelSubscription(reason) { return apiCall('cancel_subscription', { reason }, 'POST'); }
@@ -2229,13 +2415,12 @@ const SaasApp = (() => {
     }
 
     // Account APIs
-    async function apiGetPortalStatus()        { return apiCall('get_portal_status', {}, 'GET'); }
     async function apiTogglePortal(enabled)    { return apiCall('toggle_portal', { enabled }, 'POST'); }
     async function apiDeleteAccount(password)  { return apiCall('delete_account', { password }, 'POST'); }
 
     // ─── Account page ────────────────────────────────────────────────────────
 
-    async function renderAccountPage(container) {
+    async function renderAccountPage(container) { // NOSONAR — large render function
         if (!state.user) {
             container.innerHTML = `
             <div class="saas-auth-bg">
@@ -2251,7 +2436,6 @@ const SaasApp = (() => {
         const safeName = sanitizeHTML(state.user.full_name);
         const safeEmail = sanitizeHTML(state.user.email);
         const safeHoa = sanitizeHTML(state.tenant?.hoa_name || '');
-        const safeSlug = sanitizeHTML(state.tenant?.slug || '');
         const safePlan = sanitizeHTML(state.tenant?.plan || 'trial');
         const safeRole = sanitizeHTML(state.user.role);
         const tenantStatus = state.tenant?.status || '';
@@ -2267,6 +2451,22 @@ const SaasApp = (() => {
         // Check if subscription blocks deletion
         const sub = state.dashboardData?.subscription_summary;
         const hasActiveSub = sub && ['trialing', 'active', 'past_due'].includes(sub.status);
+
+        // Pre-compute portal card values
+        const portalBadgeClass = portalEnabled ? 'bg-success' : 'bg-secondary';
+        const portalLabel = portalEnabled ? 'Published' : 'Unpublished';
+        const portalChecked = portalEnabled ? 'checked' : '';
+        const portalUrlHTML = instanceUrl
+            ? `Your portal is at <a href="${instanceUrl}" target="_blank" rel="noopener" class="text-primary">${instanceUrl}</a>`
+            : 'Your portal URL will be available when your account is active.';
+        const deleteDisabledClass = hasActiveSub ? 'disabled' : '';
+        const deleteSubWarning = hasActiveSub
+            ? `<div class="alert alert-warning border-0 py-2 px-3 mt-2 small mb-0">
+                                    <i class="bi bi-info-circle me-1"></i>
+                                    You must cancel your subscription before deleting your account.
+                                    <a href="#billing" class="alert-link">Go to Billing</a>
+                                </div>`
+            : '';
 
         container.innerHTML = `
         <div class="saas-dashboard-bg">
@@ -2314,7 +2514,7 @@ const SaasApp = (() => {
                 </div>
 
                 <!-- Portal Toggle -->
-                ${isActive ? `
+                ${isActive && hasActiveSub ? `
                 <div class="dash-card mb-4">
                     <div class="dash-card-header">
                         <h6><i class="bi bi-globe me-2 text-success"></i>HOA Portal</h6>
@@ -2324,19 +2524,19 @@ const SaasApp = (() => {
                             <div>
                                 <h6 class="mb-1">Portal Visibility</h6>
                                 <p class="text-muted small mb-0">
-                                    ${instanceUrl ? `Your portal is at <a href="${instanceUrl}" target="_blank" rel="noopener" class="text-primary">${instanceUrl}</a>` : 'Your portal URL will be available when your account is active.'}
+                                    ${portalUrlHTML}
                                 </p>
                                 <p class="text-muted small mb-0 mt-1">
                                     When unpublished, visitors will see a maintenance page instead of your HOA portal.
                                 </p>
                             </div>
                             <div class="d-flex align-items-center gap-2">
-                                <span id="portal-status-label" class="badge ${portalEnabled ? 'bg-success' : 'bg-secondary'}">
-                                    ${portalEnabled ? 'Published' : 'Unpublished'}
+                                <span id="portal-status-label" class="badge ${portalBadgeClass}">
+                                    ${portalLabel}
                                 </span>
                                 <div class="form-check form-switch mb-0">
                                     <input class="form-check-input" type="checkbox" role="switch"
-                                           id="portal-toggle" ${portalEnabled ? 'checked' : ''}
+                                           id="portal-toggle" ${portalChecked}
                                            style="width:3rem;height:1.5rem;cursor:pointer">
                                 </div>
                             </div>
@@ -2349,7 +2549,7 @@ const SaasApp = (() => {
                     </div>
                     <div class="dash-card-body text-center py-4">
                         <i class="bi bi-globe fs-1 text-muted d-block mb-2"></i>
-                        <p class="text-muted small mb-0">Portal management is available when your account is active.</p>
+                        <p class="text-muted small mb-0">Portal management is available after subscribing to a plan. <a href="#billing" class="text-primary">View Plans</a></p>
                     </div>
                 </div>`}
 
@@ -2367,15 +2567,10 @@ const SaasApp = (() => {
                                     Permanently delete your HOA account, database, and all associated data.
                                     <strong>This action cannot be undone.</strong>
                                 </p>
-                                ${hasActiveSub ? `
-                                <div class="alert alert-warning border-0 py-2 px-3 mt-2 small mb-0">
-                                    <i class="bi bi-info-circle me-1"></i>
-                                    You must cancel your subscription before deleting your account.
-                                    <a href="#billing" class="alert-link">Go to Billing</a>
-                                </div>` : ''}
+                                ${deleteSubWarning}
                             </div>
-                            <button class="btn btn-outline-danger ${hasActiveSub ? 'disabled' : ''}"
-                                    id="delete-account-btn" ${hasActiveSub ? 'disabled' : ''}>
+                            <button class="btn btn-outline-danger ${deleteDisabledClass}"
+                                    id="delete-account-btn" ${deleteDisabledClass}>
                                 <i class="bi bi-trash3 me-1"></i>Delete Account
                             </button>
                         </div>
@@ -2400,7 +2595,7 @@ const SaasApp = (() => {
                         <h5 class="modal-title text-danger fw-bold">
                             <i class="bi bi-exclamation-triangle me-2"></i>Delete Account
                         </h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                     </div>
                     <div class="modal-body">
                         <div class="alert alert-danger border-0">
@@ -2433,10 +2628,10 @@ const SaasApp = (() => {
 
     function bindAccountEvents() {
         // Portal toggle
-        const portalToggle = document.getElementById('portal-toggle');
+        const portalToggle = /** @type {HTMLInputElement} */ (document.getElementById('portal-toggle'));
         if (portalToggle) {
             portalToggle.addEventListener('change', async (e) => {
-                const newValue = e.target.checked;
+                const newValue = /** @type {HTMLInputElement} */ (e.target).checked;
                 const label = document.getElementById('portal-status-label');
                 portalToggle.disabled = true;
 
@@ -2461,21 +2656,21 @@ const SaasApp = (() => {
         }
 
         // Delete account button → open modal
-        const deleteBtn = document.getElementById('delete-account-btn');
+        const deleteBtn = /** @type {HTMLButtonElement} */ (document.getElementById('delete-account-btn'));
         if (deleteBtn && !deleteBtn.disabled) {
             deleteBtn.addEventListener('click', () => {
                 const modal = new bootstrap.Modal(document.getElementById('deleteAccountModal'));
-                document.getElementById('delete-confirm-password').value = '';
+                inputEl('delete-confirm-password').value = '';
                 document.getElementById('delete-error').classList.add('d-none');
                 modal.show();
             });
         }
 
         // Confirm delete
-        const confirmBtn = document.getElementById('confirm-delete-btn');
+        const confirmBtn = /** @type {HTMLButtonElement} */ (document.getElementById('confirm-delete-btn'));
         if (confirmBtn) {
             confirmBtn.addEventListener('click', async () => {
-                const passwordInput = document.getElementById('delete-confirm-password');
+                const passwordInput = inputEl('delete-confirm-password');
                 const errorEl = document.getElementById('delete-error');
                 const password = passwordInput?.value?.trim() || '';
 

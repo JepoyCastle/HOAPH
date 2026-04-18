@@ -23,10 +23,63 @@ function handle_save_settings(PDO $pdo, array $data, int $user_id, string $role,
     // Support both FormData ($_POST) and JSON sources
     $settingsData = !empty($data) ? $data : $_POST;
 
+    // SECURITY: Allowlist of setting keys that may be written via this endpoint.
+    // Keys not in this list are silently rejected to prevent mass-assignment / key injection.
+    $allowedKeys = [
+        // HOA Identity
+        'company_name', 'hoa_name', 'hoa_address', 'hoa_contact_email', 'hoa_contact_phone',
+        'tin_id', 'website_title', 'logo', 'logo_url', 'logo_path',
+        'dhsud_registration_number',
+        // Billing configuration (pricing keys managed via Products & Services catalog)
+        'prorate_first_month', 'esoa_generation_mode',
+        'soa_cutoff_day', 'soa_cutoff_time',
+        'hoa_billing_start_month', 'hoa_billing_start_year',
+        'delinquency_unpaid_months_threshold', 'membership_fee_affects_standing',
+        'reserve_fund_percentage',
+        // Membership (fee amount managed via Products & Services catalog)
+        'enable_membership_fee', 'reset_membership_on_owner_change',
+        // Penalties
+        'penalty_enabled', 'penalty_type', 'penalty_rate', 'penalty_grace_days',
+        'penalty_cap_pct', 'penalty_trigger_day', 'penalty_compounding',
+        'auto_calculate_late_fees', 'late_fee_percentage', 'late_fee_cap_days',
+        // Payment terms
+        'payment_terms_good_standing',
+        // SMTP / Email
+        'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_pass',
+        // Automation / Cron
+        'cron_billing_enabled', 'overdue_reminder_enabled', 'overdue_reminder_day',
+        'overdue_reminder_frequency', 'enable_collection_tracking',
+        'auto_recalculate_arrears', 'auto_normalize_arrears', 'auto_gap_fill',
+        'recurring_invoices_enabled', 'recurring_invoice_day', 'recurring_invoice_status',
+        // Legal templates
+        'legal_soa_disclaimer', 'legal_delinquency_notice',
+        'legal_email_confidentiality', 'legal_dpa_notice',
+        // Onboarding
+        'onboarding_dismissed', 'setup_wizard_completed',
+        // Module-level settings (mod_*)
+        'mod_announcements_default_priority', 'mod_announcements_auto_expire_days',
+        'mod_announcements_require_category',
+        'mod_events_allow_recurring', 'mod_events_default_category',
+        'mod_events_require_end_date', 'mod_events_max_rsvp_default',
+        'mod_bookings_advance_days', 'mod_bookings_allow_same_day',
+        'mod_bookings_auto_approve', 'mod_bookings_max_duration_hours',
+        'mod_inventory_low_stock_threshold', 'mod_inventory_track_depreciation',
+        'mod_expenses_require_receipt', 'mod_expenses_budget_warning_pct',
+        'mod_maintenance_sla_urgent', 'mod_maintenance_sla_high',
+        'mod_maintenance_sla_medium', 'mod_maintenance_sla_low',
+        'mod_stickers_validity_months', 'mod_stickers_max_per_property',
+        'mod_comms_auto_archive_days',
+        'mod_reports_auto_generate', 'mod_reports_generate_day',
+    ];
+
     $checkboxKeys = ['enable_membership_fee', 'reset_membership_on_owner_change', 'payment_terms_good_standing'];
 
     foreach ($settingsData as $key => $value) {
         if ($key === 'logo' || $key === 'action') {
+            continue;
+        }
+        if (!in_array($key, $allowedKeys, true)) {
+            error_log('[settings] Rejected unknown setting key: ' . $key);
             continue;
         }
         // Checkbox fields: if present, force '1'
@@ -54,6 +107,12 @@ function handle_save_settings(PDO $pdo, array $data, int $user_id, string $role,
             return $upload;
         }
         $pdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = 'logo'")->execute([$upload['path']]);
+
+        // Auto-set logo_url to the full public URL (used in emails)
+        $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+        $host   = $_SERVER['HTTP_HOST'] ?? 'localhost';
+        $public_url = $scheme . '://' . $host . '/' . ltrim($upload['path'], '/');
+        $pdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = 'logo_url'")->execute([$public_url]);
     }
 
     log_action($pdo, $user_id, 'SETTINGS_UPDATE', 'System settings were updated.');
@@ -81,6 +140,17 @@ function handle_save_module_config(PDO $pdo, array $data, int $user_id, string $
         return $err;
     }
 
+    // Core modules cannot be disabled
+    $coreModules = [
+        'module_dashboard_enabled', 'module_properties_enabled', 'module_owners_enabled',
+        'module_payments_enabled', 'module_products_services_enabled', 'module_dues_matrix_enabled',
+        'module_weekly_reports_enabled', 'module_delinquency_history_enabled',
+        'module_guard_accounts_enabled', 'module_portal_users_enabled',
+        'module_letter_templates_enabled', 'module_module_management_enabled',
+        'module_backup_export_enabled', 'module_portal_editor_enabled',
+        'module_lookup_manager_enabled', 'module_feature_roadmap_enabled',
+    ];
+
     $updated = 0;
     foreach ($data as $key => $value) {
         if ($key === 'action') {
@@ -88,6 +158,10 @@ function handle_save_module_config(PDO $pdo, array $data, int $user_id, string $
         }
         // Only allow module_*_enabled keys
         if (!preg_match('/^module_[a-z_]+_enabled$/', $key)) {
+            continue;
+        }
+        // Reject attempts to disable core modules
+        if (in_array($key, $coreModules, true)) {
             continue;
         }
         $val = $value ? '1' : '0';

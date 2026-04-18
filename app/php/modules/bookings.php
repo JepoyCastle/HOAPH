@@ -18,18 +18,36 @@ function handle_get_bookings(PDO $pdo, array $data, int $user_id, string $role, 
     $start   = $_GET['start'] ?? date('Y-m-01');
     $end     = $_GET['end'] ?? date('Y-m-t');
 
-    $stmt = $pdo->prepare(
-        "SELECT b.id, b.start_time, b.end_time, b.amenity, b.title, b.remarks, b.status,
+    // Validate date formats
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}/', $start)) {
+        $start = date('Y-m-01');
+    }
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}/', $end)) {
+        $end = date('Y-m-t');
+    }
+
+    // Sanitize amenity against allowed values
+    $amenity = preg_replace('/[^a-zA-Z0-9_]/', '', $amenity);
+
+    $sql = "SELECT b.id, b.start_time, b.end_time, b.amenity, b.title, b.remarks, b.status,
                 b.payment_amount, b.is_recurring, b.recurring_pattern,
                 CONCAT('Blk ', p.block, ' Lot ', p.lot) AS property_label,
                 o.first_name, o.last_name
          FROM bookings b
          JOIN properties p ON b.property_id = p.id
          LEFT JOIN owners o ON p.owner_id = o.id
-         WHERE b.amenity = ? AND b.start_time BETWEEN ? AND ? AND b.status = 'confirmed'
-         ORDER BY b.start_time ASC"
-    );
-    $stmt->execute([$amenity, $start, $end]);
+         WHERE b.amenity = ? AND b.start_time BETWEEN ? AND ? AND b.status = 'confirmed'";
+    $params = [$amenity, $start, $end];
+
+    // Homeowner scoping: non-staff roles see only their own bookings
+    if (!in_array($role, ['superadmin', 'admin', 'staff'], true) && !$granted) {
+        $sql .= ' AND b.user_id = ?';
+        $params[] = $user_id;
+    }
+
+    $sql .= ' ORDER BY b.start_time ASC';
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
 
     return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
 }
@@ -176,6 +194,26 @@ function handle_save_booking(PDO $pdo, array $data, int $user_id, string $role, 
 function handle_delete_booking(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
     $id = (int)($data['id'] ?? 0);
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Booking ID required.'];
+    }
+
+    // Non-admin: can only delete own bookings
+    if (!in_array($role, ['superadmin', 'admin'], true) && !$granted) {
+        $chk = $pdo->prepare("SELECT user_id FROM bookings WHERE id = ?");
+        $chk->execute([$id]);
+        $booking = $chk->fetch(PDO::FETCH_ASSOC);
+        if (!$booking) {
+            http_response_code(404);
+            return ['status' => 'error', 'message' => 'Booking not found.'];
+        }
+        if ((int)$booking['user_id'] !== $user_id) {
+            http_response_code(403);
+            return ['status' => 'error', 'message' => 'Permission denied.'];
+        }
+    }
+
     $pdo->prepare("DELETE FROM bookings WHERE id = ?")->execute([$id]);
     log_action($pdo, $user_id, 'BOOKING_DELETE', "Deleted booking ID: {$id}");
     return ['status' => 'success', 'message' => 'Booking deleted successfully.'];
@@ -189,6 +227,26 @@ function handle_delete_booking(PDO $pdo, array $data, int $user_id, string $role
 function handle_cancel_booking(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
     $id = (int)($data['id'] ?? 0);
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Booking ID required.'];
+    }
+
+    // Non-admin: can only cancel own bookings
+    if (!in_array($role, ['superadmin', 'admin'], true) && !$granted) {
+        $chk = $pdo->prepare("SELECT user_id FROM bookings WHERE id = ?");
+        $chk->execute([$id]);
+        $booking = $chk->fetch(PDO::FETCH_ASSOC);
+        if (!$booking) {
+            http_response_code(404);
+            return ['status' => 'error', 'message' => 'Booking not found.'];
+        }
+        if ((int)$booking['user_id'] !== $user_id) {
+            http_response_code(403);
+            return ['status' => 'error', 'message' => 'Permission denied.'];
+        }
+    }
+
     $pdo->prepare("UPDATE bookings SET status = 'cancelled' WHERE id = ?")->execute([$id]);
     log_action($pdo, $user_id, 'BOOKING_CANCEL', "Cancelled booking ID: {$id}");
     return ['status' => 'success', 'message' => 'Booking cancelled successfully.'];
@@ -201,6 +259,11 @@ function handle_cancel_booking(PDO $pdo, array $data, int $user_id, string $role
  */
 function handle_get_booking_statistics(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
+    if (!$granted && !in_array($role, ['superadmin', 'admin', 'staff'], true)) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Insufficient permissions for booking statistics.'];
+    }
+
     $stats = [];
 
     $stats['total_bookings']         = (int)$pdo->query("SELECT COUNT(*) FROM bookings")->fetchColumn();
@@ -223,4 +286,377 @@ function handle_get_booking_statistics(PDO $pdo, array $data, int $user_id, stri
     )->fetchAll(PDO::FETCH_ASSOC);
 
     return ['status' => 'success', 'data' => $stats];
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// FACILITY CALENDAR EXTENSIONS  (Feature #64)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+// ─── Get Facilities ───────────────────────────────────────────────────────────
+
+/**
+ * Returns all facilities (active only unless admin requests all).
+ *
+ * @return array{status: string, data: list<array>}
+ */
+function handle_get_facilities(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $include_inactive = ($data['include_inactive'] ?? false)
+        && in_array($role, ['superadmin', 'admin'], true);
+
+    $sql    = "SELECT * FROM facilities";
+    $params = [];
+
+    if (!$include_inactive) {
+        $sql   .= " WHERE is_active = 1";
+    }
+    $sql .= " ORDER BY name";
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+
+    return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
+}
+
+// ─── Manage Facility (Create / Update) ───────────────────────────────────────
+
+/**
+ * Upsert a facility record.  id present → update; id absent → create.
+ *
+ * @return array{status: string, message: string, id?: int}
+ */
+function handle_manage_facility(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if (!in_array($role, ['superadmin', 'admin'], true) && !$granted) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Only admins may manage facilities.'];
+    }
+
+    $id                  = (int)($data['id'] ?? 0);
+    $name                = trim($data['name'] ?? '');
+    $description         = trim($data['description'] ?? '');
+    $capacity            = (int)($data['capacity'] ?? 0);
+    $hourly_rate         = $data['hourly_rate'] ?? '0.00';
+    $half_day_rate       = $data['half_day_rate'] ?? '0.00';
+    $full_day_rate       = $data['full_day_rate'] ?? '0.00';
+    $deposit_amount      = $data['deposit_amount'] ?? '0.00';
+    $min_advance_hours   = (int)($data['min_advance_hours'] ?? 24);
+    $operating_from      = trim($data['operating_hours_from'] ?? '');
+    $operating_to        = trim($data['operating_hours_to'] ?? '');
+    $color               = trim($data['color'] ?? '#10B981');
+    $rules               = trim($data['rules'] ?? '');
+    $is_active           = isset($data['is_active']) ? (int)(bool)$data['is_active'] : 1;
+
+    if ($name === '') {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Facility name is required.'];
+    }
+
+    if (strlen($name) > 150) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Facility name exceeds 150 characters.'];
+    }
+
+    // Validate color hex
+    if (!preg_match('/^#[0-9A-Fa-f]{6}$/', $color)) {
+        $color = '#10B981';
+    }
+
+    // Validate time fields
+    $time_re = '/^\d{2}:\d{2}(:\d{2})?$/';
+    if ($operating_from !== '' && !preg_match($time_re, $operating_from)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'operating_hours_from must be HH:MM.'];
+    }
+    if ($operating_to !== '' && !preg_match($time_re, $operating_to)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'operating_hours_to must be HH:MM.'];
+    }
+
+    // Money — coerce to bcmath strings
+    $hourly_rate    = number_format((float)$hourly_rate, 2, '.', '');
+    $half_day_rate  = number_format((float)$half_day_rate, 2, '.', '');
+    $full_day_rate  = number_format((float)$full_day_rate, 2, '.', '');
+    $deposit_amount = number_format((float)$deposit_amount, 2, '.', '');
+
+    if ($id) {
+        // Update existing
+        $chk = $pdo->prepare("SELECT id FROM facilities WHERE id = ?");
+        $chk->execute([$id]);
+        if (!$chk->fetchColumn()) {
+            http_response_code(404);
+            return ['status' => 'error', 'message' => 'Facility not found.'];
+        }
+
+        $pdo->prepare(
+            "UPDATE facilities
+             SET name = ?, description = ?, capacity = ?, hourly_rate = ?,
+                 half_day_rate = ?, full_day_rate = ?, deposit_amount = ?,
+                 min_advance_hours = ?, operating_hours_from = ?, operating_hours_to = ?,
+                 color = ?, rules = ?, is_active = ?, updated_at = NOW()
+             WHERE id = ?"
+        )->execute([
+            $name,
+            $description !== '' ? $description : null,
+            $capacity,
+            $hourly_rate,
+            $half_day_rate,
+            $full_day_rate,
+            $deposit_amount,
+            $min_advance_hours,
+            $operating_from !== '' ? $operating_from : null,
+            $operating_to   !== '' ? $operating_to   : null,
+            $color,
+            $rules !== '' ? $rules : null,
+            $is_active,
+            $id,
+        ]);
+
+        log_action($pdo, $user_id, 'FACILITY_UPDATE', "Updated facility #{$id}: {$name}");
+        return ['status' => 'success', 'message' => 'Facility updated.', 'id' => $id];
+    }
+
+    // Create new
+    $pdo->prepare(
+        "INSERT INTO facilities
+             (name, description, capacity, hourly_rate, half_day_rate, full_day_rate,
+              deposit_amount, min_advance_hours, operating_hours_from, operating_hours_to,
+              color, rules, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )->execute([
+        $name,
+        $description !== '' ? $description : null,
+        $capacity,
+        $hourly_rate,
+        $half_day_rate,
+        $full_day_rate,
+        $deposit_amount,
+        $min_advance_hours,
+        $operating_from !== '' ? $operating_from : null,
+        $operating_to   !== '' ? $operating_to   : null,
+        $color,
+        $rules !== '' ? $rules : null,
+        $is_active,
+    ]);
+    $new_id = (int)$pdo->lastInsertId();
+
+    log_action($pdo, $user_id, 'FACILITY_CREATE', "Created facility #{$new_id}: {$name}");
+
+    return ['status' => 'success', 'message' => 'Facility created.', 'id' => $new_id];
+}
+
+// ─── Block Facility Dates ─────────────────────────────────────────────────────
+
+/**
+ * Add or remove a block-out date for a specific facility.
+ * action = 'add' | 'remove'
+ *
+ * @return array{status: string, message: string}
+ */
+function handle_block_facility_dates(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if (!in_array($role, ['superadmin', 'admin'], true) && !$granted) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Only admins may block facility dates.'];
+    }
+
+    $facility_id = (int)($data['facility_id'] ?? 0);
+    $blocked_date = trim($data['blocked_date'] ?? '');
+    $reason      = trim($data['reason'] ?? '');
+    $action      = trim($data['action'] ?? 'add');
+
+    if (!$facility_id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'facility_id is required.'];
+    }
+
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $blocked_date)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'blocked_date must be YYYY-MM-DD.'];
+    }
+
+    if (!in_array($action, ['add', 'remove'], true)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'action must be add or remove.'];
+    }
+
+    // Verify facility exists
+    $chk = $pdo->prepare("SELECT id FROM facilities WHERE id = ?");
+    $chk->execute([$facility_id]);
+    if (!$chk->fetchColumn()) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Facility not found.'];
+    }
+
+    if ($action === 'remove') {
+        $pdo->prepare(
+            "DELETE FROM facility_blocked_dates WHERE facility_id = ? AND blocked_date = ?"
+        )->execute([$facility_id, $blocked_date]);
+        log_action($pdo, $user_id, 'FACILITY_UNBLOCK', "Unblocked {$blocked_date} for facility #{$facility_id}");
+        return ['status' => 'success', 'message' => 'Block removed.'];
+    }
+
+    // Insert (IGNORE for idempotency)
+    $pdo->prepare(
+        "INSERT IGNORE INTO facility_blocked_dates (facility_id, blocked_date, reason, created_by)
+         VALUES (?, ?, ?, ?)"
+    )->execute([
+        $facility_id,
+        $blocked_date,
+        $reason !== '' ? $reason : null,
+        $user_id,
+    ]);
+
+    log_action($pdo, $user_id, 'FACILITY_BLOCK',
+        "Blocked {$blocked_date} for facility #{$facility_id}" . ($reason !== '' ? " – {$reason}" : ''));
+
+    return ['status' => 'success', 'message' => 'Date blocked.'];
+}
+
+// ─── Check Booking Availability ───────────────────────────────────────────────
+
+/**
+ * Returns a list of existing confirmed bookings that conflict with the
+ * requested time window for a given facility or amenity.
+ *
+ * @return array{status: string, available: bool, conflicts: list<array>}
+ */
+function handle_check_booking_availability(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $facility_id = isset($data['facility_id']) ? (int)$data['facility_id'] : null;
+    $amenity     = trim($data['amenity'] ?? '');
+    $start_time  = trim($data['start_time'] ?? '');
+    $end_time    = trim($data['end_time'] ?? '');
+    $exclude_id  = isset($data['exclude_id']) ? (int)$data['exclude_id'] : null;
+
+    if ((!$facility_id && $amenity === '') || $start_time === '' || $end_time === '') {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'facility_id (or amenity), start_time, and end_time are required.'];
+    }
+
+    // Normalise T → space
+    $start_time = str_replace('T', ' ', $start_time);
+    $end_time   = str_replace('T', ' ', $end_time);
+
+    if ($end_time <= $start_time) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'end_time must be after start_time.'];
+    }
+
+    // Check facility block-out dates
+    $blocked_dates = [];
+    if ($facility_id) {
+        $stmt = $pdo->prepare(
+            "SELECT blocked_date FROM facility_blocked_dates
+             WHERE facility_id = ?
+               AND blocked_date BETWEEN DATE(?) AND DATE(?)"
+        );
+        $stmt->execute([$facility_id, $start_time, $end_time]);
+        $blocked_dates = $stmt->fetchAll(PDO::FETCH_COLUMN);
+    }
+
+    // Check booking conflicts: new [start, end) overlaps existing [start, end)
+    $sql = "SELECT b.id, b.start_time, b.end_time, b.title,
+                   CONCAT('Blk ', p.block, ' Lot ', p.lot) AS property_label
+            FROM bookings b
+            JOIN properties p ON b.property_id = p.id
+            WHERE b.status = 'confirmed'
+              AND b.start_time < ?
+              AND b.end_time   > ?";
+    $params = [$end_time, $start_time];
+
+    if ($facility_id) {
+        $sql    .= ' AND b.facility_id = ?';
+        $params[] = $facility_id;
+    } else {
+        $sql    .= ' AND b.amenity = ?';
+        $params[] = $amenity;
+    }
+
+    if ($exclude_id) {
+        $sql    .= ' AND b.id != ?';
+        $params[] = $exclude_id;
+    }
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $conflicts = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    return [
+        'status'        => 'success',
+        'available'     => empty($conflicts) && empty($blocked_dates),
+        'conflicts'     => $conflicts,
+        'blocked_dates' => $blocked_dates,
+    ];
+}
+
+// ─── Get Calendar Events ──────────────────────────────────────────────────────
+
+/**
+ * Returns bookings formatted for FullCalendar, keyed by facility colour.
+ *
+ * @return array{status: string, data: list<array>}
+ */
+function handle_get_calendar_events(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $start      = trim($data['start'] ?? $_GET['start'] ?? date('Y-m-01'));
+    $end        = trim($data['end']   ?? $_GET['end']   ?? date('Y-m-t'));
+    $facility_id = isset($data['facility_id']) ? (int)$data['facility_id'] : null;
+
+    // Validate date formats — fall back to defaults on bad input
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}/', $start)) {
+        $start = date('Y-m-01');
+    }
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}/', $end)) {
+        $end = date('Y-m-t');
+    }
+
+    $sql = "SELECT b.id, b.start_time, b.end_time, b.title, b.amenity,
+                   b.facility_id, b.status, b.payment_amount, b.booking_type,
+                   COALESCE(f.name, b.amenity) AS facility_name,
+                   COALESCE(f.color, '#6B7280')  AS color,
+                   CONCAT('Blk ', p.block, ' Lot ', p.lot) AS property_label,
+                   CONCAT(o.first_name, ' ', o.last_name)  AS owner_name
+            FROM bookings b
+            JOIN properties p ON b.property_id = p.id
+            LEFT JOIN owners o ON p.owner_id = o.id
+            LEFT JOIN facilities f ON b.facility_id = f.id
+            WHERE b.start_time < ? AND b.end_time > ?
+              AND b.status IN ('confirmed', 'pending')";
+
+    $params = [$end, $start];
+
+    if ($facility_id) {
+        $sql    .= ' AND b.facility_id = ?';
+        $params[] = $facility_id;
+    }
+
+    $sql .= ' ORDER BY b.start_time ASC LIMIT 500';
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    // FullCalendar-compatible shape
+    $events = [];
+    foreach ($rows as $row) {
+        $events[] = [
+            'id'             => (int)$row['id'],
+            'title'          => ($row['title'] ?: $row['owner_name']) . ' – ' . $row['facility_name'],
+            'start'          => $row['start_time'],
+            'end'            => $row['end_time'],
+            'backgroundColor' => $row['color'],
+            'extendedProps'  => [
+                'property'      => $row['property_label'],
+                'owner'         => $row['owner_name'],
+                'facility'      => $row['facility_name'],
+                'facility_id'   => $row['facility_id'] ? (int)$row['facility_id'] : null,
+                'status'        => $row['status'],
+                'booking_type'  => $row['booking_type'],
+                'payment_amount' => $row['payment_amount'],
+            ],
+        ];
+    }
+
+    return ['status' => 'success', 'data' => $events];
 }

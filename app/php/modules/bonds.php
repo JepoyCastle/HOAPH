@@ -17,9 +17,9 @@ function handle_list_bond_types(PDO $pdo, array $data, int $user_id, string $rol
     $showAll = !empty($data['include_inactive']);
     $sql = "SELECT * FROM bond_types";
     if (!$showAll) {
-        $sql .= " WHERE is_active = 1";
+        $sql .= " WHERE active = 1";
     }
-    $sql .= " ORDER BY name ASC";
+    $sql .= " ORDER BY display_name ASC";
     $stmt = $pdo->query($sql);
     return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
 }
@@ -125,7 +125,7 @@ function handle_toggle_bond_type_status(PDO $pdo, array $data, int $user_id, str
 {
     $id     = (int)($data['id'] ?? 0);
     $active = !empty($data['is_active']) ? 1 : 0;
-    $pdo->prepare("UPDATE bond_types SET is_active = ? WHERE id = ?")->execute([$active, $id]);
+    $pdo->prepare("UPDATE bond_types SET active = ? WHERE id = ?")->execute([$active, $id]);
     log_action($pdo, $user_id, 'BOND_TYPE_TOGGLE', ($active ? 'Activated' : 'Deactivated') . " bond type ID: {$id}");
     return ['status' => 'success', 'message' => 'Bond type ' . ($active ? 'activated' : 'deactivated') . '.'];
 }

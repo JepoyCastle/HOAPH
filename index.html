@@ -634,14 +634,17 @@
 </head>
 <body>
 
+<!-- Skip Navigation -->
+<a href="#marketing-content" class="visually-hidden-focusable">Skip to content</a>
+
 <!-- SaaS app view (register / login / dashboard / verify / resend) -->
 <div id="saas-app"></div>
 
 <!-- Marketing content (default route) -->
-<div id="marketing-content">
+<main id="marketing-content">
 
 <!-- ═══════════════ STICKY NAV ═══════════════ -->
-<nav class="nav-sticky">
+<nav class="nav-sticky" aria-label="Main navigation">
     <div class="container d-flex justify-content-between align-items-center">
         <strong class="text-dark"><i class="bi bi-buildings me-1"></i> HOA PH</strong>
         <div class="d-flex align-items-center gap-2">
@@ -2115,10 +2118,11 @@
     </div>
 </footer>
 
-</div><!-- /#marketing-content -->
+</main><!-- /#marketing-content -->
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="js/saas_app.js"></script>
+<script src="js/saas_wizard.js?v=20260418"></script>
+<script src="js/saas_app.js?v=20260418"></script>
 <script>
 /* ── Plan Tab Switcher ── */
 function switchPlanTab(tab) {

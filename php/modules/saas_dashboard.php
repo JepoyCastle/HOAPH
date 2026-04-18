@@ -23,7 +23,9 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
                 t.plan,
                 t.status       AS tenant_status,
                 t.instance_url,
-                t.created_at   AS tenant_created_at
+                t.created_at   AS tenant_created_at,
+                t.wizard_completed,
+                t.trial_ends_at
          FROM saas_users u
          JOIN saas_tenants t ON t.id = u.tenant_id
          WHERE u.id = ? AND u.tenant_id = ?
@@ -142,6 +144,18 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
         }
     }
 
+    // Wizard completed flag — read from saas_tenants (authoritative)
+    $wizard_completed = (int) ($row['wizard_completed'] ?? 0) === 1;
+
+    // Trial end date
+    $trial_ends_at = $row['trial_ends_at'] ?? null;
+    $trial_days_left = 0;
+    if ($trial_ends_at) {
+        $now_dt = new \DateTime();
+        $trial_dt = new \DateTime($trial_ends_at);
+        $trial_days_left = max(0, (int) $now_dt->diff($trial_dt)->format('%r%a'));
+    }
+
     return [
         'status' => 'success',
         'data'   => [
@@ -171,6 +185,9 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
                 'payment_count'   => (int) ($pay_row['payment_count'] ?? 0),
             ],
             'portal_enabled' => $portal_enabled,
+            'wizard_completed' => $wizard_completed,
+            'trial_ends_at' => $trial_ends_at,
+            'trial_days_left' => $trial_days_left,
             'csrf_token' => $_SESSION['csrf_token'],
         ],
     ];

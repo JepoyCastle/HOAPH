@@ -24,13 +24,19 @@ function handle_get_maintenance_list(PDO $pdo, array $data, int $user_id, string
             WHERE 1=1";
     $params = [];
 
-    if (!empty($_GET['status'])) {
+    if (!empty($_GET['status']) && in_array($_GET['status'], MAINTENANCE_STATUSES, true)) {
         $sql .= ' AND mr.status = ?';
         $params[] = $_GET['status'];
     }
-    if (!empty($_GET['priority'])) {
+    if (!empty($_GET['priority']) && in_array($_GET['priority'], MAINTENANCE_PRIORITIES, true)) {
         $sql .= ' AND mr.priority = ?';
         $params[] = $_GET['priority'];
+    }
+
+    // Homeowner scoping: non-staff roles see only their own property requests
+    if (!in_array($role, ['superadmin', 'admin', 'staff', 'guard'], true) && !$granted) {
+        $sql .= ' AND mr.reported_by = ?';
+        $params[] = $user_id;
     }
     if (!empty($_GET['property_id'])) {
         $sql .= ' AND mr.property_id = ?';
@@ -38,7 +44,8 @@ function handle_get_maintenance_list(PDO $pdo, array $data, int $user_id, string
     }
     if (!empty($_GET['search'])) {
         $sql .= ' AND (mr.title LIKE ? OR mr.description LIKE ?)';
-        $term = '%' . $_GET['search'] . '%';
+        $search = str_replace(['%', '_'], ['\\%', '\\_'], $_GET['search']);
+        $term = '%' . $search . '%';
         $params[] = $term;
         $params[] = $term;
     }
@@ -95,9 +102,21 @@ function handle_update_maintenance_request(PDO $pdo, array $data, int $user_id, 
         return ['status' => 'error', 'message' => 'Maintenance request ID required.'];
     }
 
+    // Permission check: admin/staff may update any; others only own requests with limited fields
+    $allowed = ['title', 'description', 'category', 'priority', 'status', 'assigned_to', 'estimated_cost', 'actual_cost', 'completed_at'];
+    if (!in_array($role, ['superadmin', 'admin', 'staff'], true) && !$granted) {
+        $chk = $pdo->prepare("SELECT reported_by FROM maintenance_requests WHERE id = ?");
+        $chk->execute([$id]);
+        $mr = $chk->fetch(PDO::FETCH_ASSOC);
+        if (!$mr || (int)$mr['reported_by'] !== $user_id) {
+            http_response_code(403);
+            return ['status' => 'error', 'message' => 'Permission denied.'];
+        }
+        $allowed = ['title', 'description']; // restrict homeowner editable fields
+    }
+
     $fields = [];
     $params = [];
-    $allowed = ['title', 'description', 'category', 'priority', 'status', 'assigned_to', 'estimated_cost', 'actual_cost', 'completed_at'];
 
     foreach ($allowed as $field) {
         if (array_key_exists($field, $data)) {
@@ -119,4 +138,631 @@ function handle_update_maintenance_request(PDO $pdo, array $data, int $user_id, 
     log_action($pdo, $user_id, 'MAINTENANCE_UPDATE', "Updated maintenance request {$id}");
 
     return ['status' => 'success', 'message' => 'Maintenance request updated.'];
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// MAINTENANCE DASHBOARD EXTENSIONS  (Feature #65)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+// Allowed status values (single source of truth for validation)
+const MAINTENANCE_STATUSES = ['pending', 'open', 'in_progress', 'on_hold', 'resolved', 'closed', 'cancelled'];
+const MAINTENANCE_PRIORITIES = ['emergency', 'critical', 'urgent', 'high', 'normal', 'medium', 'low'];
+
+// ─── Kanban Board ─────────────────────────────────────────────────────────────
+
+/**
+ * Returns requests grouped by status for a Kanban board view.
+ * Excludes bulky description to keep payload light; use the detail endpoint for full data.
+ *
+ * @return array{status: string, data: array<string, list<array>>}
+ */
+function handle_get_maintenance_board(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if (!$granted && !in_array($role, ['superadmin', 'admin', 'staff', 'guard'], true)) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Insufficient permissions for maintenance board.'];
+    }
+
+    $category    = $data['category'] ?? $_GET['category'] ?? null;
+    $assigned_to = isset($data['assigned_to']) ? (int)$data['assigned_to'] : null;
+
+    $sql = "SELECT mr.id, mr.title, mr.category, mr.priority, mr.status,
+                   mr.property_id, mr.assigned_to, mr.due_date, mr.created_at,
+                   mr.sla_hours,
+                   CONCAT('Blk ', p.block, ' Lot ', p.lot) AS property_label,
+                   CONCAT(u.first_name, ' ', u.last_name) AS assignee_name,
+                   (SELECT COUNT(*) FROM maintenance_activities ma WHERE ma.request_id = mr.id) AS activity_count
+            FROM maintenance_requests mr
+            LEFT JOIN properties p ON mr.property_id = p.id
+            LEFT JOIN users u ON mr.assigned_to = u.id
+            WHERE mr.status NOT IN ('closed', 'cancelled')";
+    $params = [];
+
+    if ($category !== null) {
+        $sql    .= ' AND mr.category = ?';
+        $params[] = $category;
+    }
+    if ($assigned_to) {
+        $sql    .= ' AND mr.assigned_to = ?';
+        $params[] = $assigned_to;
+    }
+
+    $sql .= ' ORDER BY FIELD(mr.priority, "emergency","urgent","normal","low"), mr.created_at ASC LIMIT 500';
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    // Group by status
+    $board = ['open' => [], 'in_progress' => [], 'on_hold' => [], 'resolved' => []];
+    foreach ($rows as $row) {
+        $s = $row['status'];
+        if (isset($board[$s])) {
+            $board[$s][] = $row;
+        }
+    }
+
+    return ['status' => 'success', 'data' => $board];
+}
+
+// ─── Dashboard Stats ──────────────────────────────────────────────────────────
+
+/**
+ * Aggregated metrics for the maintenance dashboard header.
+ *
+ * @return array{status: string, data: array<string, mixed>}
+ */
+function handle_get_maintenance_stats(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if (!$granted && !in_array($role, ['superadmin', 'admin', 'staff'], true)) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Insufficient permissions for maintenance stats.'];
+    }
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM maintenance_requests WHERE status NOT IN ('closed','cancelled')");
+    $stmt->execute();
+    $total = (int)$stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM maintenance_requests WHERE status = 'open'");
+    $stmt->execute();
+    $open = (int)$stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM maintenance_requests WHERE status = 'in_progress'");
+    $stmt->execute();
+    $in_progress = (int)$stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM maintenance_requests WHERE due_date < CURDATE() AND status NOT IN ('resolved','closed','cancelled')");
+    $stmt->execute();
+    $overdue = (int)$stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM maintenance_requests WHERE status = 'resolved' AND resolved_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)");
+    $stmt->execute();
+    $resolved_30d = (int)$stmt->fetchColumn();
+
+    // Average resolution time (hours) for resolved tickets in last 90 days
+    $stmt = $pdo->prepare(
+        "SELECT AVG(TIMESTAMPDIFF(HOUR, created_at, resolved_at))
+         FROM maintenance_requests
+         WHERE status IN ('resolved','closed')
+           AND resolved_at >= DATE_SUB(NOW(), INTERVAL 90 DAY)
+           AND resolved_at IS NOT NULL"
+    );
+    $stmt->execute();
+    $avg_resolution_hours = round((float)$stmt->fetchColumn(), 1);
+
+    // Average satisfaction rating
+    $stmt = $pdo->prepare(
+        "SELECT AVG(satisfaction_rating) FROM maintenance_requests WHERE satisfaction_rating IS NOT NULL"
+    );
+    $stmt->execute();
+    $avg_rating = round((float)$stmt->fetchColumn(), 2);
+
+    // SLA breach count
+    $stmt = $pdo->prepare(
+        "SELECT COUNT(*) FROM maintenance_requests
+         WHERE due_date IS NOT NULL AND due_date < CURDATE()
+           AND status NOT IN ('resolved','closed','cancelled')"
+    );
+    $stmt->execute();
+    $sla_breaches = (int)$stmt->fetchColumn();
+
+    // Category breakdown (open + in_progress)
+    $stmt = $pdo->prepare(
+        "SELECT category, COUNT(*) AS count
+         FROM maintenance_requests
+         WHERE status IN ('open','in_progress')
+         GROUP BY category ORDER BY count DESC"
+    );
+    $stmt->execute();
+    $by_category = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    return [
+        'status' => 'success',
+        'data'   => [
+            'total_active'          => $total,
+            'open'                  => $open,
+            'in_progress'           => $in_progress,
+            'overdue'               => $overdue,
+            'resolved_last_30_days' => $resolved_30d,
+            'avg_resolution_hours'  => $avg_resolution_hours,
+            'avg_satisfaction'      => $avg_rating,
+            'sla_breaches'          => $sla_breaches,
+            'by_category'           => $by_category,
+        ],
+    ];
+}
+
+// ─── Assign Maintenance ───────────────────────────────────────────────────────
+
+/**
+ * Assign or reassign a maintenance request to a staff user.
+ *
+ * @return array{status: string, message: string}
+ */
+function handle_assign_maintenance(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if (!in_array($role, ['superadmin', 'admin', 'staff'], true) && !$granted) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Insufficient permissions to assign maintenance.'];
+    }
+
+    $id          = (int)($data['id'] ?? 0);
+    $assignee_id = (int)($data['assigned_to'] ?? 0);
+    $note        = trim($data['note'] ?? '');
+
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Maintenance request ID required.'];
+    }
+
+    $stmt = $pdo->prepare("SELECT id, assigned_to FROM maintenance_requests WHERE id = ?");
+    $stmt->execute([$id]);
+    $mr = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$mr) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Maintenance request not found.'];
+    }
+
+    // Verify assignee exists if provided
+    if ($assignee_id) {
+        $asgn = $pdo->prepare("SELECT id FROM users WHERE id = ?");
+        $asgn->execute([$assignee_id]);
+        if (!$asgn->fetchColumn()) {
+            http_response_code(404);
+            return ['status' => 'error', 'message' => 'Assignee user not found.'];
+        }
+    }
+
+    $old_assignee = (int)($mr['assigned_to'] ?? 0);
+
+    $pdo->prepare(
+        "UPDATE maintenance_requests
+         SET assigned_to = ?, status = IF(status = 'open', 'in_progress', status), updated_at = NOW()
+         WHERE id = ?"
+    )->execute([$assignee_id ?: null, $id]);
+
+    // Record activity
+    $pdo->prepare(
+        "INSERT INTO maintenance_activities
+             (request_id, activity_type, description, old_value, new_value, performed_by)
+         VALUES (?, 'assignment', ?, ?, ?, ?)"
+    )->execute([
+        $id,
+        $note !== '' ? $note : 'Ticket assigned',
+        $old_assignee ?: null,
+        $assignee_id ?: null,
+        $user_id,
+    ]);
+
+    log_action($pdo, $user_id, 'MAINTENANCE_ASSIGN',
+        "Assigned maintenance request #{$id} to user #{$assignee_id}");
+
+    return ['status' => 'success', 'message' => 'Maintenance request assigned.'];
+}
+
+// ─── Update Maintenance Status ────────────────────────────────────────────────
+
+/**
+ * Move a ticket between Kanban columns.
+ * Automatically sets resolved_at when status → resolved.
+ *
+ * @return array{status: string, message: string}
+ */
+function handle_update_maintenance_status(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if (!$granted && !in_array($role, ['superadmin', 'admin', 'staff'], true)) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Insufficient permissions to update maintenance status.'];
+    }
+
+    $id         = (int)($data['id'] ?? 0);
+    $new_status = trim($data['status'] ?? '');
+    $note       = trim($data['note'] ?? '');
+
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Maintenance request ID required.'];
+    }
+
+    if (!in_array($new_status, MAINTENANCE_STATUSES, true)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid status value.'];
+    }
+
+    $stmt = $pdo->prepare("SELECT id, status FROM maintenance_requests WHERE id = ?");
+    $stmt->execute([$id]);
+    $mr = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$mr) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Maintenance request not found.'];
+    }
+
+    $old_status = $mr['status'];
+    if ($old_status === $new_status) {
+        return ['status' => 'success', 'message' => 'Status unchanged.'];
+    }
+
+    // resolved_at is set when transitioning INTO resolved
+    $resolved_at_sql = ($new_status === 'resolved') ? ', resolved_at = NOW()' : '';
+
+    $pdo->prepare(
+        "UPDATE maintenance_requests
+         SET status = ?, updated_at = NOW() {$resolved_at_sql}
+         WHERE id = ?"
+    )->execute([$new_status, $id]);
+
+    // Activity record
+    $pdo->prepare(
+        "INSERT INTO maintenance_activities
+             (request_id, activity_type, description, old_value, new_value, performed_by)
+         VALUES (?, 'status_change', ?, ?, ?, ?)"
+    )->execute([
+        $id,
+        $note !== '' ? $note : "Status changed to {$new_status}",
+        $old_status,
+        $new_status,
+        $user_id,
+    ]);
+
+    log_action($pdo, $user_id, 'MAINTENANCE_STATUS_CHANGE',
+        "Maintenance request #{$id}: {$old_status} → {$new_status}");
+
+    return ['status' => 'success', 'message' => "Status updated to '{$new_status}'."];
+}
+
+// ─── Add Activity / Comment ───────────────────────────────────────────────────
+
+/**
+ * Append a comment, cost update, or photo log entry to a maintenance request timeline.
+ *
+ * @return array{status: string, message: string, id?: int}
+ */
+function handle_add_maintenance_activity(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if (!in_array($role, ['superadmin', 'admin', 'staff'], true) && !$granted) {
+        // Homeowner: can only add comments to their own requests
+        $own_chk = $pdo->prepare("SELECT reported_by FROM maintenance_requests WHERE id = ?");
+        $own_chk->execute([(int)($data['request_id'] ?? 0)]);
+        $own_mr = $own_chk->fetch(PDO::FETCH_ASSOC);
+        if (!$own_mr || (int)$own_mr['reported_by'] !== $user_id) {
+            http_response_code(403);
+            return ['status' => 'error', 'message' => 'Permission denied.'];
+        }
+    }
+
+    $id            = (int)($data['request_id'] ?? 0);
+    $activity_type = trim($data['activity_type'] ?? 'comment');
+    $description   = trim($data['description'] ?? '');
+    $old_value     = trim($data['old_value'] ?? '');
+    $new_value     = trim($data['new_value'] ?? '');
+    $photo_path    = trim($data['photo_path'] ?? '');
+
+    $allowed_types = ['status_change','assignment','comment','cost_update','escalation','photo_upload'];
+
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'request_id is required.'];
+    }
+
+    if (!in_array($activity_type, $allowed_types, true)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid activity_type.'];
+    }
+
+    if ($description === '') {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'description is required.'];
+    }
+
+    // Verify request exists
+    $stmt = $pdo->prepare("SELECT id FROM maintenance_requests WHERE id = ?");
+    $stmt->execute([$id]);
+    if (!$stmt->fetchColumn()) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Maintenance request not found.'];
+    }
+
+    // photo_path safety: must be a relative path without traversal
+    if ($photo_path !== '' && (
+        str_contains($photo_path, '..') ||
+        str_starts_with($photo_path, '/') ||
+        str_starts_with($photo_path, '\\') ||
+        preg_match('/^[a-zA-Z]:/', $photo_path)
+    )) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid photo_path.'];
+    }
+
+    $pdo->prepare(
+        "INSERT INTO maintenance_activities
+             (request_id, activity_type, description, old_value, new_value, performed_by, photo_path)
+         VALUES (?, ?, ?, ?, ?, ?, ?)"
+    )->execute([
+        $id,
+        $activity_type,
+        $description,
+        $old_value !== '' ? $old_value : null,
+        $new_value !== '' ? $new_value : null,
+        $user_id,
+        $photo_path !== '' ? $photo_path : null,
+    ]);
+    $activity_id = (int)$pdo->lastInsertId();
+
+    log_action($pdo, $user_id, 'MAINTENANCE_ACTIVITY',
+        "Added {$activity_type} to maintenance request #{$id}");
+
+    return ['status' => 'success', 'message' => 'Activity recorded.', 'id' => $activity_id];
+}
+
+// ─── Rate Maintenance ─────────────────────────────────────────────────────────
+
+/**
+ * Homeowner (or staff on behalf) submits a satisfaction rating after resolution.
+ *
+ * @return array{status: string, message: string}
+ */
+function handle_rate_maintenance(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $id      = (int)($data['id'] ?? 0);
+    $rating  = (int)($data['rating'] ?? 0);
+    $comment = trim($data['comment'] ?? '');
+
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Maintenance request ID required.'];
+    }
+
+    if ($rating < 1 || $rating > 5) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Rating must be between 1 and 5.'];
+    }
+
+    $stmt = $pdo->prepare("SELECT id, status, satisfaction_rating, reported_by FROM maintenance_requests WHERE id = ?");
+    $stmt->execute([$id]);
+    $mr = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$mr) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Maintenance request not found.'];
+    }
+
+    // Only the reporter (or admin) can rate
+    if (!in_array($role, ['superadmin', 'admin'], true) && (int)$mr['reported_by'] !== $user_id) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Only the request submitter can rate.'];
+    }
+
+    if (!in_array($mr['status'], ['resolved', 'closed'], true)) {
+        http_response_code(409);
+        return ['status' => 'error', 'message' => 'Rating can only be submitted for resolved or closed requests.'];
+    }
+
+    if ($mr['satisfaction_rating'] !== null) {
+        http_response_code(409);
+        return ['status' => 'error', 'message' => 'This request has already been rated.'];
+    }
+
+    $pdo->prepare(
+        "UPDATE maintenance_requests
+         SET satisfaction_rating = ?, satisfaction_comment = ?, updated_at = NOW()
+         WHERE id = ?"
+    )->execute([$rating, $comment !== '' ? $comment : null, $id]);
+
+    // Activity log
+    $pdo->prepare(
+        "INSERT INTO maintenance_activities
+             (request_id, activity_type, description, new_value, performed_by)
+         VALUES (?, 'rating_submitted', ?, ?, ?)"
+    )->execute([
+        $id,
+        "Satisfaction rating {$rating}/5 submitted" . ($comment !== '' ? ": {$comment}" : ''),
+        (string)$rating,
+        $user_id,
+    ]);
+
+    log_action($pdo, $user_id, 'MAINTENANCE_RATED',
+        "Maintenance request #{$id} rated {$rating}/5");
+
+    return ['status' => 'success', 'message' => 'Rating submitted. Thank you!'];
+}
+
+// ─── Activity Timeline ────────────────────────────────────────────────────────
+
+/**
+ * Returns the full activity timeline for a single maintenance request.
+ *
+ * @return array{status: string, data: list<array>}
+ */
+function handle_get_maintenance_timeline(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $id = (int)($data['id'] ?? $_GET['id'] ?? 0);
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Maintenance request ID required.'];
+    }
+
+    // Verify request exists and enforce ownership for non-admin roles
+    $stmt = $pdo->prepare("SELECT id, reported_by FROM maintenance_requests WHERE id = ?");
+    $stmt->execute([$id]);
+    $mr = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$mr) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Maintenance request not found.'];
+    }
+
+    // Non-staff roles can only view timeline for their own requests
+    if (!in_array($role, ['superadmin', 'admin', 'staff', 'guard'], true) && !$granted
+        && (int)$mr['reported_by'] !== $user_id) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Permission denied.'];
+    }
+
+    $stmt2 = $pdo->prepare(
+        "SELECT ma.*, CONCAT(u.first_name, ' ', u.last_name) AS performer_name
+         FROM maintenance_activities ma
+         JOIN users u ON ma.performed_by = u.id
+         WHERE ma.request_id = ?
+         ORDER BY ma.created_at ASC"
+    );
+    $stmt2->execute([$id]);
+
+    return ['status' => 'success', 'data' => $stmt2->fetchAll(PDO::FETCH_ASSOC)];
+}
+
+// ─── Escalate Maintenance ─────────────────────────────────────────────────────
+
+/**
+ * Escalate a maintenance request to admin/management attention.
+ * Sets priority to 'emergency' and records an escalation activity.
+ *
+ * @return array{status: string, message: string}
+ */
+function handle_escalate_maintenance(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if (!in_array($role, ['superadmin', 'admin', 'staff'], true) && !$granted) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Insufficient permissions to escalate.'];
+    }
+
+    $id     = (int)($data['id'] ?? 0);
+    $reason = trim($data['reason'] ?? '');
+
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Maintenance request ID required.'];
+    }
+
+    if ($reason === '') {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Escalation reason is required.'];
+    }
+
+    $stmt = $pdo->prepare("SELECT id, priority FROM maintenance_requests WHERE id = ?");
+    $stmt->execute([$id]);
+    $mr = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$mr) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Maintenance request not found.'];
+    }
+
+    $old_priority = $mr['priority'];
+
+    $pdo->prepare(
+        "UPDATE maintenance_requests
+         SET priority = 'emergency', updated_at = NOW()
+         WHERE id = ?"
+    )->execute([$id]);
+
+    $pdo->prepare(
+        "INSERT INTO maintenance_activities
+             (request_id, activity_type, description, old_value, new_value, performed_by)
+         VALUES (?, 'escalation', ?, ?, 'emergency', ?)"
+    )->execute([$id, "Escalated: {$reason}", $old_priority, $user_id]);
+
+    log_action($pdo, $user_id, 'MAINTENANCE_ESCALATE',
+        "Escalated maintenance request #{$id}: {$reason}");
+
+    return ['status' => 'success', 'message' => 'Maintenance request escalated to emergency priority.'];
+}
+
+// ─── SLA Report ───────────────────────────────────────────────────────────────
+
+/**
+ * Returns SLA compliance summary by category and priority for a date range.
+ *
+ * @return array{status: string, data: array<string, mixed>}
+ */
+function handle_get_maintenance_sla_report(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if (!in_array($role, ['superadmin', 'admin', 'auditor'], true) && !$granted) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Insufficient permissions for SLA report.'];
+    }
+
+    $start = trim($data['start'] ?? $_GET['start'] ?? date('Y-m-01'));
+    $end   = trim($data['end']   ?? $_GET['end']   ?? date('Y-m-t'));
+
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $start) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $end)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'start and end must be YYYY-MM-DD.'];
+    }
+
+    // Overall stats
+    $stmt = $pdo->prepare(
+        "SELECT priority,
+                COUNT(*) AS total,
+                SUM(CASE WHEN due_date IS NOT NULL AND resolved_at IS NOT NULL
+                         AND resolved_at <= due_date THEN 1 ELSE 0 END) AS on_time,
+                SUM(CASE WHEN due_date IS NOT NULL
+                         AND (resolved_at IS NULL OR resolved_at > due_date) THEN 1 ELSE 0 END) AS breached,
+                ROUND(AVG(TIMESTAMPDIFF(HOUR, created_at, COALESCE(resolved_at, NOW()))), 1) AS avg_resolution_hours
+         FROM maintenance_requests
+         WHERE created_at BETWEEN ? AND ?
+           AND status NOT IN ('cancelled')
+         GROUP BY priority
+         ORDER BY FIELD(priority, 'emergency','urgent','normal','low')"
+    );
+    $stmt->execute([$start, $end . ' 23:59:59']);
+    $by_priority = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    // Category breakdown
+    $stmt2 = $pdo->prepare(
+        "SELECT category, COUNT(*) AS total,
+                SUM(CASE WHEN status IN ('resolved','closed') THEN 1 ELSE 0 END) AS resolved,
+                ROUND(AVG(TIMESTAMPDIFF(HOUR, created_at, COALESCE(resolved_at, NOW()))), 1) AS avg_hours
+         FROM maintenance_requests
+         WHERE created_at BETWEEN ? AND ?
+           AND status NOT IN ('cancelled')
+         GROUP BY category ORDER BY total DESC"
+    );
+    $stmt2->execute([$start, $end . ' 23:59:59']);
+    $by_category = $stmt2->fetchAll(PDO::FETCH_ASSOC);
+
+    // Worst offenders (open + overdue)
+    $stmt3 = $pdo->prepare(
+        "SELECT mr.id, mr.title, mr.priority, mr.created_at, mr.due_date,
+                DATEDIFF(CURDATE(), mr.due_date) AS days_overdue,
+                CONCAT('Blk ', p.block, ' Lot ', p.lot) AS property_label
+         FROM maintenance_requests mr
+         JOIN properties p ON mr.property_id = p.id
+         WHERE mr.due_date < CURDATE()
+           AND mr.status NOT IN ('resolved','closed','cancelled')
+         ORDER BY days_overdue DESC LIMIT 20"
+    );
+    $stmt3->execute();
+    $overdue_tickets = $stmt3->fetchAll(PDO::FETCH_ASSOC);
+
+    return [
+        'status' => 'success',
+        'data'   => [
+            'period_start'    => $start,
+            'period_end'      => $end,
+            'by_priority'     => $by_priority,
+            'by_category'     => $by_category,
+            'overdue_tickets' => $overdue_tickets,
+        ],
+    ];
 }

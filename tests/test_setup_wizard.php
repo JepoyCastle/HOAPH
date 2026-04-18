@@ -188,7 +188,26 @@ function log_action(PDO $pdo, int $user_id, string $action, string $details = ''
 // Stub apply_arrears_event
 function apply_arrears_event(PDO $pdo): void { /* no-op in tests */ }
 
-require_once __DIR__ . '/../php/modules/setup_wizard.php';
+// Create products_services table (needed by step 2 sync)
+$pdo->exec("CREATE TABLE IF NOT EXISTS products_services (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(200) DEFAULT NULL,
+    description TEXT DEFAULT NULL,
+    code VARCHAR(50) DEFAULT NULL,
+    category VARCHAR(50) DEFAULT NULL,
+    pricing_type VARCHAR(20) DEFAULT 'flat',
+    unit_amount DECIMAL(12,2) DEFAULT 0,
+    gl_account VARCHAR(20) DEFAULT NULL,
+    is_active TINYINT(1) DEFAULT 1,
+    is_recurring TINYINT(1) DEFAULT 0,
+    recurrence_interval VARCHAR(20) DEFAULT NULL,
+    status VARCHAR(20) DEFAULT 'active',
+    sort_order INT DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+$pdo->exec("INSERT INTO products_services (name, code, category, pricing_type, unit_amount) VALUES ('Monthly Dues', 'MONTHLY_DUES', 'dues', 'per_sqm', 8.00)");
+
+require_once __DIR__ . '/../app/php/modules/setup_wizard.php';
 
 $test_user_id = 1;
 
@@ -197,7 +216,7 @@ $test_user_id = 1;
 // ═══════════════════════════════════════════════════════════════════════════
 echo "\n═══ TEST GROUP 1: Get Wizard State ═══\n";
 
-$result = handle_get_setup_wizard($pdo, [], $test_user_id);
+$result = handle_get_setup_wizard($pdo, [], $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '1.1 Returns success');
 assert_false($result['data']['completed'], '1.1 Not completed initially');
 assert_eq(1, $result['data']['step'], '1.1 Starts at step 1 (defaults not configured)');
@@ -206,14 +225,14 @@ assert_true(isset($result['data']['settings']['smtp_host']), '1.1 Settings inclu
 
 // SMTP password should be masked if not the placeholder
 $pdo->prepare("UPDATE settings SET setting_value = 'real_secret_pass' WHERE setting_key = 'smtp_pass'")->execute();
-$result2 = handle_get_setup_wizard($pdo, [], $test_user_id);
+$result2 = handle_get_setup_wizard($pdo, [], $test_user_id, 'superadmin', true);
 assert_eq('••••••••', $result2['data']['settings']['smtp_pass'], '1.2 SMTP password is masked');
 
 // Reset back
 $pdo->prepare("UPDATE settings SET setting_value = 'demo_placeholder' WHERE setting_key = 'smtp_pass'")->execute();
 
 // Placeholder password is NOT masked (so user knows it's not configured)
-$result3 = handle_get_setup_wizard($pdo, [], $test_user_id);
+$result3 = handle_get_setup_wizard($pdo, [], $test_user_id, 'superadmin', true);
 assert_eq('demo_placeholder', $result3['data']['settings']['smtp_pass'], '1.3 Placeholder password not masked');
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -232,7 +251,7 @@ $step1_data = [
         'tin_id' => '123-456-789-000',
     ],
 ];
-$result = handle_save_setup_wizard($pdo, $step1_data, $test_user_id);
+$result = handle_save_setup_wizard($pdo, $step1_data, $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '2.1 Step 1 save succeeds');
 assert_eq(2, $result['data']['next_step'], '2.1 Next step is 2');
 assert_eq('Test Heights HOA', get_setting($pdo, 'company_name'), '2.1 company_name persisted');
@@ -254,7 +273,7 @@ $step2_data = [
         'esoa_generation_mode' => 'automatic',
     ],
 ];
-$result = handle_save_setup_wizard($pdo, $step2_data, $test_user_id);
+$result = handle_save_setup_wizard($pdo, $step2_data, $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '2.2 Step 2 save succeeds');
 assert_eq('flat_rate', get_setting($pdo, 'dues_billing_mode'), '2.2 billing mode persisted');
 assert_eq('500.00', get_setting($pdo, 'flat_rate_amount'), '2.2 flat rate persisted');
@@ -274,7 +293,7 @@ $step3_data = [
         'late_fee_cap_days' => '60',
     ],
 ];
-$result = handle_save_setup_wizard($pdo, $step3_data, $test_user_id);
+$result = handle_save_setup_wizard($pdo, $step3_data, $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '2.3 Step 3 save succeeds');
 assert_eq('1', get_setting($pdo, 'penalty_enabled'), '2.3 penalty enabled');
 assert_eq('3.50', get_setting($pdo, 'penalty_rate'), '2.3 penalty rate persisted');
@@ -290,7 +309,7 @@ $step4_data = [
         'enable_collection_tracking' => '0',
     ],
 ];
-$result = handle_save_setup_wizard($pdo, $step4_data, $test_user_id);
+$result = handle_save_setup_wizard($pdo, $step4_data, $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '2.4 Step 4 save succeeds');
 assert_eq('biweekly', get_setting($pdo, 'overdue_reminder_frequency'), '2.4 frequency persisted');
 assert_eq('0', get_setting($pdo, 'enable_collection_tracking'), '2.4 collection tracking disabled');
@@ -306,7 +325,7 @@ $step5_data = [
         'smtp_pass' => 'test_app_password_123',
     ],
 ];
-$result = handle_save_setup_wizard($pdo, $step5_data, $test_user_id);
+$result = handle_save_setup_wizard($pdo, $step5_data, $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '2.5 Step 5 save succeeds');
 assert_eq('smtp.gmail.com', get_setting($pdo, 'smtp_host'), '2.5 SMTP host persisted');
 assert_eq('myhoatest@gmail.com', get_setting($pdo, 'smtp_user'), '2.5 SMTP user persisted');
@@ -323,7 +342,7 @@ $step6_data = [
         'enable_membership_fee' => '0',
     ],
 ];
-$result = handle_save_setup_wizard($pdo, $step6_data, $test_user_id);
+$result = handle_save_setup_wizard($pdo, $step6_data, $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '2.6 Step 6 save succeeds');
 assert_eq('0', get_setting($pdo, 'module_bookings_enabled'), '2.6 bookings disabled');
 assert_eq('0', get_setting($pdo, 'enable_membership_fee'), '2.6 membership fee disabled');
@@ -334,52 +353,52 @@ assert_eq('0', get_setting($pdo, 'enable_membership_fee'), '2.6 membership fee d
 echo "\n═══ TEST GROUP 3: Validation ═══\n";
 
 // 3.1 Empty settings
-$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => []], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => []], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '3.1 Empty settings returns error');
 
 // 3.2 No settings key
-$result = handle_save_setup_wizard($pdo, ['step' => 1], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 1], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '3.2 Missing settings key returns error');
 
 // 3.3 Invalid email
-$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['hoa_contact_email' => 'not-an-email']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['hoa_contact_email' => 'not-an-email']], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '3.3 Invalid email returns error');
 assert_contains('invalid email', strtolower($result['message']), '3.3 Error mentions email');
 
 // 3.4 Invalid billing mode enum
-$result = handle_save_setup_wizard($pdo, ['step' => 2, 'settings' => ['dues_billing_mode' => 'invalid_mode']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 2, 'settings' => ['dues_billing_mode' => 'invalid_mode']], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '3.4 Invalid enum returns error');
 assert_contains('must be one of', strtolower($result['message']), '3.4 Error mentions allowed values');
 
 // 3.5 Cutoff day out of range
-$result = handle_save_setup_wizard($pdo, ['step' => 2, 'settings' => ['soa_cutoff_day' => '32']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 2, 'settings' => ['soa_cutoff_day' => '32']], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '3.5 Cutoff day > 28 returns error');
 
-$result = handle_save_setup_wizard($pdo, ['step' => 2, 'settings' => ['soa_cutoff_day' => '0']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 2, 'settings' => ['soa_cutoff_day' => '0']], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '3.5b Cutoff day 0 returns error');
 
 // 3.6 Negative decimal
-$result = handle_save_setup_wizard($pdo, ['step' => 2, 'settings' => ['pesos_per_sqm' => '-5']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 2, 'settings' => ['pesos_per_sqm' => '-5']], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '3.6 Negative rate returns error');
 
 // 3.7 Penalty rate > 100
-$result = handle_save_setup_wizard($pdo, ['step' => 3, 'settings' => ['penalty_rate' => '150']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 3, 'settings' => ['penalty_rate' => '150']], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '3.7 Rate > 100 returns error');
 
 // 3.8 Invalid SMTP port
-$result = handle_save_setup_wizard($pdo, ['step' => 5, 'settings' => ['smtp_port' => '99999']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 5, 'settings' => ['smtp_port' => '99999']], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '3.8 Invalid port returns error');
 
 // 3.9 Invalid bool value
-$result = handle_save_setup_wizard($pdo, ['step' => 3, 'settings' => ['penalty_enabled' => 'maybe']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 3, 'settings' => ['penalty_enabled' => 'maybe']], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '3.9 Invalid bool returns error');
 
 // 3.10 Unknown keys are silently ignored (but if ALL are unknown, nothing to save)
-$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['nonexistent_key' => 'value']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['nonexistent_key' => 'value']], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '3.10 All-unknown keys returns error (nothing to save)');
 
 // 3.11 SQL injection in settings value
-$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['company_name' => "'; DROP TABLE settings; --"]], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['company_name' => "'; DROP TABLE settings; --"]], $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '3.11 SQL injection handled safely');
 // Verify table still exists
 $tables = $pdo->query("SHOW TABLES LIKE 'settings'")->fetchColumn();
@@ -389,37 +408,37 @@ assert_eq("'; DROP TABLE settings; --", get_setting($pdo, 'company_name'), '3.11
 
 // 3.12 XSS in company_name
 $xss = '<script>alert("xss")</script>';
-$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['company_name' => $xss]], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['company_name' => $xss]], $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '3.12 XSS payload handled');
 assert_eq($xss, get_setting($pdo, 'company_name'), '3.12 XSS stored as-is (output escaping is frontend responsibility)');
 
 // 3.13 Integer validation rejects malformed input
-$result = handle_save_setup_wizard($pdo, ['step' => 2, 'settings' => ['soa_cutoff_day' => '---5']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 2, 'settings' => ['soa_cutoff_day' => '---5']], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '3.13 Malformed integer rejected');
 
 // 3.14 URL validation for logo
-$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['logo_url' => 'javascript:alert(1)']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['logo_url' => 'javascript:alert(1)']], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '3.14 javascript: URL rejected');
 
-$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['logo_url' => 'https://example.com/logo.png']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['logo_url' => 'https://example.com/logo.png']], $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '3.14b Valid https URL accepted');
 
 // 3.15 Boolean normalization
-$result = handle_save_setup_wizard($pdo, ['step' => 3, 'settings' => ['penalty_enabled' => 'true']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 3, 'settings' => ['penalty_enabled' => 'true']], $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '3.15 Boolean "true" accepted');
 assert_eq('1', get_setting($pdo, 'penalty_enabled'), '3.15 "true" normalized to "1"');
 
-$result = handle_save_setup_wizard($pdo, ['step' => 3, 'settings' => ['penalty_enabled' => 'false']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 3, 'settings' => ['penalty_enabled' => 'false']], $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '3.15b Boolean "false" accepted');
 assert_eq('0', get_setting($pdo, 'penalty_enabled'), '3.15b "false" normalized to "0"');
 
 // 3.16 Company name max length
 $long_name = str_repeat('A', 201);
-$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['company_name' => $long_name]], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['company_name' => $long_name]], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '3.16 Name >200 chars rejected');
 
 // 3.17 Decimal precision
-$result = handle_save_setup_wizard($pdo, ['step' => 2, 'settings' => ['pesos_per_sqm' => '8.5']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 2, 'settings' => ['pesos_per_sqm' => '8.5']], $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '3.17 Decimal value accepted');
 assert_eq('8.50', get_setting($pdo, 'pesos_per_sqm'), '3.17 Decimal formatted to 2 places');
 
@@ -432,18 +451,18 @@ echo "\n═══ TEST GROUP 4: Complete & Skip ═══\n";
 $pdo->prepare("UPDATE settings SET setting_value = '0' WHERE setting_key = 'setup_wizard_completed'")->execute();
 
 // 4.1 Complete wizard
-$result = handle_complete_setup_wizard($pdo, [], $test_user_id);
+$result = handle_complete_setup_wizard($pdo, [], $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '4.1 Complete returns success');
 assert_contains('ready', strtolower($result['message']), '4.1 Message mentions ready');
 assert_eq('1', get_setting($pdo, 'setup_wizard_completed'), '4.1 Flag set to 1');
 
 // 4.2 Get wizard shows completed
-$result = handle_get_setup_wizard($pdo, [], $test_user_id);
+$result = handle_get_setup_wizard($pdo, [], $test_user_id, 'superadmin', true);
 assert_true($result['data']['completed'], '4.2 Wizard shows as completed');
 
 // 4.3 Skip wizard (reset first)
 $pdo->prepare("UPDATE settings SET setting_value = '0' WHERE setting_key = 'setup_wizard_completed'")->execute();
-$result = handle_skip_setup_wizard($pdo, [], $test_user_id);
+$result = handle_skip_setup_wizard($pdo, [], $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '4.3 Skip returns success');
 assert_contains('skipped', strtolower($result['message']), '4.3 Message mentions skipped');
 assert_eq('1', get_setting($pdo, 'setup_wizard_completed'), '4.3 Flag set to 1 after skip');
@@ -459,24 +478,29 @@ foreach ($defaults as $k => $v) {
 }
 
 // 5.1 Default state → step 1 (company_name = 'My HOA' = placeholder)
-$result = handle_get_setup_wizard($pdo, [], $test_user_id);
+$result = handle_get_setup_wizard($pdo, [], $test_user_id, 'superadmin', true);
 assert_eq(1, $result['data']['step'], '5.1 Default state starts at step 1');
 
 // 5.2 Set real company name + email → advances past step 1
 $pdo->prepare("UPDATE settings SET setting_value = 'Real HOA' WHERE setting_key = 'company_name'")->execute();
 $pdo->prepare("UPDATE settings SET setting_value = 'real@hoa.com' WHERE setting_key = 'hoa_contact_email'")->execute();
-$result = handle_get_setup_wizard($pdo, [], $test_user_id);
+$result = handle_get_setup_wizard($pdo, [], $test_user_id, 'superadmin', true);
 assert_true($result['data']['step'] > 1, '5.2 After identity → moves past step 1');
 
-// 5.3 Set real SMTP → step advances past 5
+// 5.3 Set billing fields + SMTP → step advances past 5
 $pdo->prepare("UPDATE settings SET setting_value = 'smtp.gmail.com' WHERE setting_key = 'smtp_host'")->execute();
 $pdo->prepare("UPDATE settings SET setting_value = 'real@gmail.com' WHERE setting_key = 'smtp_user'")->execute();
-$result = handle_get_setup_wizard($pdo, [], $test_user_id);
+// Must also set billing fields for step 2 to pass
+$billing_keys = ['hoa_billing_start_month' => '1', 'hoa_billing_start_year' => '2025', 'delinquency_unpaid_months_threshold' => '4'];
+foreach ($billing_keys as $bk => $bv) {
+    $pdo->exec("INSERT INTO settings (setting_key, setting_value) VALUES ('{$bk}', '{$bv}') ON DUPLICATE KEY UPDATE setting_value = '{$bv}'");
+}
+$result = handle_get_setup_wizard($pdo, [], $test_user_id, 'superadmin', true);
 assert_true($result['data']['step'] > 5, '5.3 After SMTP → moves past step 5');
 
 // 5.4 Set module → step 7 (all done)
 $pdo->prepare("UPDATE settings SET setting_value = '1' WHERE setting_key = 'module_properties_enabled'")->execute();
-$result = handle_get_setup_wizard($pdo, [], $test_user_id);
+$result = handle_get_setup_wizard($pdo, [], $test_user_id, 'superadmin', true);
 assert_eq(7, $result['data']['step'], '5.4 All configured → step 7 (review)');
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -485,12 +509,12 @@ assert_eq(7, $result['data']['step'], '5.4 All configured → step 7 (review)');
 echo "\n═══ TEST GROUP 6: SMTP Test Validation ═══\n";
 
 // 6.1 Missing required fields
-$result = handle_test_wizard_smtp($pdo, [], $test_user_id);
+$result = handle_test_wizard_smtp($pdo, [], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '6.1 Empty SMTP data returns error');
 assert_contains('required', strtolower($result['message']), '6.1 Error mentions required');
 
 // 6.2 Missing password
-$result = handle_test_wizard_smtp($pdo, ['smtp_host' => 'smtp.test.com', 'smtp_user' => 'test@test.com'], $test_user_id);
+$result = handle_test_wizard_smtp($pdo, ['smtp_host' => 'smtp.test.com', 'smtp_user' => 'test@test.com'], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '6.2 Missing password returns error');
 
 // 6.3 Invalid test email
@@ -499,7 +523,7 @@ $result = handle_test_wizard_smtp($pdo, [
     'smtp_user' => 'test@test.com',
     'smtp_pass' => 'pass123',
     'test_email' => 'not-an-email',
-], $test_user_id);
+], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '6.3 Invalid test email rejected');
 
 // 6.4 Rate limiting — insert 5 fake SMTP_TEST logs
@@ -510,7 +534,7 @@ $result = handle_test_wizard_smtp($pdo, [
     'smtp_host' => 'smtp.test.com',
     'smtp_user' => 'test@test.com',
     'smtp_pass' => 'pass123',
-], $test_user_id);
+], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '6.4 Rate limited after 5 attempts');
 assert_contains('too many', strtolower($result['message']), '6.4 Error mentions rate limit');
 
@@ -519,7 +543,7 @@ $result = handle_test_wizard_smtp($pdo, [
     'smtp_host' => 'smtp.test.com',
     'smtp_user' => 'test@test.com',
     'smtp_pass' => 'pass123',
-], 999);
+], 999, 'superadmin', true);
 // This will fail at SSRF check or connection, but NOT at rate limit
 assert_true($result['status'] === 'error' && !str_contains(strtolower($result['message']), 'too many'), '6.5 Different user not rate limited');
 
@@ -529,7 +553,7 @@ $result = handle_test_wizard_smtp($pdo, [
     'smtp_host' => 'localhost',
     'smtp_user' => 'test@test.com',
     'smtp_pass' => 'pass123',
-], $test_user_id);
+], $test_user_id, 'superadmin', true);
 // localhost resolves to 127.0.0.1 which is private
 assert_eq('error', $result['status'], '6.6 localhost SMTP blocked (SSRF)');
 
@@ -539,8 +563,8 @@ assert_eq('error', $result['status'], '6.6 localhost SMTP blocked (SSRF)');
 echo "\n═══ TEST GROUP 7: Edge Cases ═══\n";
 
 // 7.1 Saving the same key twice (idempotent)
-$result1 = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['company_name' => 'Idempotent Test']], $test_user_id);
-$result2 = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['company_name' => 'Idempotent Test']], $test_user_id);
+$result1 = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['company_name' => 'Idempotent Test']], $test_user_id, 'superadmin', true);
+$result2 = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['company_name' => 'Idempotent Test']], $test_user_id, 'superadmin', true);
 assert_eq('success', $result2['status'], '7.1 Duplicate save is idempotent');
 assert_eq('Idempotent Test', get_setting($pdo, 'company_name'), '7.1 Value unchanged');
 
@@ -548,25 +572,25 @@ assert_eq('Idempotent Test', get_setting($pdo, 'company_name'), '7.1 Value uncha
 $result = handle_save_setup_wizard($pdo, ['step' => 2, 'settings' => [
     'soa_cutoff_day' => '10',           // valid
     'dues_billing_mode' => 'INVALID',   // invalid
-]], $test_user_id);
+]], $test_user_id, 'superadmin', true);
 assert_eq('error', $result['status'], '7.2 Mixed valid+invalid returns error');
 
 // 7.3 Very large step number (shouldn't crash)
-$result = handle_save_setup_wizard($pdo, ['step' => 9999, 'settings' => ['company_name' => 'Big Step']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 9999, 'settings' => ['company_name' => 'Big Step']], $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '7.3 Large step number handled');
 assert_eq(10000, $result['data']['next_step'], '7.3 Next step calculated correctly');
 
 // 7.4 Unicode in settings
-$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['company_name' => '日本語テスト HOA']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['company_name' => '日本語テスト HOA']], $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '7.4 Unicode name accepted');
 assert_eq('日本語テスト HOA', get_setting($pdo, 'company_name'), '7.4 Unicode preserved');
 
 // 7.5 Empty string for optional field
-$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['tin_id' => '']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 1, 'settings' => ['tin_id' => '']], $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '7.5 Empty optional field accepted');
 
 // 7.6 SMTP password trimming (should NOT trim passwords)
-$result = handle_save_setup_wizard($pdo, ['step' => 5, 'settings' => ['smtp_pass' => '  pass with spaces  ']], $test_user_id);
+$result = handle_save_setup_wizard($pdo, ['step' => 5, 'settings' => ['smtp_pass' => '  pass with spaces  ']], $test_user_id, 'superadmin', true);
 assert_eq('success', $result['status'], '7.6 Password with spaces accepted');
 assert_eq('  pass with spaces  ', get_setting($pdo, 'smtp_pass'), '7.6 Password spaces preserved (not trimmed)');
 
@@ -575,8 +599,8 @@ $count = (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE action LIKE 'SET
 assert_true($count > 0, '7.7 Audit log entries created');
 
 // 7.8 Complete wizard is idempotent
-handle_complete_setup_wizard($pdo, [], $test_user_id);
-handle_complete_setup_wizard($pdo, [], $test_user_id);
+handle_complete_setup_wizard($pdo, [], $test_user_id, 'superadmin', true);
+handle_complete_setup_wizard($pdo, [], $test_user_id, 'superadmin', true);
 assert_eq('1', get_setting($pdo, 'setup_wizard_completed'), '7.8 Double-complete is idempotent');
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -10,6 +10,27 @@ declare(strict_types=1);
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
+/**
+ * Resolve the uploads root directory, tenant-aware.
+ */
+function cp_uploads_root(): string
+{
+    return defined('TENANT_UPLOADS_DIR')
+        ? rtrim(TENANT_UPLOADS_DIR, '/\\')
+        : rtrim(dirname(__DIR__, 2) . '/uploads', '/\\');
+}
+
+/**
+ * Convert a DB-stored relative path (e.g. 'uploads/construction/4/file.pdf')
+ * to an absolute filesystem path, stripping the 'uploads/' prefix since
+ * cp_uploads_root() already points to the uploads directory.
+ */
+function cp_resolve_file_path(string $relative_path): string
+{
+    $stripped = preg_replace('#^uploads[/\\\\]#', '', $relative_path);
+    return cp_uploads_root() . '/' . $stripped;
+}
+
 function generate_permit_number(PDO $pdo): string
 {
     $year = date('Y');
@@ -289,12 +310,12 @@ function handle_delete_construction_permit(PDO $pdo, array $data, int $user_id, 
     $docs = $pdo->prepare("SELECT file_path FROM construction_documents WHERE permit_id = ?");
     $docs->execute([$id]);
     while ($doc = $docs->fetch(PDO::FETCH_ASSOC)) {
-        $full_path = dirname(__DIR__, 2) . '/' . $doc['file_path'];
+        $full_path = cp_resolve_file_path($doc['file_path']);
         if (file_exists($full_path)) {
             @unlink($full_path);
         }
     }
-    $upload_dir = dirname(__DIR__, 2) . '/uploads/construction/' . $id;
+    $upload_dir = cp_uploads_root() . '/construction/' . $id;
     if (is_dir($upload_dir)) {
         @rmdir($upload_dir);
     }
@@ -546,7 +567,7 @@ function handle_upload_construction_doc(PDO $pdo, array $data, int $user_id, str
         return ['status' => 'error', 'message' => 'Invalid file type. Allowed: JPG, PNG, GIF, WEBP, PDF.'];
     }
 
-    $upload_dir = dirname(__DIR__, 2) . '/uploads/construction/' . $permit_id;
+    $upload_dir = cp_uploads_root() . '/construction/' . $permit_id;
     if (!is_dir($upload_dir)) {
         mkdir($upload_dir, 0755, true);
     }
@@ -597,7 +618,7 @@ function handle_delete_construction_doc(PDO $pdo, array $data, int $user_id, str
         return ['status' => 'error', 'message' => 'Document not found'];
     }
 
-    $full_path = dirname(__DIR__, 2) . '/' . $doc['file_path'];
+    $full_path = cp_resolve_file_path($doc['file_path']);
     if (file_exists($full_path)) {
         @unlink($full_path);
     }

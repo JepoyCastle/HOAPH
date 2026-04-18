@@ -1,0 +1,31 @@
+{
+    "compilerOptions": {
+        "target": "ES2020",
+        "module": "ES2020",
+        "moduleResolution": "node",
+        "ignoreDeprecations": "6.0",
+        "lib": ["ES2021", "DOM"],
+        "checkJs": true,
+        "strict": false,
+        "noEmit": true,
+        "baseUrl": ".",
+        "paths": {
+            "/*": ["./*"]
+        }
+    },
+    "include": [
+        "app/js/**/*.js",
+        "js/**/*.js",
+        "saas/js/**/*.js",
+        "admin/js/**/*.js",
+        "types/**/*.d.ts"
+    ],
+    "exclude": [
+        "node_modules",
+        "dist",
+        "vendor",
+        "temp",
+        "tests",
+        "js/saas_app.js"
+    ]
+}

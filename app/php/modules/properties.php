@@ -429,8 +429,8 @@ function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, 
     }
 
     // Check billing mode — if per_sqm, lot_area is required
-    $billing_mode = get_setting($pdo, 'dues_billing_mode') ?: 'per_sqm';
-    if ($billing_mode === 'per_sqm' && $lot_area <= 0) {
+    $dues_product = get_active_dues_product($pdo);
+    if ($dues_product['pricing_type'] === 'per_sqm' && $lot_area <= 0) {
         http_response_code(400);
         return ['status' => 'error', 'message' => 'Lot Area is required when billing mode is Per Square Meter.'];
     }
@@ -440,7 +440,7 @@ function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, 
     $status      = trim($data['status'] ?? 'Active');
 
     // Validate status against lookup values
-    $status_stmt = $pdo->prepare("SELECT COUNT(*) FROM lookup_values WHERE category = 'property_status' AND value = ?");
+    $status_stmt = $pdo->prepare("SELECT COUNT(*) FROM lookup_values WHERE category = 'property_status' AND lookup_key = ?");
     $status_stmt->execute([$status]);
     if ((int)$status_stmt->fetchColumn() === 0) {
         // Fallback: allow 'Active' as default even if lookup not seeded
@@ -587,7 +587,7 @@ function handle_preview_property_arrears(PDO $pdo, array $data, int $user_id, st
 // ─────────────────────────────────────────────────────────────────────────────
 function handle_get_property_history(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
-    $property_id = (int)($data['property_id'] ?? $_GET['property_id'] ?? 0);
+    $property_id = (int)($data['property_id'] ?? $data['id'] ?? $_GET['property_id'] ?? $_GET['id'] ?? 0);
     if (!$property_id) {
         return ['status' => 'error', 'message' => 'Property ID required.'];
     }

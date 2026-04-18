@@ -28,7 +28,7 @@ declare(strict_types=1);
  * @param array{property: array, period_covered: string, due_date: string} $soa_data
  * @return string|null Path to temporary PDF file, or null on failure
  */
-function generate_soa_pdf(array $soa_data, array $settings): ?string
+function generate_soa_pdf(array $soa_data, array $settings, ?array $template = null): ?string
 {
     if (!class_exists('TCPDF')) {
         return null;
@@ -41,10 +41,10 @@ function generate_soa_pdf(array $soa_data, array $settings): ?string
     $pdf->setPrintHeader(false);
     $pdf->setPrintFooter(false);
 
-    _render_soa_page($pdf, $soa_data, $settings);
+    _render_soa_page($pdf, $soa_data, $settings, $template);
 
-    $block = $soa_data['property']['block'] ?? '0';
-    $lot   = $soa_data['property']['lot'] ?? '0';
+    $block = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)($soa_data['property']['block'] ?? '0'));
+    $lot   = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)($soa_data['property']['lot'] ?? '0'));
 
     $filepath = sys_get_temp_dir() . '/SOA_Blk' . $block . '_Lot' . $lot . '_' . time() . '.pdf';
     $pdf->Output($filepath, 'F');
@@ -492,8 +492,13 @@ function generate_bulk_soa_pdf(array $soa_data_array, array $settings): ?string
  *
  * Uses custom Calibri fonts (must be installed in TCPDF fonts directory).
  * Falls back gracefully if fonts are missing.
+ *
+ * @param TCPDF      $pdf      TCPDF instance to render into
+ * @param array      $soa_data SOA billing data from get_soa_data_for_property()
+ * @param array      $settings Tenant settings row
+ * @param array|null $template Optional template override (payment_note_line1/2, reminder_1..6)
  */
-function _render_soa_page(TCPDF $pdf, array $soa_data, array $settings): void
+function _render_soa_page(TCPDF $pdf, array $soa_data, array $settings, ?array $template = null): void
 {
     $pdf->AddPage();
     $pdf->SetMargins(8, 4, 8);
@@ -510,7 +515,9 @@ function _render_soa_page(TCPDF $pdf, array $soa_data, array $settings): void
         if (!empty($logo_url)) {
             $tmp_logo = sys_get_temp_dir() . '/hoa_logo_' . md5($logo_url) . '.png';
             if (!file_exists($tmp_logo)) {
-                $img_data = @file_get_contents($logo_url);
+                $img_data = (filter_var($logo_url, FILTER_VALIDATE_URL) && preg_match('/^https?:\/\//i', $logo_url))
+                    ? @file_get_contents($logo_url)
+                    : false;
                 if ($img_data !== false) {
                     @file_put_contents($tmp_logo, $img_data);
                 }
@@ -563,7 +570,7 @@ function _render_soa_page(TCPDF $pdf, array $soa_data, array $settings): void
         <tr>
             <td width="32%"><b>NAME OF OWNER:</b></td>
             <td width="68%">'
-                . strtoupper(($prop['last_name'] ?? '') . ', ' . ($prop['first_name'] ?? ''))
+                . strtoupper(htmlspecialchars(($prop['last_name'] ?? '') . ', ' . ($prop['first_name'] ?? ''), ENT_QUOTES, 'UTF-8'))
             . '</td>
         </tr>
         <tr>
@@ -645,56 +652,62 @@ function _render_soa_page(TCPDF $pdf, array $soa_data, array $settings): void
 
     // --- Reminders ---
     $payment_cutoff_date = $soa_data['payment_cutoff_date'] ?? date('M j, Y');
+
+    // Resolve template text — use provided template, or fall back to hardcoded defaults
+    $pn1 = $template['payment_note_line1']
+        ?? 'Note: Pay at La Belle HOA Office (Tue & Thurs 2pm-6pm, Sat 8am-12nn)';
+    $pn2 = $template['payment_note_line2']
+        ?? 'Or thru HOA GCASH # 0930-438 9014 (Jaimie Roseden V. - Treasurer)';
+
+    $default_reminders = [
+        'This statement includes payments made until [payment_cutoff_date].',
+        'In this statement, a negative balance ( ) reflects an advance payment.',
+        'Payment should be made on or before due date to avoid penalties of 1%/annum.',
+        'For GCASH Payment, send your confirmation screenshot to HOA Viber.',
+        'Accounts with TOTAL AMOUNT DUE equivalent to 4 or more months of the Monthly Association Due are considered DELINQUENT. Accounts with 3 months or less of unpaid dues remain in Good Standing.',
+        'Contact the Treasurer to avail Payment Terms for Delinquent Accounts.',
+    ];
+
+    $reminders = [];
+    for ($i = 1; $i <= 6; $i++) {
+        $text = $template['reminder_' . $i] ?? $default_reminders[$i - 1] ?? '';
+        if ($text !== '') {
+            // Replace placeholder with actual cutoff date
+            $text = str_replace('[payment_cutoff_date]', (string)$payment_cutoff_date, $text);
+            $reminders[] = $text;
+        }
+    }
+
+    // Payment note section
     $reminders_html = '
     <div style="font-family: calibri; font-size: 17pt; text-align: center;">
-        <b>Note: Pay at La Belle HOA Office</b>'
-        . ' <b><span style="color:#cc0000;">(Tue &amp; Thurs 2pm-6pm, Sat 8am-12nn)</span></b><br/>'
-        . '<b>Or thru <span style="color:#cc0000;">HOA GCASH # 0930-438 9014</span>'
-        . ' <span style="color:#cc0000;">(Jaimie Roseden V. - Treasurer)</span></b>
-    </div>
+        <b>' . htmlspecialchars($pn1) . '</b><br/>'
+        . '<b><span style="color:#cc0000;">' . htmlspecialchars($pn2) . '</span></b>
+    </div>';
+
+    // Numbered reminder items (auto-numbered, skipping blanks)
+    if (!empty($reminders)) {
+        $reminders_html .= '
     <div style="font-family: calibri; font-size: 17pt;">
         <b>Important Reminder:</b><br/>
-        <table cellpadding="1" cellspacing="0" border="0" style="font-size:16pt; width:96%; margin-left:7%;">
+        <table cellpadding="1" cellspacing="0" border="0" style="font-size:16pt; width:96%; margin-left:7%;">';
+
+        $num = 1;
+        foreach ($reminders as $reminder_text) {
+            $reminders_html .= '
             <tr>
-                <td width="5%" valign="top">&nbsp;&nbsp;<b>1.</b></td>
-                <td width="95%" valign="top" style="text-align:left;"><b>This statement includes payments made until '
-                    . htmlspecialchars((string)$payment_cutoff_date)
-                . '.</b></td>
-            </tr>
-            <tr>
-                <td valign="top">&nbsp;&nbsp;<b>2.</b></td>
-                <td valign="top" style="text-align:left;">'
-                    . '<b>In this statement, a negative balance ( ) reflects an advance payment.</b>'
-                . '</td>
-            </tr>
-            <tr>
-                <td valign="top">&nbsp;&nbsp;<b>3.</b></td>
-                <td valign="top" style="text-align:left;">'
-                    . '<b>Payment should be made on or before due date to avoid penalties of 1%/annum.</b>'
-                . '</td>
-            </tr>
-            <tr>
-                <td valign="top">&nbsp;&nbsp;<b>4.</b></td>
-                <td valign="top" style="text-align:left;">'
-                    . '<b>For GCASH Payment, send your confirmation screenshot to HOA Viber.</b>'
-                . '</td>
-            </tr>
-            <tr>
-                <td valign="top">&nbsp;&nbsp;<b>5.</b></td>
-                <td valign="top" style="text-align:left;">'
-                    . '<b>Accounts with TOTAL AMOUNT DUE equivalent to 4 or more months of the Monthly Association Due'
-                    . ' are considered DELINQUENT. Accounts with 3 months or less of unpaid dues'
-                    . ' remain in Good Standing.</b>'
-                . '</td>
-            </tr>
-            <tr>
-                <td valign="top">&nbsp;&nbsp;<b>6.</b></td>
-                <td valign="top" style="text-align:left;">'
-                    . '<b>Contact the Treasurer to avail Payment Terms for Delinquent Accounts.</b>'
-                . '</td>
-            </tr>
+                <td width="5%" valign="top">&nbsp;&nbsp;<b>' . $num . '.</b></td>
+                <td width="95%" valign="top" style="text-align:left;"><b>'
+                    . htmlspecialchars($reminder_text) . '</b></td>
+            </tr>';
+            $num++;
+        }
+
+        $reminders_html .= '
         </table>
     </div>';
+    }
+
     $pdf->writeHTML($reminders_html, true, false, true, false, '');
 }
 

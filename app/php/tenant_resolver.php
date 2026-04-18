@@ -48,6 +48,104 @@ declare(strict_types=1);
         if (file_exists($config_file)) {
             define('TENANT_SLUG', $slug);
             define('TENANT_UPLOADS_DIR', '/var/www/hoaph-data/' . $slug . '/uploads');
+
+            // ── Access gate: require wizard + (trial OR subscription) ──
+            $sub_cache_file = '/tmp/hoaph_sub_' . $db_slug . '.json';
+            $access_ok = false;
+            $wizard_done = false;
+
+            // Check cache first (5-minute TTL)
+            if (file_exists($sub_cache_file)) {
+                $cached = json_decode((string) file_get_contents($sub_cache_file), true);
+                if (is_array($cached) && ($cached['ts'] ?? 0) > time() - 300) {
+                    $access_ok   = !empty($cached['active']);
+                    $wizard_done = !empty($cached['wizard_done']);
+                } else {
+                    @unlink($sub_cache_file);
+                }
+            }
+
+            if (!$access_ok && !$wizard_done && !file_exists($sub_cache_file)) {
+                // Query SaaS DB for tenant status + subscription
+                try {
+                    $saas_cfg  = require '/etc/hoaph-saas/config.php';
+                    $saas_dsn  = 'mysql:host=' . ($saas_cfg['db_host'] ?? 'localhost')
+                               . ';dbname=' . ($saas_cfg['db_name'] ?? 'hoaph_saas_db')
+                               . ';charset=utf8mb4';
+                    $saas_pdo  = new \PDO($saas_dsn, $saas_cfg['db_user'] ?? 'root', $saas_cfg['db_pass'] ?? '', [
+                        \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
+                        \PDO::ATTR_TIMEOUT => 2,
+                    ]);
+
+                    // Check wizard + trial from saas_tenants
+                    $stmt = $saas_pdo->prepare(
+                        'SELECT t.wizard_completed, t.trial_ends_at,
+                                (SELECT s.status FROM saas_subscriptions s
+                                 WHERE s.tenant_id = t.id
+                                 ORDER BY s.created_at DESC LIMIT 1) AS sub_status
+                         FROM saas_tenants t WHERE t.slug = :slug LIMIT 1'
+                    );
+                    $stmt->execute(['slug' => $slug]);
+                    $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+                    $wizard_done = !empty($row) && (int) ($row['wizard_completed'] ?? 0) === 1;
+                    $trial_active = !empty($row['trial_ends_at']) && strtotime($row['trial_ends_at']) > time();
+                    $sub_status = $row['sub_status'] ?? '';
+                    $sub_active = in_array($sub_status, ['active', 'trialing', 'past_due'], true);
+                    $access_ok = $wizard_done && ($trial_active || $sub_active);
+                    $saas_pdo = null;
+                } catch (\Throwable $e) {
+                    // On DB failure, allow access (fail-open to avoid blocking tenants)
+                    $access_ok   = true;
+                    $wizard_done = true;
+                }
+
+                // Cache result
+                @file_put_contents($sub_cache_file, json_encode([
+                    'active'      => $access_ok,
+                    'wizard_done' => $wizard_done,
+                    'ts'          => time(),
+                ]), LOCK_EX);
+            }
+
+            if (!$wizard_done) {
+                $is_api = (
+                    (isset($_SERVER['HTTP_ACCEPT']) && str_contains($_SERVER['HTTP_ACCEPT'], 'application/json'))
+                    || isset($_SERVER['HTTP_X_CSRF_TOKEN'])
+                );
+                if ($is_api) {
+                    http_response_code(403);
+                    header('Content-Type: application/json; charset=utf-8');
+                    echo json_encode([
+                        'status'  => 'error',
+                        'message' => 'Please complete the setup wizard first.',
+                        'redirect_to' => 'https://hoaph.site/#wizard',
+                    ]);
+                    exit;
+                }
+                header('Location: https://hoaph.site/#wizard', true, 302);
+                exit;
+            }
+
+            if (!$access_ok) {
+                $is_api = (
+                    (isset($_SERVER['HTTP_ACCEPT']) && str_contains($_SERVER['HTTP_ACCEPT'], 'application/json'))
+                    || isset($_SERVER['HTTP_X_CSRF_TOKEN'])
+                );
+                if ($is_api) {
+                    http_response_code(403);
+                    header('Content-Type: application/json; charset=utf-8');
+                    echo json_encode([
+                        'status'  => 'error',
+                        'message' => 'Your trial has expired. Please subscribe at hoaph.site to continue using your HOA system.',
+                        'redirect_to' => 'https://hoaph.site/#billing',
+                    ]);
+                    exit;
+                }
+                // Redirect to SaaS billing page
+                header('Location: https://hoaph.site/#billing', true, 302);
+                exit;
+            }
         } else {
             // Config file not found — tenant deleted or not provisioned yet.
             // For API/AJAX requests (fetch with JSON Accept or CSRF header), a cross-origin

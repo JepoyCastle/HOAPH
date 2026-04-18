@@ -160,7 +160,7 @@ function handle_get_dues_matrix(PDO $pdo, array $data, int $user_id, string $rol
             'total_charged'   => round($row_charged, 2),
             'total_paid'      => round($row_paid, 2),
             'total_remaining' => round($row_remaining, 2),
-            'advance_credit'  => round($ledger_result['advance_credit'], 2),
+            'advance_credit'  => round((float)$ledger_result['advance_credit'], 2),
         ];
     }
 

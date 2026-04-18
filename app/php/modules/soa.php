@@ -8,6 +8,8 @@ declare(strict_types=1);
  * SOA email sending with test mode support.
  */
 
+require_once __DIR__ . '/soa_templates.php';
+
 // ── Generate SOA PDF ─────────────────────────────────────────────────────────
 
 function handle_generate_soa_pdf(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
@@ -24,7 +26,14 @@ function handle_generate_soa_pdf(PDO $pdo, array $data, int $user_id, string $ro
     }
 
     $settings = get_all_settings($pdo);
-    $pdf_path = generate_soa_pdf($soa_data, $settings);
+
+    // Resolve SOA template for this property's standing
+    $template = null;
+    if (function_exists('resolve_soa_template')) {
+        $template = resolve_soa_template($pdo, $soa_data['property']);
+    }
+
+    $pdf_path = generate_soa_pdf($soa_data, $settings, $template);
 
     if (!$pdf_path || !file_exists($pdf_path)) {
         http_response_code(500);
@@ -32,7 +41,7 @@ function handle_generate_soa_pdf(PDO $pdo, array $data, int $user_id, string $ro
     }
 
     header('Content-Type: application/pdf');
-    header('Content-Disposition: inline; filename="SOA-Blk' . ($soa_data['block'] ?? '') . '-Lot' . ($soa_data['lot'] ?? '') . '.pdf"');
+    header('Content-Disposition: inline; filename="SOA-Blk' . (int)($soa_data['property']['block'] ?? 0) . '-Lot' . (int)($soa_data['property']['lot'] ?? 0) . '.pdf"');
     header('Content-Length: ' . filesize($pdf_path));
     readfile($pdf_path);
     @unlink($pdf_path);
@@ -72,10 +81,17 @@ function handle_generate_bulk_soa_pdf_filtered(PDO $pdo, array $data, int $user_
         if (!$soa_data) {
             continue;
         }
+
+        // Resolve SOA template per property standing
+        $template = null;
+        if (function_exists('resolve_soa_template')) {
+            $template = resolve_soa_template($pdo, $soa_data['property']);
+        }
+
         if (!$first) {
             $pdf->AddPage();
         }
-        _render_soa_page($pdf, $soa_data, $settings);
+        _render_soa_page($pdf, $soa_data, $settings, $template);
         $first = false;
     }
 
@@ -163,9 +179,9 @@ function handle_send_soa_email(PDO $pdo, array $data, int $user_id, string $role
         );
         $email_stmt->execute([$property_id]);
         $to_email = $email_stmt->fetchColumn();
-        if (empty($to_email)) {
+        if (empty($to_email) || !filter_var($to_email, FILTER_VALIDATE_EMAIL)) {
             http_response_code(400);
-            return ['status' => 'error', 'message' => 'No email address on file for this property.'];
+            return ['status' => 'error', 'message' => 'No valid email address on file for this property.'];
         }
         $is_test = false;
     }
@@ -178,7 +194,14 @@ function handle_send_soa_email(PDO $pdo, array $data, int $user_id, string $role
     }
 
     $settings = get_all_settings($pdo);
-    $pdf_path = generate_soa_pdf($soa_data, $settings);
+
+    // Resolve SOA template for this property's standing
+    $template = null;
+    if (function_exists('resolve_soa_template')) {
+        $template = resolve_soa_template($pdo, $soa_data['property']);
+    }
+
+    $pdf_path = generate_soa_pdf($soa_data, $settings, $template);
     if (!$pdf_path || !file_exists($pdf_path)) {
         http_response_code(500);
         return ['status' => 'error', 'message' => 'Failed to generate SOA PDF.'];
@@ -186,9 +209,9 @@ function handle_send_soa_email(PDO $pdo, array $data, int $user_id, string $role
 
     // Build email
     $hoa_name   = $settings['website_title'] ?? 'HOA Management';
-    $block      = $soa_data['block'] ?? '';
-    $lot        = $soa_data['lot'] ?? '';
-    $owner_name = trim(($soa_data['first_name'] ?? '') . ' ' . ($soa_data['last_name'] ?? ''));
+    $block      = (string)($soa_data['property']['block'] ?? '');
+    $lot        = (string)($soa_data['property']['lot'] ?? '');
+    $owner_name = trim(($soa_data['property']['first_name'] ?? '') . ' ' . ($soa_data['property']['last_name'] ?? ''));
     $subject    = ($is_test ? '[TEST] ' : '') . "Statement of Account - Blk {$block} Lot {$lot}";
 
     $body_parts = [];
@@ -211,7 +234,13 @@ function handle_send_soa_email(PDO $pdo, array $data, int $user_id, string $role
     if ($template) {
         $html_body = str_replace(
             ['{{owner_name}}', '{{block}}', '{{lot}}', '{{hoa_name}}', '{{message}}'],
-            [$owner_name, $block, $lot, $hoa_name, $message],
+            [
+                htmlspecialchars($owner_name, ENT_QUOTES, 'UTF-8'),
+                htmlspecialchars($block, ENT_QUOTES, 'UTF-8'),
+                htmlspecialchars($lot, ENT_QUOTES, 'UTF-8'),
+                htmlspecialchars($hoa_name, ENT_QUOTES, 'UTF-8'),
+                nl2br(htmlspecialchars($message, ENT_QUOTES, 'UTF-8')),
+            ],
             $html_body
         );
     } else {

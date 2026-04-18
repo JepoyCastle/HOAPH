@@ -188,12 +188,13 @@ function handle_get_pos_data(PDO $pdo, array $data, int $user_id, string $role, 
     }
 
     $settings = get_all_settings($pdo);
-    $billing_mode = $settings['dues_billing_mode'] ?? 'per_sqm';
-    if ($billing_mode === 'flat_rate') {
-        $monthly_due = (float)($settings['flat_rate_amount'] ?? 0);
+
+    // Read pricing from products_services catalog (single source of truth)
+    $dues_product = get_active_dues_product($pdo);
+    if ($dues_product['pricing_type'] === 'fixed') {
+        $monthly_due = (float)$dues_product['unit_amount'];
     } else {
-        $pesos_per_sqm = (float)($settings['pesos_per_sqm'] ?? 8.00);
-        $monthly_due = (float)$property['lot_area'] * $pesos_per_sqm;
+        $monthly_due = (float)$property['lot_area'] * (float)$dues_product['unit_amount'];
     }
 
     $stmt = $pdo->prepare("SELECT month, year, amount FROM arrears WHERE property_id = ? AND status = 'unpaid' ORDER BY year, month");
@@ -202,7 +203,7 @@ function handle_get_pos_data(PDO $pdo, array $data, int $user_id, string $role, 
     $unpaid_arrears = [];
     $total_arrears = 0.0;
     foreach ($unpaid_raw as $arrear) {
-        $dateObj = DateTime::createFromFormat('!m', $arrear['month']);
+        $dateObj = DateTime::createFromFormat('!m', (string)$arrear['month']);
         $unpaid_arrears[] = [
             'month_name' => $dateObj ? $dateObj->format('F') : '?',
             'year' => $arrear['year'],

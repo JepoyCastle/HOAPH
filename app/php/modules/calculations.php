@@ -39,10 +39,8 @@ function get_membership_fee_details(PDO $pdo, array $property): array {
     $stmt->execute([$property['id']]);
     $mf = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    $fee_per_sqm = (string)get_setting($pdo, 'membership_fee_per_sqm');
-    if (bccomp($fee_per_sqm, '0', 2) <= 0) {
-        $fee_per_sqm = bcmul((string)get_setting($pdo, 'pesos_per_sqm'), '4', 2);
-    }
+    $mem_product = get_active_membership_product($pdo);
+    $fee_per_sqm = $mem_product['unit_amount'];
 
     $lot_area     = (string)($property['lot_area'] ?? '0');
     $required_fee = bcmul($lot_area, $fee_per_sqm, 2);
@@ -419,10 +417,35 @@ function get_cash_account_id(PDO $pdo, string $payment_method): ?int {
 
 /**
  * Revenue/liability COA account for a payment type.
+ *
+ * Priority: products_services.gl_account → hardcoded fallback map.
+ * The gl_account column stores a COA code (e.g. '4100').
  */
 function get_revenue_account_for_payment_type(PDO $pdo, string $payment_type): ?int {
-    $type_lower = strtolower($payment_type);
-    $map = [
+    $type_lower = strtolower(trim($payment_type));
+
+    // 1. Look up the product/service gl_account by matching payment_type → code
+    //    payment_type values like 'monthly_dues' map to product codes 'MONTHLY_DUES'
+    $stmt = $pdo->prepare(
+        "SELECT ps.gl_account
+         FROM products_services ps
+         WHERE LOWER(ps.code) = ?
+            OR LOWER(REPLACE(ps.code, '-', '_')) = ?
+         LIMIT 1"
+    );
+    $code_match = str_replace(' ', '_', $type_lower);
+    $stmt->execute([$code_match, $code_match]);
+    $gl = $stmt->fetchColumn();
+
+    if ($gl) {
+        $acct_id = get_coa_account_id_by_code($pdo, $gl);
+        if ($acct_id) {
+            return $acct_id;
+        }
+    }
+
+    // 2. Fallback: sensible defaults for common types without a product/service record
+    $fallback = [
         'monthly_dues'  => '4100',
         'monthly dues'  => '4100',
         'membership_fee' => '4300',
@@ -430,8 +453,8 @@ function get_revenue_account_for_payment_type(PDO $pdo, string $payment_type): ?
         'late_penalty'  => '4200',
     ];
 
-    if (isset($map[$type_lower])) {
-        return get_coa_account_id_by_code($pdo, $map[$type_lower]);
+    if (isset($fallback[$type_lower])) {
+        return get_coa_account_id_by_code($pdo, $fallback[$type_lower]);
     }
     if (stripos($type_lower, 'bond') !== false) {
         return get_coa_account_id_by_code($pdo, '2200');

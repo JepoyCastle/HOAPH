@@ -36,7 +36,7 @@ const WIZARD_STEPS = [
 
 // ── SMTP Provider Presets ──────────────────────────────────────────────────
 const SMTP_PRESETS = {
-    gmail:    { host: 'smtp.gmail.com',        port: 587, secure: 'tls', note: 'Use an <a href="https://myaccount.google.com/apppasswords" target="_blank">App Password</a> — not your regular password.' },
+    gmail:    { host: 'smtp.gmail.com',        port: 587, secure: 'tls', note: 'Use an <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">App Password</a> — not your regular password.' },
     outlook:  { host: 'smtp-mail.outlook.com', port: 587, secure: 'tls', note: 'Use your Outlook/Hotmail password or app password.' },
     yahoo:    { host: 'smtp.mail.yahoo.com',   port: 587, secure: 'tls', note: 'Generate an app password from Yahoo account settings.' },
     zoho:     { host: 'smtp.zoho.com',         port: 587, secure: 'tls', note: 'Use your Zoho Mail credentials.' },
@@ -163,45 +163,45 @@ App._wizardStep1 = function() {
     return `
     <div class="alert alert-info alert-dismissible fade show small" role="alert">
         <i class="bi bi-lightbulb me-1"></i> Start with the basics — your HOA's name, address, and contact information. This appears on invoices, emails, and reports.
-        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
+        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert" aria-label="Close"></button>
     </div>
     <div class="row g-3">
         <div class="col-12">
-            <label class="form-label fw-semibold">HOA / Subdivision Name <span class="text-danger">*</span></label>
+            <label class="form-label fw-semibold" for="wiz-company-name">HOA / Subdivision Name <span class="text-danger">*</span></label>
             <input type="text" class="form-control form-control-lg" id="wiz-company-name" value="${name}"
                 placeholder="e.g. Greenfield Heights HOA" maxlength="200" required>
             <div class="form-text">The official name of your homeowners association.</div>
         </div>
         <div class="col-12">
-            <label class="form-label fw-semibold">Complete Address</label>
+            <label class="form-label fw-semibold" for="wiz-hoa-address">Complete Address</label>
             <textarea class="form-control" id="wiz-hoa-address" rows="2" maxlength="500"
                 placeholder="e.g. Greenfield Heights Subdivision, Brgy. San Lucas, Lipa City, Batangas">${addr}</textarea>
         </div>
         <div class="col-md-6">
-            <label class="form-label fw-semibold">Contact Email <span class="text-danger">*</span></label>
+            <label class="form-label fw-semibold" for="wiz-contact-email">Contact Email <span class="text-danger">*</span></label>
             <input type="email" class="form-control" id="wiz-contact-email" value="${email}"
                 placeholder="admin@yourhoa.com">
             <div class="form-text">Used as the reply-to address for system emails.</div>
         </div>
         <div class="col-md-6">
-            <label class="form-label fw-semibold">Contact Phone</label>
+            <label class="form-label fw-semibold" for="wiz-contact-phone">Contact Phone</label>
             <input type="tel" class="form-control" id="wiz-contact-phone" value="${phone}"
                 placeholder="(043) 555-1234" maxlength="50">
         </div>
         <div class="col-md-6">
-            <label class="form-label fw-semibold">TIN (Tax ID)</label>
+            <label class="form-label fw-semibold" for="wiz-tin">TIN (Tax ID)</label>
             <input type="text" class="form-control" id="wiz-tin" value="${tin}"
                 placeholder="000-000-000-000" maxlength="50">
             <div class="form-text">Appears on official receipts and financial documents.</div>
         </div>
         <div class="col-md-6">
-            <label class="form-label fw-semibold">DHSUD Registration Number</label>
+            <label class="form-label fw-semibold" for="wiz-dhsud">DHSUD Registration Number</label>
             <input type="text" class="form-control" id="wiz-dhsud" value="${dhsud}"
                 placeholder="e.g. DHSUD-IV-0001-2024" maxlength="100">
             <div class="form-text">Your HOA's DHSUD registration per RA 9904. Optional but recommended.</div>
         </div>
         <div class="col-md-6">
-            <label class="form-label fw-semibold">HOA Logo</label>
+            <label class="form-label fw-semibold" for="wiz-logo">HOA Logo</label>
             <input type="file" class="form-control" id="wiz-logo" accept="image/jpeg,image/png,image/gif,image/webp">
             <div class="form-text">JPG, PNG, GIF or WEBP. Used on invoices & emails.</div>
         </div>
@@ -217,9 +217,9 @@ App._wizardStep2 = function() {
     const cutoff = s.soa_cutoff_day || '17';
     const genMode = s.esoa_generation_mode || 'generate_only';
     const now = new Date();
-    const billingStartMonth = parseInt(s.hoa_billing_start_month || (now.getMonth() + 1));
-    const billingStartYear  = parseInt(s.hoa_billing_start_year  || now.getFullYear());
-    const delinqThreshold   = parseInt(s.delinquency_unpaid_months_threshold || '4');
+    const billingStartMonth = Number.parseInt(s.hoa_billing_start_month || (now.getMonth() + 1), 10);
+    const billingStartYear  = Number.parseInt(s.hoa_billing_start_year  || now.getFullYear(), 10);
+    const delinqThreshold   = Number.parseInt(s.delinquency_unpaid_months_threshold || '4', 10);
     const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
     return `
@@ -227,7 +227,7 @@ App._wizardStep2 = function() {
         <i class="bi bi-exclamation-triangle-fill me-1"></i>
         <strong>Set your HOA billing start date first — before adding properties.</strong>
         Monthly dues will never be generated earlier than this date for any lot, regardless of when homeowners accepted.
-        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
+        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert" aria-label="Close"></button>
     </div>
 
     <div class="card border-success mb-4">
@@ -244,13 +244,13 @@ App._wizardStep2 = function() {
             </p>
             <div class="row g-3 align-items-end">
                 <div class="col-md-5">
-                    <label class="form-label fw-semibold">Starting Month</label>
+                    <label class="form-label fw-semibold" for="wiz-hoa-start-month">Starting Month</label>
                     <select class="form-select" id="wiz-hoa-start-month">
                         ${months.map((m, i) => `<option value="${i+1}" ${billingStartMonth === i+1 ? 'selected' : ''}>${m}</option>`).join('')}
                     </select>
                 </div>
                 <div class="col-md-4">
-                    <label class="form-label fw-semibold">Year</label>
+                    <label class="form-label fw-semibold" for="wiz-hoa-start-year">Year</label>
                     <input type="number" class="form-control" id="wiz-hoa-start-year" value="${billingStartYear}" min="2000" max="2100" placeholder="e.g. 2024">
                 </div>
                 <div class="col-md-3">
@@ -268,7 +268,7 @@ App._wizardStep2 = function() {
 
     <div class="alert alert-info alert-dismissible fade show small" role="alert">
         <i class="bi bi-lightbulb me-1"></i> Configure how monthly dues are calculated and when billing runs. You can always change this later in Settings.
-        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
+        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert" aria-label="Close"></button>
     </div>
 
     <h6 class="fw-semibold mb-3"><i class="bi bi-calculator me-2 text-success"></i>How are monthly dues calculated?</h6>
@@ -300,7 +300,7 @@ App._wizardStep2 = function() {
             </div>
         </div>
         <div class="col-md-6" id="wiz-sqm-rate-group" style="${mode === 'per_sqm' ? '' : 'display:none'}">
-            <label class="form-label fw-semibold">Rate per Square Meter (&#8369;)</label>
+            <label class="form-label fw-semibold" for="wiz-per-sqm">Rate per Square Meter (&#8369;)</label>
             <div class="input-group">
                 <span class="input-group-text">&#8369;</span>
                 <input type="number" class="form-control" id="wiz-per-sqm" value="${this.sanitizeHTML(perSqm)}" min="0" step="0.01">
@@ -308,7 +308,7 @@ App._wizardStep2 = function() {
             <div class="form-text">Example: &#8369;8/sqm &times; 100sqm lot = &#8369;800/month</div>
         </div>
         <div class="col-md-6" id="wiz-flat-rate-group" style="${mode === 'flat_rate' ? '' : 'display:none'}">
-            <label class="form-label fw-semibold">Monthly Amount (&#8369;)</label>
+            <label class="form-label fw-semibold" for="wiz-flat-rate">Monthly Amount (&#8369;)</label>
             <div class="input-group">
                 <span class="input-group-text">&#8369;</span>
                 <input type="number" class="form-control" id="wiz-flat-rate" value="${this.sanitizeHTML(flatRate)}" min="0" step="0.01">
@@ -320,16 +320,16 @@ App._wizardStep2 = function() {
     <h6 class="fw-semibold mb-3"><i class="bi bi-calendar-event me-2 text-success"></i>Billing Cutoff & Generation</h6>
     <div class="row g-3">
         <div class="col-md-6">
-            <label class="form-label fw-semibold">Billing Cutoff Day</label>
+            <label class="form-label fw-semibold" for="wiz-cutoff-day">Billing Cutoff Day</label>
             <select class="form-select" id="wiz-cutoff-day">
                 ${Array.from({length: 28}, (_, i) => i + 1).map(d =>
-                    `<option value="${d}" ${parseInt(cutoff) === d ? 'selected' : ''}>${d}${d === 1 ? 'st' : d === 2 ? 'nd' : d === 3 ? 'rd' : 'th'} of the month</option>`
+                    `<option value="${d}" ${Number.parseInt(cutoff, 10) === d ? 'selected' : ''}>${d}${d === 1 ? 'st' : d === 2 ? 'nd' : d === 3 ? 'rd' : 'th'} of the month</option>`
                 ).join('')}
             </select>
             <div class="form-text">The day each month when the system generates billing statements.</div>
         </div>
         <div class="col-md-6">
-            <label class="form-label fw-semibold">SOA Generation Mode</label>
+            <label class="form-label fw-semibold" for="wiz-gen-mode">SOA Generation Mode</label>
             <select class="form-select" id="wiz-gen-mode">
                 <option value="automatic" ${genMode === 'automatic' ? 'selected' : ''}>Automatic — generate &amp; email SOAs</option>
                 <option value="generate_only" ${genMode === 'generate_only' ? 'selected' : ''}>Generate Only — create but don't email</option>
@@ -343,7 +343,7 @@ App._wizardStep2 = function() {
     <h6 class="fw-semibold mb-3"><i class="bi bi-shield-exclamation me-2 text-danger"></i>Delinquency Policy <small class="text-muted fw-normal">(RA 9904 compliant)</small></h6>
     <div class="row g-3">
         <div class="col-md-6">
-            <label class="form-label fw-semibold">Delinquency Threshold (Unpaid Months)</label>
+            <label class="form-label fw-semibold" for="wiz-delinq-threshold">Delinquency Threshold (Unpaid Months)</label>
             <div class="input-group">
                 <input type="number" class="form-control" id="wiz-delinq-threshold" value="${delinqThreshold}" min="1" max="24">
                 <span class="input-group-text">months</span>
@@ -375,7 +375,7 @@ App._wizardStep3 = function() {
     return `
     <div class="alert alert-info alert-dismissible fade show small" role="alert">
         <i class="bi bi-lightbulb me-1"></i> Decide if and how your HOA penalizes late payments. Many HOAs start with penalties disabled and enable them after notifying homeowners.
-        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
+        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert" aria-label="Close"></button>
     </div>
 
     <div class="mb-4">
@@ -389,26 +389,26 @@ App._wizardStep3 = function() {
     <div id="wiz-penalty-details" style="${enabled ? '' : 'display:none'}">
         <div class="row g-3 mb-4">
             <div class="col-md-4">
-                <label class="form-label fw-semibold">Penalty Type</label>
+                <label class="form-label fw-semibold" for="wiz-penalty-type">Penalty Type</label>
                 <select class="form-select" id="wiz-penalty-type">
                     <option value="percentage" ${type === 'percentage' ? 'selected' : ''}>Percentage of balance</option>
                     <option value="fixed" ${type === 'fixed' ? 'selected' : ''}>Fixed amount</option>
                 </select>
             </div>
             <div class="col-md-4">
-                <label class="form-label fw-semibold">Penalty Rate</label>
+                <label class="form-label fw-semibold" for="wiz-penalty-rate">Penalty Rate</label>
                 <div class="input-group">
                     <input type="number" class="form-control" id="wiz-penalty-rate" value="${this.sanitizeHTML(rate)}" min="0" max="100" step="0.01">
                     <span class="input-group-text" id="wiz-penalty-suffix">${type === 'percentage' ? '%' : '&#8369;'}</span>
                 </div>
             </div>
             <div class="col-md-4">
-                <label class="form-label fw-semibold">Grace Period (days)</label>
+                <label class="form-label fw-semibold" for="wiz-grace-days">Grace Period (days)</label>
                 <input type="number" class="form-control" id="wiz-grace-days" value="${this.sanitizeHTML(grace)}" min="0" max="365">
                 <div class="form-text">Days after due date before penalty kicks in.</div>
             </div>
             <div class="col-md-6">
-                <label class="form-label fw-semibold">Penalty Cap (%)</label>
+                <label class="form-label fw-semibold" for="wiz-penalty-cap">Penalty Cap (%)</label>
                 <div class="input-group">
                     <input type="number" class="form-control" id="wiz-penalty-cap" value="${this.sanitizeHTML(cap)}" min="0" max="100" step="0.01">
                     <span class="input-group-text">%</span>
@@ -427,14 +427,14 @@ App._wizardStep3 = function() {
                 </div>
             </div>
             <div class="col-md-6">
-                <label class="form-label fw-semibold">Late Fee Percentage</label>
+                <label class="form-label fw-semibold" for="wiz-late-pct">Late Fee Percentage</label>
                 <div class="input-group">
                     <input type="number" class="form-control" id="wiz-late-pct" value="${this.sanitizeHTML(latePct)}" min="0" max="100" step="0.01">
                     <span class="input-group-text">%</span>
                 </div>
             </div>
             <div class="col-md-6">
-                <label class="form-label fw-semibold">Late Fee Cap (days)</label>
+                <label class="form-label fw-semibold" for="wiz-late-cap">Late Fee Cap (days)</label>
                 <input type="number" class="form-control" id="wiz-late-cap" value="${this.sanitizeHTML(lateCap)}" min="0" max="365">
                 <div class="form-text">Stop accruing late fees after this many days.</div>
             </div>
@@ -453,7 +453,7 @@ App._wizardStep4 = function() {
     return `
     <div class="alert alert-info alert-dismissible fade show small" role="alert">
         <i class="bi bi-lightbulb me-1"></i> Automated reminders help reduce delinquencies. Homeowners receive email notices when their payments are overdue.
-        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
+        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert" aria-label="Close"></button>
     </div>
 
     <div class="mb-4">
@@ -467,16 +467,16 @@ App._wizardStep4 = function() {
     <div id="wiz-reminder-details" style="${enabled ? '' : 'display:none'}">
         <div class="row g-3">
             <div class="col-md-6">
-                <label class="form-label fw-semibold">Send Reminder On</label>
+                <label class="form-label fw-semibold" for="wiz-reminder-day">Send Reminder On</label>
                 <select class="form-select" id="wiz-reminder-day">
                     ${Array.from({length: 28}, (_, i) => i + 1).map(d =>
-                        `<option value="${d}" ${parseInt(day) === d ? 'selected' : ''}>${d}${d === 1 ? 'st' : d === 2 ? 'nd' : d === 3 ? 'rd' : 'th'} of each month</option>`
+                        `<option value="${d}" ${Number.parseInt(day, 10) === d ? 'selected' : ''}>${d}${d === 1 ? 'st' : d === 2 ? 'nd' : d === 3 ? 'rd' : 'th'} of each month</option>`
                     ).join('')}
                 </select>
                 <div class="form-text">Reminders are sent on this day every month.</div>
             </div>
             <div class="col-md-6">
-                <label class="form-label fw-semibold">Reminder Frequency</label>
+                <label class="form-label fw-semibold" for="wiz-reminder-freq">Reminder Frequency</label>
                 <select class="form-select" id="wiz-reminder-freq">
                     <option value="weekly" ${freq === 'weekly' ? 'selected' : ''}>Weekly</option>
                     <option value="biweekly" ${freq === 'biweekly' ? 'selected' : ''}>Every 2 Weeks</option>
@@ -517,7 +517,7 @@ App._wizardStep5 = function() {
     return `
     <div class="alert alert-warning alert-dismissible fade show small" role="alert">
         <i class="bi bi-info-circle me-1"></i> <strong>Email is required</strong> for sending SOA statements, payment reminders, and password resets. If you don't have a dedicated HOA email, we recommend creating a free Gmail account.
-        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
+        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert" aria-label="Close"></button>
     </div>
 
     <h6 class="fw-semibold mb-3">Quick Setup — Choose Your Email Provider</h6>
@@ -537,15 +537,15 @@ App._wizardStep5 = function() {
 
     <div class="row g-3">
         <div class="col-md-6">
-            <label class="form-label fw-semibold">SMTP Host <span class="text-danger">*</span></label>
+            <label class="form-label fw-semibold" for="wiz-smtp-host">SMTP Host <span class="text-danger">*</span></label>
             <input type="text" class="form-control" id="wiz-smtp-host" value="${isPlaceholder ? '' : host}" placeholder="smtp.gmail.com">
         </div>
         <div class="col-md-3">
-            <label class="form-label fw-semibold">Port</label>
+            <label class="form-label fw-semibold" for="wiz-smtp-port">Port</label>
             <input type="number" class="form-control" id="wiz-smtp-port" value="${port}" min="1" max="65535">
         </div>
         <div class="col-md-3">
-            <label class="form-label fw-semibold">Security</label>
+            <label class="form-label fw-semibold" for="wiz-smtp-secure">Security</label>
             <select class="form-select" id="wiz-smtp-secure">
                 <option value="tls" ${secure === 'tls' ? 'selected' : ''}>TLS (recommended)</option>
                 <option value="ssl" ${secure === 'ssl' ? 'selected' : ''}>SSL</option>
@@ -553,11 +553,11 @@ App._wizardStep5 = function() {
             </select>
         </div>
         <div class="col-md-6">
-            <label class="form-label fw-semibold">Email / Username <span class="text-danger">*</span></label>
+            <label class="form-label fw-semibold" for="wiz-smtp-user">Email / Username <span class="text-danger">*</span></label>
             <input type="email" class="form-control" id="wiz-smtp-user" value="${user === 'greenfieldhoa@example.com' ? '' : user}" placeholder="yourhoa@gmail.com">
         </div>
         <div class="col-md-6">
-            <label class="form-label fw-semibold">Password / App Password <span class="text-danger">*</span></label>
+            <label class="form-label fw-semibold" for="wiz-smtp-pass">Password / App Password <span class="text-danger">*</span></label>
             <div class="input-group">
                 <input type="password" class="form-control" id="wiz-smtp-pass" value="" placeholder="${hasPass ? '(saved — enter new to change)' : 'Enter your email password'}">
                 <button class="btn btn-outline-secondary" type="button" id="wiz-smtp-toggle-pass" title="Show/hide password">
@@ -614,14 +614,27 @@ App._wizardStep6 = function() {
         { key: 'module_stickers_enabled',              icon: 'bi-car-front',           label: 'Car Stickers',         desc: 'Vehicle registration and sticker management',       default: true, group: 'Community' },
         { key: 'module_concerns_enabled',              icon: 'bi-chat-dots',           label: 'Concerns / Tickets',   desc: 'Resident complaints and request tracking',          default: true, group: 'Community' },
         { key: 'module_communications_enabled',        icon: 'bi-envelope-paper',      label: 'Communications',       desc: 'Email templates, bulk messaging, letter templates', default: true, group: 'Community' },
+        { key: 'module_owners_enabled',                icon: 'bi-people',              label: 'Homeowners',           desc: 'Manage homeowner records and contact details',      default: true, group: 'Community', requires: 'module_properties_enabled', requiresLabel: 'Properties' },
+        { key: 'module_tenants_enabled',               icon: 'bi-person-lines-fill',   label: 'Tenants',              desc: 'Track tenants and rental occupants per property',   default: false, group: 'Community', requires: 'module_properties_enabled', requiresLabel: 'Properties' },
         { key: 'module_construction_permits_enabled',  icon: 'bi-tools',               label: 'Construction Permits', desc: 'Manage renovation/construction bond approvals',     default: false, group: 'Community' },
         { key: 'module_property_transfer_enabled',     icon: 'bi-arrow-left-right',    label: 'Property Transfer',    desc: 'Transfer ownership between homeowners',             default: false, group: 'Community' },
+        { key: 'module_neighborhood_map_enabled',      icon: 'bi-map',                 label: 'Neighborhood Map',     desc: 'Interactive community map with lot locations',      default: false, group: 'Community' },
 
         // Assets & Facilities
         { key: 'module_inventory_enabled',   icon: 'bi-box-seam',       label: 'Inventory',            desc: 'Track HOA equipment and supplies',              default: false, group: 'Assets & Facilities' },
         { key: 'module_rentals_enabled',     icon: 'bi-tag',            label: 'Equipment Rentals',    desc: 'Rent equipment and items to homeowners',        default: false, group: 'Assets & Facilities', requires: 'module_inventory_enabled', requiresLabel: 'Inventory' },
         { key: 'module_bookings_enabled',    icon: 'bi-calendar-check', label: 'Facility Booking',     desc: 'Reserve clubhouses, pools, courts, and venues', default: true,  group: 'Assets & Facilities' },
+        { key: 'module_facilities_enabled',  icon: 'bi-buildings',      label: 'Facility Management',  desc: 'Manage community facilities and amenities',     default: true,  group: 'Assets & Facilities' },
         { key: 'module_maintenance_enabled', icon: 'bi-wrench',         label: 'Maintenance Requests', desc: 'Track maintenance requests and work orders',    default: true,  group: 'Assets & Facilities' },
+        { key: 'module_gate_passes_enabled', icon: 'bi-qr-code',       label: 'Gate Passes',          desc: 'Issue and scan visitor gate passes with QR',    default: true,  group: 'Assets & Facilities' },
+
+        // Financials (additional)
+        { key: 'module_products_services_enabled', icon: 'bi-tags',       label: 'Products & Services', desc: 'Manage billing items and service catalog',    default: true,  group: 'Financials' },
+        { key: 'module_discount_rules_enabled',    icon: 'bi-percent',    label: 'Discounts',           desc: 'Define discount rules for payments',           default: false, group: 'Financials' },
+        { key: 'module_dues_matrix_enabled',       icon: 'bi-grid-3x3',  label: 'Dues Matrix',         desc: 'Configure dues rates per lot type and area',   default: true,  group: 'Financials' },
+
+        // Compliance
+        { key: 'module_dhsud_reports_enabled',     icon: 'bi-file-earmark-bar-graph', label: 'DHSUD Reports', desc: 'Generate DHSUD regulatory compliance reports', default: false, group: 'Compliance' },
     ];
 
     const features = [
@@ -682,7 +695,7 @@ App._wizardStep6 = function() {
         <i class="bi bi-lightbulb me-1"></i> Enable only the modules you need now. You can turn others on anytime from <strong>Administration &rarr; Module Management</strong>.
         <br><span class="badge bg-success-subtle text-success mt-1">Required</span> = always enabled &nbsp;
         <i class="bi bi-link-45deg"></i> = depends on another module
-        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
+        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert" aria-label="Close"></button>
     </div>
 
     <h5 class="fw-bold mb-0"><i class="bi bi-grid-3x3 me-2 text-success"></i>System Modules</h5>
@@ -758,7 +771,7 @@ App._wizardStep7 = function() {
                     <table class="table table-sm table-borderless mb-0 small">
                         <tr><td class="text-muted" style="width:40%">Mode</td><td class="fw-medium">${mode === 'per_sqm' ? 'Per Square Meter' : 'Flat Rate'}</td></tr>
                         <tr><td class="text-muted">Rate</td><td>${mode === 'per_sqm' ? '&#8369;' + this.sanitizeHTML(s.pesos_per_sqm || '8.00') + '/sqm' : '&#8369;' + this.sanitizeHTML(s.flat_rate_amount || '0.00') + '/month'}</td></tr>
-                        <tr><td class="text-muted">Cutoff</td><td>${this.sanitizeHTML(s.soa_cutoff_day || '17')}${parseInt(s.soa_cutoff_day) === 1 ? 'st' : parseInt(s.soa_cutoff_day) === 2 ? 'nd' : parseInt(s.soa_cutoff_day) === 3 ? 'rd' : 'th'} of the month</td></tr>
+                        <tr><td class="text-muted">Cutoff</td><td>${this.sanitizeHTML(s.soa_cutoff_day || '17')}${Number.parseInt(s.soa_cutoff_day, 10) === 1 ? 'st' : Number.parseInt(s.soa_cutoff_day, 10) === 2 ? 'nd' : Number.parseInt(s.soa_cutoff_day, 10) === 3 ? 'rd' : 'th'} of the month</td></tr>
                     </table>
                 </div>
             </div>
@@ -784,7 +797,7 @@ App._wizardStep7 = function() {
                     ${reminderEnabled
                         ? `<table class="table table-sm table-borderless mb-0 small">
                             <tr><td class="text-muted" style="width:40%">Status</td><td><span class="badge bg-success">Enabled</span></td></tr>
-                            <tr><td class="text-muted">Day</td><td>${this.sanitizeHTML(s.overdue_reminder_day || '14')}th of month</td></tr>
+                            <tr><td class="text-muted">Day</td><td>${this.sanitizeHTML(s.overdue_reminder_day || '14')}${Number.parseInt(s.overdue_reminder_day, 10) === 1 ? 'st' : Number.parseInt(s.overdue_reminder_day, 10) === 2 ? 'nd' : Number.parseInt(s.overdue_reminder_day, 10) === 3 ? 'rd' : 'th'} of month</td></tr>
                             <tr><td class="text-muted">Frequency</td><td>${this.sanitizeHTML(s.overdue_reminder_frequency || 'monthly')}</td></tr>
                         </table>`
                         : '<p class="text-muted small mb-0"><span class="badge bg-secondary">Disabled</span> No automatic reminders.</p>'}
@@ -897,16 +910,16 @@ App._wizardValidateStep = function(step, data) {
             break;
         case 2:
             if (!data.hoa_billing_start_month || !data.hoa_billing_start_year
-                || parseInt(data.hoa_billing_start_year) < 2000 || parseInt(data.hoa_billing_start_year) > 2100) {
+                || Number.parseInt(data.hoa_billing_start_year, 10) < 2000 || Number.parseInt(data.hoa_billing_start_year, 10) > 2100) {
                 return 'Please set a valid HOA billing start month and year.';
             }
-            if (!data.delinquency_unpaid_months_threshold || parseInt(data.delinquency_unpaid_months_threshold) < 1) {
+            if (!data.delinquency_unpaid_months_threshold || Number.parseInt(data.delinquency_unpaid_months_threshold, 10) < 1) {
                 return 'Delinquency threshold must be at least 1 month.';
             }
-            if (data.dues_billing_mode === 'per_sqm' && (!data.pesos_per_sqm || parseFloat(data.pesos_per_sqm) <= 0)) {
+            if (data.dues_billing_mode === 'per_sqm' && (!data.pesos_per_sqm || Number.parseFloat(data.pesos_per_sqm) <= 0)) {
                 return 'Please enter a valid rate per square meter.';
             }
-            if (data.dues_billing_mode === 'flat_rate' && (!data.flat_rate_amount || parseFloat(data.flat_rate_amount) <= 0)) {
+            if (data.dues_billing_mode === 'flat_rate' && (!data.flat_rate_amount || Number.parseFloat(data.flat_rate_amount) <= 0)) {
                 return 'Please enter a valid flat rate amount.';
             }
             break;
@@ -941,7 +954,7 @@ App._wizardBindEvents = function(container) {
     // Step indicator click (go to completed steps)
     container.querySelectorAll('.wizard-step-dot[data-step]').forEach(dot => {
         dot.addEventListener('click', () => {
-            const target = parseInt(dot.dataset.step);
+            const target = Number.parseInt(dot.dataset.step);
             if (target < this.setupWizardState.currentStep) {
                 this.setupWizardState.currentStep = target;
                 this.renderSetupWizardPage(document.querySelector('main') || container);

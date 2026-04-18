@@ -7,6 +7,14 @@ declare(strict_types=1);
  * Handles: CRUD for the products/services catalog used by invoicing.
  */
 
+/** Product codes that are mandatory for every HOA — cannot be deleted, deactivated, or set to zero. */
+const PROTECTED_PRODUCT_CODES = [
+    'MONTHLY_DUES',
+    'MEMBERSHIP_FEE',
+    'BOND_INTERIOR',
+    'BOND_EXTERIOR',
+];
+
 // ── Get Products & Services ──────────────────────────────────────────────────
 
 function handle_get_products_services(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
@@ -35,6 +43,23 @@ function handle_save_product_service(PDO $pdo, array $data, int $user_id, string
         return ['status' => 'error', 'message' => 'Code and Name are required.'];
     }
 
+    // Protected products cannot have zero or negative amount
+    if (in_array($code, PROTECTED_PRODUCT_CODES, true) && $unit_amount <= 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'This is a mandatory product — amount must be greater than zero.'];
+    }
+
+    // Protected products cannot have their code changed on update
+    if ($id) {
+        $existing = $pdo->prepare("SELECT code FROM products_services WHERE id = ?");
+        $existing->execute([$id]);
+        $oldCode = $existing->fetchColumn();
+        if ($oldCode && in_array($oldCode, PROTECTED_PRODUCT_CODES, true) && $oldCode !== $code) {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => 'Cannot change the code of a mandatory product.'];
+        }
+    }
+
     $valid_categories = ['dues', 'fee', 'bond', 'penalty', 'service', 'other'];
     $valid_pricing    = ['per_sqm', 'fixed', 'variable'];
     if (!in_array($category, $valid_categories, true)) {
@@ -45,6 +70,16 @@ function handle_save_product_service(PDO $pdo, array $data, int $user_id, string
     }
     if (!$is_recurring) {
         $recurrence_interval = null;
+    }
+
+    // Validate gl_account references a real COA code
+    if ($gl_account !== '') {
+        $coa_check = $pdo->prepare("SELECT id FROM chart_of_accounts WHERE code = ? LIMIT 1");
+        $coa_check->execute([$gl_account]);
+        if (!$coa_check->fetchColumn()) {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => "GL Account code '{$gl_account}' does not exist in the Chart of Accounts."];
+        }
     }
 
     // Check code uniqueness
@@ -72,6 +107,13 @@ function handle_save_product_service(PDO $pdo, array $data, int $user_id, string
             $tax_inclusive, $is_recurring, $recurrence_interval, $gl_account, $sort_order, $id,
         ]);
         log_action($pdo, $user_id, 'product_service_update', "Updated product/service: {$code} ({$name})");
+
+        // Sync mandatory product changes back to legacy settings (bridge until MySQL event reads catalog)
+        sync_catalog_to_settings($pdo, $code, $pricing_type, $unit_amount);
+
+        // Auto-register payment_type lookup value
+        sync_product_lookup_value($pdo, $code, $name);
+
         return ['status' => 'success', 'message' => 'Product/service updated.'];
     }
 
@@ -86,6 +128,10 @@ function handle_save_product_service(PDO $pdo, array $data, int $user_id, string
         $tax_inclusive, $is_recurring, $recurrence_interval, $gl_account, $sort_order,
     ]);
     log_action($pdo, $user_id, 'product_service_create', "Created product/service: {$code} ({$name})");
+
+    // Auto-register payment_type lookup value
+    sync_product_lookup_value($pdo, $code, $name);
+
     return ['status' => 'success', 'message' => 'Product/service created.', 'id' => $pdo->lastInsertId()];
 }
 
@@ -114,6 +160,12 @@ function handle_delete_product_service(PDO $pdo, array $data, int $user_id, stri
     $ps->execute([$id]);
     $ps_data = $ps->fetch(PDO::FETCH_ASSOC);
 
+    // Protected products cannot be deleted
+    if ($ps_data && in_array($ps_data['code'], PROTECTED_PRODUCT_CODES, true)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'This is a mandatory product and cannot be deleted. You may only update its details.'];
+    }
+
     $pdo->prepare("DELETE FROM products_services WHERE id = ?")->execute([$id]);
     log_action($pdo, $user_id, 'product_service_delete', 'Deleted product/service: ' . ($ps_data['code'] ?? $id));
     return ['status' => 'success', 'message' => 'Product/service deleted.'];
@@ -137,8 +189,60 @@ function handle_toggle_product_service_status(PDO $pdo, array $data, int $user_i
     }
 
     $new_status = $item['status'] === 'active' ? 'inactive' : 'active';
+
+    // Protected products cannot be deactivated
+    if ($new_status === 'inactive' && in_array($item['code'], PROTECTED_PRODUCT_CODES, true)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'This is a mandatory product and cannot be deactivated.'];
+    }
+
     $pdo->prepare("UPDATE products_services SET status = ? WHERE id = ?")->execute([$new_status, $id]);
 
     log_action($pdo, $user_id, 'product_service_toggle', "Toggled {$item['code']} to {$new_status}");
     return ['status' => 'success', 'message' => 'Status updated.', 'new_status' => $new_status];
+}
+
+// ── Catalog → Settings Sync (bridge) ─────────────────────────────────────────
+
+/**
+ * Sync mandatory catalog product changes back to legacy settings.
+ *
+ * Keeps settings.pesos_per_sqm / membership_fee_per_sqm in sync until the
+ * MySQL event is migrated to read directly from products_services.
+ */
+function sync_catalog_to_settings(PDO $pdo, string $code, string $pricing_type, float $unit_amount): void
+{
+    $upsert = $pdo->prepare(
+        "INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)"
+    );
+
+    if ($code === 'MONTHLY_DUES') {
+        $mode = ($pricing_type === 'fixed') ? 'flat_rate' : 'per_sqm';
+        $upsert->execute(['dues_billing_mode', $mode]);
+        if ($mode === 'flat_rate') {
+            $upsert->execute(['flat_rate_amount', number_format($unit_amount, 2, '.', '')]);
+        } else {
+            $upsert->execute(['pesos_per_sqm', number_format($unit_amount, 2, '.', '')]);
+        }
+    } elseif ($code === 'MEMBERSHIP_FEE') {
+        $upsert->execute(['membership_fee_per_sqm', number_format($unit_amount, 2, '.', '')]);
+    }
+}
+
+// ── Auto-register lookup_values for payment_type ─────────────────────────────
+
+/**
+ * Ensure a lookup_values row exists for this product code as a payment_type.
+ * Uses INSERT IGNORE so existing manual overrides are never clobbered.
+ */
+function sync_product_lookup_value(PDO $pdo, string $code, string $name): void
+{
+    $value = strtolower($code);
+    $label = $name;
+
+    $pdo->prepare(
+        "INSERT IGNORE INTO lookup_values (category, lookup_key, label, sort_order, is_active)
+         VALUES ('payment_type', ?, ?, 999, 1)"
+    )->execute([$value, $label]);
 }

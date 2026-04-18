@@ -840,7 +840,12 @@ function handle_get_onboarding_progress(PDO $pdo, array $data, int $user_id, str
     $dismissed = get_setting($pdo, 'onboarding_dismissed') === '1';
 
     $wizard_done   = (bool)get_setting($pdo, 'setup_wizard_completed');
-    $billing_done  = (float)(get_setting($pdo, 'dues_amount') ?? 0) > 0;
+
+    // Check if MONTHLY_DUES has a non-zero amount in the catalog (canonical source)
+    $dues_stmt = $pdo->prepare("SELECT unit_amount FROM products_services WHERE code = 'MONTHLY_DUES' LIMIT 1");
+    $dues_stmt->execute();
+    $catalog_dues = (float)($dues_stmt->fetchColumn() ?: 0);
+    $billing_done  = $catalog_dues > 0;
     $has_owners    = (int)$pdo->query("SELECT COUNT(*) FROM owners WHERE id > 1")->fetchColumn() > 0;
     $has_properties = (int)$pdo->query("SELECT COUNT(*) FROM properties WHERE owner_id IS NOT NULL AND owner_id > 1")->fetchColumn() > 0;
     $has_payments  = (int)$pdo->query("SELECT COUNT(*) FROM payments")->fetchColumn() > 0;
@@ -850,7 +855,7 @@ function handle_get_onboarding_progress(PDO $pdo, array $data, int $user_id, str
 
     $prop_count  = (int)$pdo->query("SELECT COUNT(*) FROM properties WHERE owner_id IS NOT NULL AND owner_id > 1")->fetchColumn();
     $owner_count = (int)$pdo->query("SELECT COUNT(*) FROM owners WHERE id > 1")->fetchColumn();
-    $dues_amount = get_setting($pdo, 'dues_amount') ?? '0';
+    $dues_display = $catalog_dues > 0 ? number_format($catalog_dues, 2) : '0';
 
     $steps = [
         [
@@ -865,7 +870,7 @@ function handle_get_onboarding_progress(PDO $pdo, array $data, int $user_id, str
             'label' => 'Set Monthly Dues',
             'done'  => $billing_done,
             'url'   => '#/settings/billing',
-            'hint'  => $billing_done ? "₱{$dues_amount}/mo configured — go to Settings › Billing & SOA" : 'Go to Settings › Billing & SOA to set the monthly dues amount',
+            'hint'  => $billing_done ? "₱{$dues_display}/sqm configured — go to Settings › Billing & SOA" : 'Go to Settings › Billing & SOA to set the monthly dues amount',
         ],
         [
             'key'   => 'owners',
@@ -903,6 +908,19 @@ function handle_get_onboarding_progress(PDO $pdo, array $data, int $user_id, str
             'hint'  => $logo_done ? 'Logo uploaded — go to Settings › General to change it' : 'Go to Settings › General to upload your logo for PDFs and branding',
         ],
     ];
+
+    // Filter out steps for disabled modules
+    $module_step_map = [
+        'payments' => 'module_payments_enabled',
+        'billing'  => 'module_payments_enabled',
+    ];
+    $steps = array_values(array_filter($steps, function ($s) use ($pdo, $module_step_map) {
+        $flag_key = $module_step_map[$s['key']] ?? null;
+        if ($flag_key === null) {
+            return true;
+        }
+        return get_setting($pdo, $flag_key) !== '0';
+    }));
 
     $completed = count(array_filter($steps, fn($s) => $s['done']));
     $total     = count($steps);

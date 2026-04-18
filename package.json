@@ -1,0 +1,28 @@
+{
+  "name": "hoaph",
+  "version": "2.0.0",
+  "description": "HOA Management System — frontend build pipeline",
+  "private": true,
+  "scripts": {
+    "dev": "esbuild app/js/app.js --bundle --outdir=app/dist --splitting --format=esm --sourcemap --target=es2020 --watch",
+    "build": "esbuild app/js/app.js --bundle --outdir=app/dist --splitting --format=esm --minify --target=es2020 --legal-comments=none",
+    "build:saas": "esbuild saas/js/saas_app.js --bundle --outfile=saas/dist/saas_app.min.js --format=iife --minify --target=es2020",
+    "build:admin": "esbuild admin/js/admin_app.js --bundle --outfile=admin/dist/admin_app.min.js --format=iife --minify --target=es2020",
+    "build:all": "npm run build && npm run build:saas && npm run build:admin",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "php:stan": "php vendor/bin/phpstan analyse --memory-limit=512M",
+    "test:php": "php tests/test_soa_templates.php && php tests/test_billing_catalog.php",
+    "analyze": "esbuild app/js/app.js --bundle --metafile=meta.json --format=esm && node -e \"require('fs').writeFileSync('bundle-analysis.json', JSON.stringify(require('./meta.json'), null, 2))\""
+  },
+  "devDependencies": {
+    "esbuild": "^0.21.0",
+    "eslint": "^9.0.0",
+    "@eslint/js": "^9.0.0",
+    "eslint-plugin-security": "^3.0.0",
+    "globals": "^15.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

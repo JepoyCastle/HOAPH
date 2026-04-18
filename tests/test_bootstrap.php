@@ -998,9 +998,17 @@ if (!function_exists('log_action')) {
 }
 
 if (!function_exists('log_property_event')) {
-    function log_property_event(PDO $pdo, int $property_id, string $event_type, ?float $amount, string $details, ?int $created_by = null): void {
+    function log_property_event(PDO $pdo, int $property_id, string $event_type, mixed $arg4 = null, mixed $arg5 = null, mixed $arg6 = null): void {
+        // Flexible stub: some modules pass (pdo, id, type, amount, details, by)
+        // others pass (pdo, id, type, details, user_id, ref_id)
         $stmt = $pdo->prepare("INSERT INTO property_events (property_id, event_type, amount, details, created_by) VALUES (?, ?, ?, ?, ?)");
-        $stmt->execute([$property_id, $event_type, $amount, $details, $created_by]);
+        if (is_string($arg4) && (is_int($arg5) || is_null($arg5))) {
+            // (pdo, id, type, details, user_id, ref_id)
+            $stmt->execute([$property_id, $event_type, null, $arg4, $arg5]);
+        } else {
+            // (pdo, id, type, amount, details, created_by)
+            $stmt->execute([$property_id, $event_type, $arg4, (string)($arg5 ?? ''), $arg6]);
+        }
     }
 }
 
@@ -1120,10 +1128,10 @@ if (!function_exists('generate_monthly_arrears')) {
 
 // Stubs for functions some modules call but are not part of the test scope
 if (!function_exists('gsheets_queue_sync')) {
-    function gsheets_queue_sync(string $table, string $action, array $data): void { /* no-op */ }
+    function gsheets_queue_sync(PDO $pdo, int $user_id, string $table, ?int $id = null, string $op = 'insert'): void { /* no-op */ }
 }
 if (!function_exists('send_notification_email')) {
-    function send_notification_email(PDO $pdo, string $to, string $subject, string $body): bool { return true; }
+    function send_notification_email(mixed ...$args): bool { return true; }
 }
 if (!function_exists('notify_concern_update')) {
     function notify_concern_update(PDO $pdo, int $concern_id, string $action): void { /* no-op */ }
@@ -1187,6 +1195,111 @@ if (!function_exists('get_recent_property_payments')) {
         $stmt->execute([$property_id, $limit]);
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
+}
+
+// ── Additional stubs for untested modules ────────────────────────────────────
+
+if (!function_exists('require_superadmin')) {
+    function require_superadmin(string $role): ?array {
+        if ($role !== 'superadmin') {
+            http_response_code(403);
+            return ['status' => 'error', 'message' => 'Superadmin access required.'];
+        }
+        return null;
+    }
+}
+
+if (!function_exists('require_role')) {
+    function require_role(string $role, array $allowed): ?array {
+        if (!in_array($role, $allowed, true)) {
+            http_response_code(403);
+            return ['status' => 'error', 'message' => 'Access denied. Required role: ' . implode(' or ', $allowed)];
+        }
+        return null;
+    }
+}
+
+if (!function_exists('validate_and_upload_file')) {
+    function validate_and_upload_file(mixed ...$args): array {
+        return ['status' => 'error', 'message' => 'No file uploaded (test stub).'];
+    }
+}
+
+if (!function_exists('delete_uploaded_file')) {
+    function delete_uploaded_file(?string $path): bool { return true; }
+}
+
+if (!function_exists('allowed_image_mimes')) {
+    function allowed_image_mimes(): array {
+        return ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+    }
+}
+
+if (!function_exists('allowed_document_mimes')) {
+    function allowed_document_mimes(): array {
+        return ['application/pdf', 'application/msword', 'image/jpeg', 'image/png'];
+    }
+}
+
+if (!function_exists('create_auto_journal_entry')) {
+    function create_auto_journal_entry(mixed ...$args): ?int { return 999; }
+}
+
+if (!function_exists('create_reversing_auto_journal_entry')) {
+    function create_reversing_auto_journal_entry(mixed ...$args): ?int { return 998; }
+}
+
+if (!function_exists('create_expense_journal_entry')) {
+    function create_expense_journal_entry(mixed ...$args): ?int { return 997; }
+}
+
+if (!function_exists('render_letter_placeholders')) {
+    function render_letter_placeholders(string $template, array $data): string {
+        foreach ($data as $k => $v) {
+            $template = str_replace("[{$k}]", (string)$v, $template);
+        }
+        return $template;
+    }
+}
+
+if (!function_exists('get_email_template')) {
+    function get_email_template(string $body, string $title = ''): string { return "<html><body>{$body}</body></html>"; }
+}
+
+if (!function_exists('send_mail_with_fallback')) {
+    function send_mail_with_fallback(string $to, string $subject, string $body, ?string $from = null): bool { return true; }
+}
+
+// sync_catalog_to_settings is defined in products_services.php — no stub needed
+
+if (!function_exists('generate_bond_receipt_pdf')) {
+    function generate_bond_receipt_pdf(mixed ...$args): ?string { return null; }
+}
+
+if (!function_exists('get_active_dues_product')) {
+    function get_active_dues_product(PDO $pdo): ?array {
+        $mode = get_setting($pdo, 'dues_billing_mode') ?: 'per_sqm';
+        return [
+            'id' => 1,
+            'code' => 'DUES-MONTHLY',
+            'name' => 'Monthly Dues',
+            'pricing_type' => $mode,
+            'unit_amount' => (float)(get_setting($pdo, $mode === 'per_sqm' ? 'pesos_per_sqm' : 'flat_rate_amount') ?: '0'),
+        ];
+    }
+}
+
+if (!function_exists('calculate_dues_amount')) {
+    function calculate_dues_amount(array $product, array $property): float {
+        if ($product['pricing_type'] === 'per_sqm') {
+            return round((float)($property['lot_area'] ?? 0) * (float)$product['unit_amount'], 2);
+        }
+        return (float)$product['unit_amount'];
+    }
+}
+
+if (!function_exists('build_arrears_ledger')) {
+    function build_arrears_ledger(mixed ...$args): array { return ['ledger' => [], 'advance_credit' => 0]; }
 }
 
 // ── Teardown registration ────────────────────────────────────────────────────

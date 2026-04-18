@@ -7,11 +7,13 @@ declare(strict_types=1);
  *   handle_saas_get_subscription     — Current subscription + billing info
  *   handle_saas_get_invoices         — Invoice history with pagination
  *   handle_saas_get_payments         — Payment history with pagination
- *   handle_saas_get_payment_methods  — Saved payment methods
+ *   handle_saas_get_payment_methods  — Saved payment methods (incl. lock status)
+ *   handle_saas_remove_payment_method — Remove an unlocked payment method
+ *   handle_saas_set_default_payment_method — Set default payment method
  *   handle_saas_change_plan          — Upgrade/downgrade plan
  *   handle_saas_change_billing_cycle — Switch monthly/quarterly/annual
  *   handle_saas_cancel_subscription  — Cancel (end-of-period)
- *   handle_saas_create_checkout      — Create PayMongo checkout session
+ *   handle_saas_create_checkout      — Create PayMongo checkout (payment required)
  *   handle_saas_get_refund_estimate  — Calculate prorated refund amount
  *   handle_saas_request_refund       — Process refund via PayMongo
  *   handle_saas_webhook              — PayMongo webhook receiver
@@ -203,7 +205,8 @@ function get_actual_property_count(PDO $pdo, int $tenant_id): int {
             if (!$tenant) continue;
 
             $slug = $tenant['slug'];
-            $tenant_db = "hoaph_{$slug}";
+            $db_slug = preg_replace('/[^a-z0-9]/', '_', $slug);
+            $tenant_db = "hoaph_{$db_slug}";
 
             if (!preg_match('/^hoaph_[a-z0-9_]+$/', $tenant_db)) continue;
 
@@ -475,7 +478,8 @@ function get_linked_hoas(PDO $pdo, int $tenant_id): array {
         // Enrich with property counts
         foreach ($hoas as &$hoa) {
             $tid = (int) $hoa['id'];
-            $db = "hoaph_{$hoa['slug']}";
+            $db_s = preg_replace('/[^a-z0-9]/', '_', $hoa['slug']);
+            $db = "hoaph_{$db_s}";
             $hoa['property_count'] = 0;
             if (preg_match('/^hoaph_[a-z0-9_]+$/', $db)) {
                 try {
@@ -674,7 +678,7 @@ function handle_saas_get_payments(PDO $pdo, int $tenant_id, array $data): array 
  */
 function handle_saas_get_payment_methods(PDO $pdo, int $tenant_id): array {
     $stmt = $pdo->prepare(
-        'SELECT id, type, label, last4, brand, exp_month, exp_year, is_default, created_at
+        'SELECT id, type, label, last4, brand, exp_month, exp_year, is_default, is_locked, created_at
          FROM saas_payment_methods
          WHERE tenant_id = ?
          ORDER BY is_default DESC, created_at DESC'
@@ -686,6 +690,102 @@ function handle_saas_get_payment_methods(PDO $pdo, int $tenant_id): array {
         'status' => 'success',
         'data'   => ['payment_methods' => $methods],
     ];
+}
+
+/**
+ * Remove a saved payment method.
+ * Cannot remove locked methods (tied to active subscription) or the sole default.
+ *
+ * @param PDO   $pdo
+ * @param int   $tenant_id
+ * @param array $data {payment_method_id: int}
+ * @return array{status: string, message?: string}
+ */
+function handle_saas_remove_payment_method(PDO $pdo, int $tenant_id, array $data): array {
+    $pm_id = (int) ($data['payment_method_id'] ?? 0);
+    if ($pm_id <= 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid payment method ID.'];
+    }
+
+    $stmt = $pdo->prepare(
+        'SELECT id, is_locked, is_default FROM saas_payment_methods WHERE id = ? AND tenant_id = ?'
+    );
+    $stmt->execute([$pm_id, $tenant_id]);
+    $method = $stmt->fetch();
+
+    if (!$method) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Payment method not found.'];
+    }
+
+    if ((int) $method['is_locked'] === 1) {
+        http_response_code(409);
+        return ['status' => 'error', 'message' => 'Cannot remove a payment method tied to an active subscription.'];
+    }
+
+    try {
+        $pdo->beginTransaction();
+
+        $pdo->prepare('DELETE FROM saas_payment_methods WHERE id = ? AND tenant_id = ?')
+            ->execute([$pm_id, $tenant_id]);
+
+        // If we removed the default, promote the most recent remaining one
+        if ((int) $method['is_default'] === 1) {
+            $pdo->prepare(
+                'UPDATE saas_payment_methods SET is_default = 1
+                 WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1'
+            )->execute([$tenant_id]);
+        }
+
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        $pdo->rollBack();
+        error_log('SaaS remove_payment_method failed: ' . $e->getMessage());
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Failed to remove payment method.'];
+    }
+
+    return ['status' => 'success', 'message' => 'Payment method removed.'];
+}
+
+/**
+ * Set a payment method as the default for future billing.
+ *
+ * @param PDO   $pdo
+ * @param int   $tenant_id
+ * @param array $data {payment_method_id: int}
+ * @return array{status: string, message?: string}
+ */
+function handle_saas_set_default_payment_method(PDO $pdo, int $tenant_id, array $data): array {
+    $pm_id = (int) ($data['payment_method_id'] ?? 0);
+    if ($pm_id <= 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid payment method ID.'];
+    }
+
+    $stmt = $pdo->prepare('SELECT id FROM saas_payment_methods WHERE id = ? AND tenant_id = ?');
+    $stmt->execute([$pm_id, $tenant_id]);
+    if (!$stmt->fetch()) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Payment method not found.'];
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $pdo->prepare('UPDATE saas_payment_methods SET is_default = 0 WHERE tenant_id = ?')
+            ->execute([$tenant_id]);
+        $pdo->prepare('UPDATE saas_payment_methods SET is_default = 1, updated_at = NOW() WHERE id = ? AND tenant_id = ?')
+            ->execute([$pm_id, $tenant_id]);
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        $pdo->rollBack();
+        error_log('SaaS set_default_payment_method failed: ' . $e->getMessage());
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Failed to update default payment method.'];
+    }
+
+    return ['status' => 'success', 'message' => 'Default payment method updated.'];
 }
 
 /**
@@ -769,8 +869,9 @@ function handle_saas_change_plan(PDO $pdo, int $tenant_id, array $data): array {
     if ($t_row && $t_row['db_name']) {
         try {
             $tenant_cfg = '/etc/hoaph-saas/tenants/' . $t_row['db_name'] . '.php';
-            if (file_exists($tenant_cfg)) {
-                $cfg = require $tenant_cfg;
+            $real_cfg = realpath($tenant_cfg);
+            if ($real_cfg !== false && str_starts_with($real_cfg, '/etc/hoaph-saas/tenants/')) {
+                $cfg = require $real_cfg;
                 $t_pdo = new PDO(
                     sprintf('mysql:host=%s;dbname=%s;charset=%s',
                         $cfg['db_host'] ?? 'localhost',
@@ -997,89 +1098,38 @@ function handle_saas_create_checkout(PDO $pdo, int $tenant_id, array $data): arr
             $property_count = 1; // Minimum for calculation
         }
 
-        // Create a TRIALING subscription (14-day trial + 15-day setup grace)
-        // No invoice created yet, no payment charged
-        $now        = date('Y-m-d H:i:s');
-        $trial_end = date('Y-m-d H:i:s', strtotime('+' . SAAS_TRIAL_DAYS . ' days'));
-        $setup_end = date('Y-m-d H:i:s', strtotime($trial_end . ' +' . SAAS_SETUP_GRACE_DAYS . ' days'));
+        // Create subscription — stays trialing until payment is confirmed via webhook
+        $now = date('Y-m-d H:i:s');
+        $period_end_str = calculate_period_end($now, $new_cycle);
+        $billing_amount = calculate_billing_amount($new_plan, $property_count, $new_cycle);
 
         $pdo->prepare(
             'INSERT INTO saas_subscriptions
              (tenant_id, plan, billing_cycle, status, amount, currency,
-              trial_ends_at, current_period_start, current_period_end, property_count)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+              current_period_start, current_period_end, property_count)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )->execute([
-            $tenant_id, $new_plan, $new_cycle, 'trialing', '0.00', 'PHP',
-            $trial_end, $trial_end, $setup_end, $property_count,
+            $tenant_id, $new_plan, $new_cycle, 'trialing', $billing_amount, 'PHP',
+            $now, $period_end_str, $property_count,
         ]);
 
         // Update tenant plan to match
         $pdo->prepare('UPDATE saas_tenants SET plan = ?, updated_at = NOW() WHERE id = ?')
             ->execute([$new_plan, $tenant_id]);
 
-        // Return success — trial started, no payment required yet
-        return [
-            'status'  => 'success',
-            'message' => 'Your ' . SAAS_PLANS[$new_plan]['label'] . ' trial has started. You get '
-                . SAAS_TRIAL_DAYS . ' trial days + ' . SAAS_SETUP_GRACE_DAYS
-                . ' setup grace days before billing starts.',
-            'data'    => [
-                'subscription_id' => (int) $pdo->lastInsertId(),
-                'plan'            => $new_plan,
-                'billing_cycle'   => $new_cycle,
-                'status'          => 'trialing',
-                'trial_ends_at'   => $trial_end,
-                'setup_grace_ends_at' => $setup_end,
-                'property_count'  => $property_count,
-            ],
+        // Populate $sub so the checkout code below can reference it
+        $sub = [
+            'id'              => (int) $pdo->lastInsertId(),
+            'plan'            => $new_plan,
+            'billing_cycle'   => $new_cycle,
+            'status'          => 'trialing',
+            'amount'          => $billing_amount,
+            'property_count'  => $property_count,
+            'current_period_end' => $period_end_str,
         ];
-    }
 
-    // During trial + setup grace window, do not charge yet.
-    if ($sub['status'] === 'trialing') {
-        $trial_end = $sub['trial_ends_at'] ?? date('Y-m-d H:i:s', strtotime('+' . SAAS_TRIAL_DAYS . ' days'));
-        $setup_end = resolve_setup_grace_end($trial_end, $sub['current_period_end'] ?? null);
-        $now = new \DateTime();
-        $trial_date = new \DateTime($trial_end);
-        $setup_date = new \DateTime((string) $setup_end);
-
-        if ($now < $trial_date) {
-            $trial_days_left = max(0, (int) $now->diff($trial_date)->days);
-            $grace_days_left = max(0, (int) $trial_date->diff($setup_date)->days);
-            return [
-                'status'  => 'success',
-                'message' => "Trial active: {$trial_days_left} trial day" . ($trial_days_left !== 1 ? 's' : '')
-                    . " left, then {$grace_days_left} setup grace day"
-                    . ($grace_days_left !== 1 ? 's' : '') . ".",
-                'data'    => [
-                    'subscription_id' => (int) $sub['id'],
-                    'plan'            => $sub['plan'],
-                    'status'          => 'trialing',
-                    'trial_ends_at'   => $trial_end,
-                    'setup_grace_ends_at' => $setup_end,
-                    'days_remaining'  => max(0, (int) $now->diff($setup_date)->days),
-                ],
-            ];
-        }
-
-        if ($now < $setup_date) {
-            $setup_days_left = max(0, (int) $now->diff($setup_date)->days);
-            return [
-                'status'  => 'success',
-                'message' => "Setup grace active: {$setup_days_left} day"
-                    . ($setup_days_left !== 1 ? 's' : '') . ' left before billing starts.',
-                'data'    => [
-                    'subscription_id' => (int) $sub['id'],
-                    'plan'            => $sub['plan'],
-                    'status'          => 'trialing',
-                    'trial_ends_at'   => $trial_end,
-                    'setup_grace_ends_at' => $setup_end,
-                    'days_remaining'  => $setup_days_left,
-                ],
-            ];
-        }
-
-        // Free window completed, continue below and create invoice.
+        // Fall through to create invoice and redirect to PayMongo checkout.
+        // Subscription only activates after successful payment (webhook).
     }
 
     // Get or create invoice
@@ -1475,7 +1525,7 @@ function process_payment_success(PDO $pdo, array $resource): array {
         // Activate subscription if trialing or past_due
         $stmt = $pdo->prepare(
             'SELECT id, status, plan, billing_cycle
-             FROM saas_subscriptions WHERE tenant_id = ? ORDER BY id DESC LIMIT 1'
+             FROM saas_subscriptions WHERE tenant_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE'
         );
         $stmt->execute([$tenant_id]);
         $sub = $stmt->fetch();
@@ -1491,9 +1541,96 @@ function process_payment_success(PDO $pdo, array $resource): array {
             )->execute(['active', $now, $period_end, $sub['id']]);
         }
 
+        // ── Save card details from checkout session ──────────────────────
+        if ($method === 'card') {
+            $payments_arr = $resource['attributes']['payments'] ?? [];
+            $first_pay    = $payments_arr[0] ?? [];
+            $source       = $first_pay['attributes']['source'] ?? [];
+
+            $card_last4 = $source['last4'] ?? null;
+            $card_brand = $source['brand'] ?? null;
+            $card_exp_m = isset($source['exp_month']) ? (int) $source['exp_month'] : null;
+            $card_exp_y = isset($source['exp_year'])  ? (int) $source['exp_year']  : null;
+
+            // PayMongo may nest card details inside a 'details' key
+            if ($card_last4 === null && isset($source['details'])) {
+                $details    = $source['details'];
+                $card_last4 = $details['last4'] ?? null;
+                $card_brand = $details['brand'] ?? $card_brand;
+                $card_exp_m = isset($details['exp_month']) ? (int) $details['exp_month'] : $card_exp_m;
+                $card_exp_y = isset($details['exp_year'])  ? (int) $details['exp_year']  : $card_exp_y;
+            }
+
+            if ($card_last4 !== null) {
+                // Check for duplicate card (webhook retries / multiple events for same payment)
+                $dup_stmt = $pdo->prepare(
+                    'SELECT id FROM saas_payment_methods
+                     WHERE tenant_id = ? AND last4 = ? AND brand <=> ? AND type = ?
+                     LIMIT 1'
+                );
+                $dup_stmt->execute([$tenant_id, $card_last4, $card_brand, 'card']);
+                $existing = $dup_stmt->fetch();
+
+                if ($existing) {
+                    // Card already saved — ensure it's default + locked
+                    $pm_id = (int) $existing['id'];
+                    $pdo->prepare('UPDATE saas_payment_methods SET is_default = 0 WHERE tenant_id = ?')
+                        ->execute([$tenant_id]);
+                    $pdo->prepare(
+                        'UPDATE saas_payment_methods SET is_default = 1, is_locked = 1, updated_at = NOW() WHERE id = ?'
+                    )->execute([$pm_id]);
+                } else {
+                    // Clear existing default
+                    $pdo->prepare('UPDATE saas_payment_methods SET is_default = 0 WHERE tenant_id = ?')
+                        ->execute([$tenant_id]);
+
+                    $label = ucfirst($card_brand ?? 'Card') . ' ending ' . $card_last4;
+                    $gateway_method_ref = $source['id'] ?? ($first_pay['id'] ?? null);
+
+                    $pdo->prepare(
+                        'INSERT INTO saas_payment_methods
+                         (tenant_id, type, label, last4, brand, exp_month, exp_year,
+                          is_default, is_locked, gateway_method_id)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, ?)'
+                    )->execute([
+                        $tenant_id, 'card', $label, $card_last4, $card_brand,
+                        $card_exp_m, $card_exp_y, $gateway_method_ref,
+                    ]);
+
+                    $pm_id = (int) $pdo->lastInsertId();
+                }
+
+                // Link payment method to subscription
+                if ($sub) {
+                    $pdo->prepare(
+                        'UPDATE saas_subscriptions SET payment_method_id = ?, updated_at = NOW() WHERE id = ?'
+                    )->execute([$pm_id, $sub['id']]);
+                }
+            }
+        }
+
         // Ensure tenant is active
         $pdo->prepare("UPDATE saas_tenants SET status = 'active', updated_at = NOW() WHERE id = ?")
             ->execute([$tenant_id]);
+
+        // Extend trial by +15 days on first payment (subscription was trialing → active)
+        if ($sub && $sub['status'] === 'trialing') {
+            $pdo->prepare(
+                'UPDATE saas_tenants
+                 SET trial_ends_at = DATE_ADD(GREATEST(COALESCE(trial_ends_at, NOW()), NOW()), INTERVAL 15 DAY),
+                     updated_at = NOW()
+                 WHERE id = ?'
+            )->execute([$tenant_id]);
+
+            // Clear subscription cache so tenant resolver picks up new state
+            $slug_stmt = $pdo->prepare('SELECT slug FROM saas_tenants WHERE id = ? LIMIT 1');
+            $slug_stmt->execute([$tenant_id]);
+            $slug = $slug_stmt->fetchColumn();
+            if ($slug) {
+                $db_slug = str_replace('-', '_', $slug);
+                @unlink('/tmp/hoaph_sub_' . $db_slug . '.json');
+            }
+        }
 
         $pdo->commit();
     } catch (\Throwable $e) {

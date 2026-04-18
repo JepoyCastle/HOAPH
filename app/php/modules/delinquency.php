@@ -149,7 +149,7 @@ function handle_get_property_standing_history(PDO $pdo, array $data, int $user_i
     // Get all arrears billing dates
     $arr_stmt = $pdo->prepare(
         "SELECT DISTINCT CONCAT(year, '-', LPAD(month, 2, '0'), '-01') AS event_date
-         FROM arrears WHERE property_id = ? AND status != 'voided' ORDER BY year, month"
+         FROM arrears WHERE property_id = ? AND status != 'voided' ORDER BY event_date"
     );
     $arr_stmt->execute([$property_id]);
     $arrears_dates = $arr_stmt->fetchAll(PDO::FETCH_COLUMN);
@@ -190,15 +190,17 @@ function handle_get_property_standing_history(PDO $pdo, array $data, int $user_i
 
         $standing = (string)($row['standing'] ?? 'good_standing');
         $unpaid_months = (int)($row['unpaid_months'] ?? 0);
-        $balance = (float)($row['balance'] ?? 0);
+        $total_arrears = (float)($row['total_arrears'] ?? 0);
 
         // Only record when standing changes
         if ($standing !== $last_standing) {
             $history[] = [
-                'date'          => $date,
-                'standing'      => $standing,
-                'unpaid_months' => $unpaid_months,
-                'balance'       => max(0, $balance),
+                'snapshot_date'       => $date,
+                'standing'            => $standing,
+                'unpaid_months'       => $unpaid_months,
+                'total_arrears'       => max(0, $total_arrears),
+                'membership_fee_paid' => (int)($row['membership_fee_paid'] ?? 1),
+                'has_payment_terms'   => (int)($row['has_payment_terms'] ?? 0),
             ];
             $last_standing = $standing;
         }
@@ -206,7 +208,7 @@ function handle_get_property_standing_history(PDO $pdo, array $data, int $user_i
 
     // Append current standing
     $today = date('Y-m-d');
-    if (empty($history) || end($history)['date'] !== $today) {
+    if (empty($history) || end($history)['snapshot_date'] !== $today) {
         $snapshot = calculate_standing_as_of($pdo, $today);
         $row = null;
         foreach ($snapshot as $candidate) {
@@ -217,14 +219,16 @@ function handle_get_property_standing_history(PDO $pdo, array $data, int $user_i
         }
 
         $cu = (int)($row['unpaid_months'] ?? 0);
-        $cb = max(0, (float)($row['balance'] ?? 0));
+        $ca = max(0, (float)($row['total_arrears'] ?? 0));
         $current_standing = (string)($row['standing'] ?? 'good_standing');
         if ($current_standing !== $last_standing) {
             $history[] = [
-                'date'          => $today,
-                'standing'      => $current_standing,
-                'unpaid_months' => $cu,
-                'balance'       => $cb,
+                'snapshot_date'       => $today,
+                'standing'            => $current_standing,
+                'unpaid_months'       => $cu,
+                'total_arrears'       => $ca,
+                'membership_fee_paid' => (int)($row['membership_fee_paid'] ?? 1),
+                'has_payment_terms'   => (int)($row['has_payment_terms'] ?? 0),
             ];
         }
     }

@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<ruleset name="HOA-PSR12">
+    <description>PSR-12 with project-specific adjustments for La Belle HOA</description>
+
+    <!-- Apply PSR-12 standard -->
+    <rule ref="PSR12"/>
+
+    <!-- Paths to check -->
+    <file>app/php</file>
+    <file>php</file>
+    <file>saas/php</file>
+
+    <!-- Paths to exclude -->
+    <exclude-pattern>vendor/*</exclude-pattern>
+    <exclude-pattern>node_modules/*</exclude-pattern>
+    <exclude-pattern>temp/*</exclude-pattern>
+    <exclude-pattern>tests/*</exclude-pattern>
+    <exclude-pattern>demo/*</exclude-pattern>
+    <exclude-pattern>dist/*</exclude-pattern>
+
+    <!-- Line length: 120 hard limit (matches php-coding-standards.instructions.md) -->
+    <rule ref="Generic.Files.LineLength">
+        <properties>
+            <property name="lineLimit" value="120"/>
+            <property name="absoluteLineLimit" value="150"/>
+        </properties>
+    </rule>
+
+    <!-- Allow file-level docblock positioning flexibility (our files start with declare) -->
+    <rule ref="PSR12.Files.FileHeader.SpacingAfterBlock">
+        <severity>0</severity>
+    </rule>
+    <rule ref="PSR12.Files.FileHeader.IncorrectOrder">
+        <severity>0</severity>
+    </rule>
+
+    <!-- Report configuration -->
+    <arg name="colors"/>
+    <arg value="sp"/>
+    <arg name="extensions" value="php"/>
+</ruleset>

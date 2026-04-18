@@ -10,6 +10,9 @@
     <link href="resources/js/bootstrap.min.css" rel="stylesheet">
     <link href="resources/js/bootstrap-icons.css" rel="stylesheet">
     
+    <!-- Design Token System (load first — defines all CSS custom properties) -->
+    <link href="css/tokens.css" rel="stylesheet">
+
     <!-- Application Stylesheet -->
     <link href="css/style.css" rel="stylesheet">
     
@@ -20,12 +23,15 @@
     <script src="https://cdn.jsdelivr.net/npm/tinymce@5.10.9/tinymce.min.js" referrerpolicy="origin"></script>
 </head>
 <body>
+    <!-- Skip Navigation -->
+    <a href="#app-container" class="visually-hidden-focusable">Skip to content</a>
+
     <!-- Main Application Container -->
-    <div id="app-container"></div>
+    <div id="app-container" role="main"></div>
     
     <!-- Loading Indicator -->
     <div class="page-loader d-none">
-        <div class="spinner-border" role="status"></div>
+        <div class="spinner-border" role="status" aria-label="Loading"></div>
     </div>
     
     <!-- Modal Container -->
@@ -72,7 +78,7 @@
     <script src="js/ai_analysis.js"></script>
 
     <!-- Application JavaScript (must come last) -->
-    <script src="js/app.js"></script>
+    <script src="js/app.js?v=20260417d"></script>
     
     <!-- New Features JavaScript -->
     <script src="js/new_features.js"></script>
@@ -101,6 +107,13 @@
 
     <!-- Setup Wizard Module -->
     <script src="js/modules/setup_wizard.js"></script>
+
+    <!-- Phase 2 Feature Modules -->
+    <script src="js/modules/dhsud_reports.js"></script>
+    <script src="js/modules/gate_passes.js"></script>
+    <script src="js/modules/facility_calendar.js"></script>
+    <script src="js/modules/maintenance_dashboard.js"></script>
+    <script src="js/modules/property_services.js"></script>
 
     <!-- Admin Tools: Module Management, Backup & Export, Portal Editor -->
     <script src="js/admin_tools.js"></script>

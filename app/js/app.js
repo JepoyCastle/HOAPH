@@ -1,4 +1,4 @@
-﻿
+
         const App = {
             apiBaseUrl: 'php/api.php', 
             user: null, 
@@ -85,10 +85,10 @@
                     if (e.key === 'Escape') {
                         this.closeGlobalSearch();
                     }
-                    // Ctrl+Shift+N = New Payment (if has access)
+                    // Ctrl+Shift+N = New Payment (if has access and module enabled)
                     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'N') {
                         e.preventDefault();
-                        if (this.hasAccess('pos')) window.location.hash = '#/pos';
+                        if (this.hasAccess('pos') && this.isModuleEnabled('payments')) window.location.hash = '#/pos';
                     }
                     // Ctrl+Shift+H = Go Home/Dashboard
                     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'H') {
@@ -224,6 +224,7 @@
                         return this.api(action, payload, method, showLoader, _retryCount + 1);
                     }
                     console.error('API Error:', error); 
+                    this._lastApiError = error.message;
                     this.showErrorModal(error.message);
                     return null; 
                 } 
@@ -270,7 +271,8 @@
                         'financial_reports',
                         'module_management', 'backup_export', 'portal_editor',
                         'construction_permits', 'construction_permits_edit', 'construction_permits_delete', 'construction_approve',
-                        'audit_center'
+                        'audit_center',
+                        'gate_log', 'gate_pass_edit', 'dhsud_reports', 'dhsud_reports_edit', 'facilities', 'facility_calendar'
                     ], 
                     admin: [
                         'dashboard', 'profile',
@@ -309,7 +311,8 @@
                         'financial_reports',
                         'dues_matrix',
                         'construction_permits', 'construction_permits_edit', 'construction_permits_delete', 'construction_approve',
-                        'audit_center'
+                        'audit_center',
+                        'gate_log', 'gate_pass_edit', 'dhsud_reports', 'dhsud_reports_edit', 'facilities', 'facility_calendar'
                     ], 
                     auditor: ['dashboard', 'profile', 'reports', 'audit_log', 'audit_center', 'budget', 'payments', 'expenses', 'maintenance', 'collection-tracking', 'weekly_reports', 'dues_matrix', 'invoices', 'chart_of_accounts', 'journal_entries', 'fund_transfers', 'transaction_history', 'financial_reports', 'construction_permits'], 
                     cashier: ['dashboard', 'pos', 'profile', 'stickers', 'payments', 'payment_proofs', 'collection-tracking'], 
@@ -356,6 +359,37 @@
                 const role = this.user?.role;
                 if (role) return this.getRoleTemplate(role).includes(page);
                 return ['dashboard', 'profile'].includes(page); 
+            },
+
+            // Module flag check — returns false if the module is explicitly disabled
+            // Always-visible modules (dashboard, settings, users, etc.) are never disabled
+            isModuleEnabled(modulePath) {
+                const alwaysOn = ['dashboard','properties','owners','payments',
+                    'products_services','dues_matrix','weekly_reports',
+                    'delinquency_history','guard_accounts','portal_users',
+                    'letter_templates','module_management','backup_export',
+                    'portal_editor','lookup_manager','feature_roadmap',
+                    // Non-toggleable system routes
+                    'settings','users','audit_log','profile','reports','documents',
+                    'setup_wizard','property','property-arrears','tenants',
+                    'discount_rules','budget_variance','reconciliation','audit_reports'];
+                if (alwaysOn.includes(modulePath)) return true;
+                // pos routes through payments
+                const flagKey = modulePath === 'pos' ? 'module_payments_enabled' : 'module_' + modulePath + '_enabled';
+                return this.settings?.[flagKey] !== '0';
+            },
+
+            renderModuleDisabled(container, modulePath) {
+                const label = modulePath.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+                container.innerHTML = `
+                    <div class="d-flex flex-column align-items-center justify-content-center" style="min-height:60vh">
+                        <i class="bi bi-toggle-off" style="font-size:4rem;color:var(--warning, #ffc107);opacity:0.7"></i>
+                        <h3 class="mt-3 mb-2">Module Disabled</h3>
+                        <p class="text-muted mb-4"><strong>${this.sanitizeHTML(label)}</strong> has been disabled by your administrator.</p>
+                        <button class="btn btn-primary" onclick="window.location.hash='#dashboard'">
+                            <i class="bi bi-house-door me-1"></i> Go to Dashboard
+                        </button>
+                    </div>`;
             },
 
             renderAccessDenied(container) {
@@ -525,7 +559,7 @@
                                             Upgrade to unlock the full accounting suite, guard portal, expense management, and 20+ more modules.
                                         </p>
                                         <div class="d-flex justify-content-center gap-3">
-                                            <a href="${this.sanitizeHTML(this.settings?.saas_portal_url || 'https://hoaph.site')}/#billing" target="_blank" class="btn btn-primary">
+                                            <a href="${this.sanitizeHTML(this.settings?.saas_portal_url || 'https://hoaph.site')}/#billing" target="_blank" rel="noopener" class="btn btn-primary">
                                                 <i class="bi bi-arrow-up-circle me-1"></i>Upgrade Now
                                             </a>
                                             <a href="#/dashboard" class="btn btn-outline-secondary">
@@ -537,6 +571,14 @@
                             </div>
                         </div>
                     </div>`;
+                    this.updateActiveNav();
+                    this.updateBreadcrumb(path, id);
+                    return;
+                }
+
+                // ── Module-flag route gating ───────────────────────────────
+                if (!this.isModuleEnabled(path)) {
+                    this.renderModuleDisabled(mainContent, path);
                     this.updateActiveNav();
                     this.updateBreadcrumb(path, id);
                     return;
@@ -571,6 +613,7 @@
                     case 'refunds': await this.renderRefundsPage(mainContent); break;
                     case 'invoices': await this.renderInvoicesPage(mainContent); break;
                     case 'products_services': await this.renderProductsServicesPage(mainContent); break;
+                    case 'property_services': await this.renderPropertyServicesPage(mainContent); break;
                     case 'discount_rules': await this.renderDiscountRulesPage(mainContent); break;
                     case 'dues_matrix': await this.renderDuesMatrixPage(mainContent); break;
                     case 'profile': await this.renderProfilePage(mainContent); break;
@@ -583,6 +626,9 @@
                     case 'concerns': await this.renderConcernsPage(mainContent); break;
                     case 'property-arrears': if(id) await this.renderPropertyArrearsPage(mainContent, id); break;
                     case 'bookings': await this.renderBookingsPage(mainContent); break;
+                    case 'gate_passes': await this.renderGatePassPage(mainContent); break;
+                    case 'facilities': await this.renderFacilityManagementPage(mainContent); break;
+                    case 'dhsud_reports': await this.renderDhsudReportsPage(mainContent); break;
                     case 'audit_log': await this.renderAuditLogPage(mainContent); break;
                     case 'delinquency_history': await this.renderDelinquencyHistoryPage(mainContent); break;
                     case 'maintenance': await this.renderMaintenancePage(mainContent); break;
@@ -610,7 +656,7 @@
                     return `<div class="text-center py-5">
                         <i class="bi bi-file-earmark-pdf" style="font-size:3rem;color:#dc3545"></i>
                         <p class="mt-3 mb-2 text-muted">PDF preview is not supported on this device.</p>
-                        <a href="${url}" target="_blank" class="btn btn-primary btn-lg"><i class="bi bi-box-arrow-up-right me-2"></i>Open PDF</a>
+                        <a href="${url}" target="_blank" rel="noopener" class="btn btn-primary btn-lg"><i class="bi bi-box-arrow-up-right me-2"></i>Open PDF</a>
                     </div>`;
                 }
                 return `<iframe src="${url}" style="width:100%; height:70vh; border:0;"></iframe>`;
@@ -628,7 +674,7 @@
                     body: this._pdfViewerBody(pdfUrl),
                     footer: `<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
                              <button type="button" class="btn btn-success" id="send-soa-email-btn" data-id="${propertyId}" data-block="${this.sanitizeHTML(block)}" data-lot="${this.sanitizeHTML(lot)}" ${!email ? 'disabled title="No email on file"' : ''}>Send Email</button>
-                             <a href="${this.apiBaseUrl}?action=generate_soa_pdf&id=${propertyId}&download=true" class="btn btn-primary" target="_blank">Print / Download</a>`
+                             <a href="${this.apiBaseUrl}?action=generate_soa_pdf&id=${propertyId}&download=true" class="btn btn-primary" target="_blank" rel="noopener">Print / Download</a>`
                 });
             },
 			
@@ -644,7 +690,7 @@
                     body: this._pdfViewerBody(pdfUrl),
                     footer: `<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
                              <button type="button" class="btn btn-success" id="send-delinquent-email-btn" data-id="${propertyId}" data-block="${this.sanitizeHTML(block)}" data-lot="${this.sanitizeHTML(lot)}" ${!email ? 'disabled title="No email on file"' : ''}>Send Email</button>
-                             <a href="${this.apiBaseUrl}?action=generate_delinquent_letter_pdf&id=${propertyId}&download=true" class="btn btn-primary" target="_blank">Print / Download</a>`
+                             <a href="${this.apiBaseUrl}?action=generate_delinquent_letter_pdf&id=${propertyId}&download=true" class="btn btn-primary" target="_blank" rel="noopener">Print / Download</a>`
                 });
             },
 
@@ -684,6 +730,7 @@
                         { path: 'refunds', icon: 'arrow-return-left', text: 'Bond Refunds' },
                         { path: 'invoices', icon: 'receipt', text: 'Invoices' },
                         { path: 'products_services', icon: 'tags', text: 'Products & Services' },
+                        { path: 'property_services', icon: 'link-45deg', text: 'Property Services' },
                         { path: 'discount_rules', icon: 'percent', text: 'Discounts' },
                         { path: 'dues_matrix', icon: 'grid-3x3', text: 'Dues Matrix' }
                     ],
@@ -704,24 +751,29 @@
                         { path: 'inventory', icon: 'box-seam', text: 'Inventory'},
                         { path: 'rentals', icon: 'cart-check', text: 'Rentals'},
                         { path: 'bookings', icon: 'calendar-check', text: 'Facility Booking' },
-                        { path: 'maintenance', icon: 'tools', text: 'Maintenance Requests' }
+                        { path: 'facilities', icon: 'buildings', text: 'Facility Management' },
+                        { path: 'maintenance', icon: 'tools', text: 'Maintenance Requests' },
+                        { path: 'gate_passes', icon: 'qr-code', text: 'Gate Passes' }
                     ],
                     'Audit & Compliance': [
-                        { path: 'delinquency_history', icon: 'clock-history', text: 'Delinquency History' }
+                        { path: 'delinquency_history', icon: 'clock-history', text: 'Delinquency History' },
+                        { path: 'dhsud_reports', icon: 'file-earmark-bar-graph', text: 'DHSUD Reports' }
                     ],
                     'Administration': [
+                        { path: 'lookup_manager', icon: 'ui-checks-grid', text: 'Lookup Manager' },
                         { path: 'guard_accounts', icon: 'shield-lock', text: 'Guard Portal' },
                         { path: 'portal_users', icon: 'people', text: 'Portal Users' },
                         { path: 'letter_templates', icon: 'envelope-paper', text: 'Letter Templates' },
                         { path: 'module_management', icon: 'toggles', text: 'Module Management' },
                         { path: 'backup_export', icon: 'cloud-download', text: 'Backup & Export' },
-                        { path: 'portal_editor', icon: 'palette', text: 'Portal Editor' }
+                        { path: 'portal_editor', icon: 'palette', text: 'Portal Editor' },
+                        { path: 'feature_roadmap', icon: 'map', text: 'Feature Roadmap' }
                     ]
                 };
 
                 let sidebarHtml = '';
                 // Paths that should never be hidden by module toggles
-                const alwaysVisible = ['dashboard','settings','users','audit_log','delinquency_history','guard_accounts','portal_users','letter_templates','module_management','backup_export','portal_editor','profile','reports','documents','weekly_reports'];
+                const alwaysVisible = ['dashboard','properties','owners','payments','products_services','property_services','dues_matrix','settings','users','audit_log','delinquency_history','guard_accounts','portal_users','letter_templates','module_management','backup_export','portal_editor','feature_roadmap','lookup_manager','profile','reports','documents','weekly_reports'];
 
                 // ── Plan-based feature gating ──────────────────────────────────
                 // Modules that require Professional plan (or higher/trial).
@@ -734,6 +786,7 @@
                     'inventory', 'rentals', 'bookings', 'maintenance',
                     'stickers', 'property_transfer', 'letter_templates',
                     'delinquency_history', 'audit_log',
+                    'gate_passes', 'facilities', 'dhsud_reports',
                 ];
                 const currentPlan = this.settings?.saas_plan || 'professional';
                 const isStarterPlan = currentPlan === 'standard';
@@ -1063,16 +1116,17 @@
 
                     ${isFinancial ? `
                     <!-- Unified Analytics Card -->
+                    ${this.isModuleEnabled('payments') || this.isModuleEnabled('expenses') ? `
                     <div class="analytics-panel ${localStorage.getItem('dashboard_charts_hidden') === '1' ? 'collapsed' : ''}" id="dashboard-analytics-panel">
                     <div class="card shadow-sm border-0 mb-3">
                         <div class="card-header py-2 d-flex justify-content-between align-items-center">
                             <strong><i class="bi bi-bar-chart-line me-1"></i>Analytics</strong>
                             <div class="d-flex gap-2 align-items-center">
                                 <select id="dashboard-chart-selector" class="form-select form-select-sm" style="width:auto">
-                                    <option value="trend">Collections vs Expenses</option>
-                                    <option value="daily">Daily Collections</option>
-                                    <option value="standing">Payment Standing</option>
-                                    <option value="expense">Expense Breakdown</option>
+                                    ${this.isModuleEnabled('payments') && this.isModuleEnabled('expenses') ? `<option value="trend">Collections vs Expenses</option>` : ''}
+                                    ${this.isModuleEnabled('payments') ? `<option value="daily">Daily Collections</option>` : ''}
+                                    ${this.isModuleEnabled('payments') ? `<option value="standing">Payment Standing</option>` : ''}
+                                    ${this.isModuleEnabled('expenses') ? `<option value="expense">Expense Breakdown</option>` : ''}
                                 </select>
                                 <button class="btn btn-sm btn-outline-secondary analytics-toggle-btn ${localStorage.getItem('dashboard_charts_hidden') === '1' ? 'collapsed' : ''}" id="dashboard-charts-toggle" type="button" title="Toggle chart visibility">
                                     <i class="bi bi-chevron-up"></i>
@@ -1084,9 +1138,10 @@
                         </div>
                     </div>
                     </div><!-- /analytics-panel -->
+                    ` : ''}
 
                     <!-- Overdue Management Panel -->
-                    <div class="row g-3 mb-3">
+                    ${this.isModuleEnabled('payments') ? `<div class="row g-3 mb-3">
                         <div class="col-lg-8">
                             <div class="card shadow-sm border-0 h-100">
                                 <div class="card-header py-2 d-flex justify-content-between align-items-center">
@@ -1098,7 +1153,7 @@
                                 </div>
                                 <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
                                     <table class="table table-sm table-hover mb-0">
-                                        <thead class="table-light"><tr><th class="ps-3">Property</th><th>Owner</th><th class="text-center">Months</th><th class="text-end pe-3">Balance</th></tr></thead>
+                                        <thead class="table-light"><tr><th scope="col" class="ps-3">Property</th><th scope="col">Owner</th><th scope="col" class="text-center">Months</th><th scope="col" class="text-end pe-3">Balance</th></tr></thead>
                                         <tbody id="overdue-table-body"><tr><td colspan="4" class="text-center text-muted py-3"><div class="spinner-border spinner-border-sm"></div> Loading...</td></tr></tbody>
                                     </table>
                                 </div>
@@ -1110,12 +1165,12 @@
                                 <div class="card-body p-3" id="billing-cron-status"><div class="text-center text-muted py-3"><div class="spinner-border spinner-border-sm"></div></div></div>
                             </div>
                         </div>
-                    </div>
+                    </div>` : ''}
                     ` : ''}
 
                     <!-- Bottom Row: Recent Payments + Collection Rate + Activity -->
                     <div class="row g-3 mb-3">
-                        ${isFinancial ? `
+                        ${isFinancial && this.isModuleEnabled('payments') ? `
                         <div class="col-lg-5">
                             <div class="card shadow-sm border-0 h-100">
                                 <div class="card-header py-2 d-flex justify-content-between align-items-center">
@@ -1136,7 +1191,7 @@
                             </div>
                         </div>
                         ` : ''}
-                        <div class="col-lg-${isFinancial ? '4' : '12'}">
+                        <div class="col-lg-${isFinancial && this.isModuleEnabled('payments') ? '4' : '12'}">
                             <div class="card shadow-sm border-0 h-100">
                                 <div class="card-header py-2"><strong><i class="bi bi-megaphone me-1"></i>Announcements</strong></div>
                                 <div class="list-group list-group-flush" id="dashboard-announcements" style="max-height:320px;overflow-y:auto;"></div>
@@ -1222,17 +1277,19 @@
                 let kpis = [];
 
                 if (isFinancial) {
-                    kpis.push({ label: 'Collections', value: this.formatCurrency(d.total_monthly_collection), trend: trendBadge(d.total_monthly_collection, d.prev_monthly_collection), color: 'success', icon: 'bi-cash-coin', sub: `${d.payments_count} transactions` });
-                    kpis.push({ label: 'Expenses', value: this.formatCurrency(d.total_monthly_expenses), trend: trendBadge(d.total_monthly_expenses, d.prev_monthly_expenses), color: 'danger', icon: 'bi-receipt', sub: `${d.expenses_count} records` });
-                    kpis.push({ label: 'Net Income', value: this.formatCurrency(netIncome), color: netIncome >= 0 ? 'primary' : 'danger', icon: netIncome >= 0 ? 'bi-graph-up-arrow' : 'bi-graph-down-arrow', sub: netIncome >= 0 ? 'Surplus' : 'Deficit' });
-                    kpis.push({ label: 'Total Delinquency', value: this.formatCurrency(d.total_delinquents), color: 'warning', icon: 'bi-exclamation-triangle', sub: `${d.delinquent_properties_count} properties` });
-                    if (isCurrent) {
+                    if (this.isModuleEnabled('payments')) kpis.push({ label: 'Collections', value: this.formatCurrency(d.total_monthly_collection), trend: trendBadge(d.total_monthly_collection, d.prev_monthly_collection), color: 'success', icon: 'bi-cash-coin', sub: `${d.payments_count} transactions` });
+                    if (this.isModuleEnabled('expenses')) kpis.push({ label: 'Expenses', value: this.formatCurrency(d.total_monthly_expenses), trend: trendBadge(d.total_monthly_expenses, d.prev_monthly_expenses), color: 'danger', icon: 'bi-receipt', sub: `${d.expenses_count} records` });
+                    if (this.isModuleEnabled('payments') && this.isModuleEnabled('expenses')) kpis.push({ label: 'Net Income', value: this.formatCurrency(netIncome), color: netIncome >= 0 ? 'primary' : 'danger', icon: netIncome >= 0 ? 'bi-graph-up-arrow' : 'bi-graph-down-arrow', sub: netIncome >= 0 ? 'Surplus' : 'Deficit' });
+                    if (this.isModuleEnabled('payments')) kpis.push({ label: 'Total Delinquency', value: this.formatCurrency(d.total_delinquents), color: 'warning', icon: 'bi-exclamation-triangle', sub: `${d.delinquent_properties_count} properties` });
+                    if (isCurrent && this.isModuleEnabled('payments')) {
                         kpis.push({ label: 'Today\'s Collections', value: this.formatCurrency(d.total_today_collection), color: 'info', icon: 'bi-calendar-check', sub: new Date().toLocaleDateString() });
                     }
                     kpis.push({ label: 'Occupied', value: `${d.occupied_properties} / ${d.total_properties}`, color: 'secondary', icon: 'bi-houses', sub: `${d.billable_properties} billable` });
                 } else if (role === 'cashier') {
-                    if (isCurrent) kpis.push({ label: 'Today\'s Collections', value: this.formatCurrency(d.total_today_collection), color: 'info', icon: 'bi-calendar-check', sub: new Date().toLocaleDateString() });
-                    kpis.push({ label: 'Monthly Collections', value: this.formatCurrency(d.total_monthly_collection), color: 'success', icon: 'bi-cash-coin', sub: `${d.payments_count} transactions` });
+                    if (this.isModuleEnabled('payments')) {
+                        if (isCurrent) kpis.push({ label: 'Today\'s Collections', value: this.formatCurrency(d.total_today_collection), color: 'info', icon: 'bi-calendar-check', sub: new Date().toLocaleDateString() });
+                        kpis.push({ label: 'Monthly Collections', value: this.formatCurrency(d.total_monthly_collection), color: 'success', icon: 'bi-cash-coin', sub: `${d.payments_count} transactions` });
+                    }
                 } else {
                     kpis.push({ label: 'Occupied', value: `${d.occupied_properties} / ${d.total_properties}`, color: 'secondary', icon: 'bi-houses', sub: `${d.billable_properties} billable` });
                     if (isCurrent) kpis.push({ label: 'Today\'s Collections', value: this.formatCurrency(d.total_today_collection), color: 'info', icon: 'bi-calendar-check', sub: new Date().toLocaleDateString() });
@@ -1675,7 +1732,7 @@
                 actionColumnRenderer: o => { let b = ''; if (this.hasAccess('owners_edit')) b += `<button class="btn btn-sm btn-outline-primary edit-btn me-1" title="Edit"><i class="bi bi-pencil"></i></button>`; if (this.hasAccess('owners_delete')) b += `<button class="btn btn-sm btn-outline-danger delete-btn" title="Delete"><i class="bi bi-trash"></i></button>`; return b || '<span class="text-muted small">View only</span>'; }, 
                 modalRenderer: async () => { 
                     if (document.getElementById('owners-modal')) return;
-                    document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="owners-modal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="owners-modal-title">Owner Details</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><form id="owners-form"><div class="modal-body"><input type="hidden" name="id"><div class="mb-3"><label class="form-label">First Name</label><input type="text" class="form-control" name="first_name" required></div><div class="mb-3"><label class="form-label">Last Name</label><input type="text" class="form-control" name="last_name" required></div><div class="mb-3"><label class="form-label">Email</label><input type="email" class="form-control" name="email"></div><div class="mb-3"><label class="form-label">Phone</label><input type="tel" class="form-control" name="phone"></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save</button></div></form></div></div></div>`; 
+                    document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="owners-modal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="owners-modal-title">Owner Details</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><form id="owners-form"><div class="modal-body"><input type="hidden" name="id"><div class="mb-3"><label class="form-label">First Name</label><input type="text" class="form-control" name="first_name" required></div><div class="mb-3"><label class="form-label">Last Name</label><input type="text" class="form-control" name="last_name" required></div><div class="mb-3"><label class="form-label">Email</label><input type="email" class="form-control" name="email"></div><div class="mb-3"><label class="form-label">Phone</label><input type="tel" class="form-control" name="phone"></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save</button></div></form></div></div></div>`; 
                 }, 
                 formSubmitHandler: this.handleSaveOwner.bind(this) 
             });
@@ -1932,10 +1989,10 @@
                         <table class="table table-sm table-hover perm-table mb-0">
                             <thead class="sticky-top">
                                 <tr>
-                                    <th style="width:52%">Module</th>
-                                    <th class="text-center" style="width:16%">Access</th>
-                                    <th class="text-center" style="width:16%">Edit</th>
-                                    <th class="text-center" style="width:16%">Delete</th>
+                                    <th scope="col" style="width:52%">Module</th>
+                                    <th scope="col" class="text-center" style="width:16%">Access</th>
+                                    <th scope="col" class="text-center" style="width:16%">Edit</th>
+                                    <th scope="col" class="text-center" style="width:16%">Delete</th>
                                 </tr>
                             </thead>
                             <tbody>${permTableRows}</tbody>
@@ -2361,7 +2418,7 @@
                     <h6><i class="bi bi-clock-history me-1"></i>Recent Login History</h6>
                     <div class="table-responsive" style="max-height:200px; overflow-y:auto;">
                         <table class="table table-sm table-hover mb-0">
-                            <thead><tr><th>Time</th><th>IP</th><th>Status</th></tr></thead>
+                            <thead><tr><th scope="col">Time</th><th scope="col">IP</th><th scope="col">Status</th></tr></thead>
                             <tbody>${loginHistoryRows}</tbody>
                         </table>
                     </div>
@@ -2417,7 +2474,7 @@
     await this.renderGenericCRUD(container.querySelector('#generic-crud-container'), { type: 'inventory', state: this.inventoryState, title: '', addButton: false, columnConfig: columnConfig,enableBulkEdit: true, enableBulkDelete: true, overviewHandler: (id) => this.showInventoryOverviewModal(id), exportConfig: { filename: 'inventory_export.csv', columns: [
         { key: 'serial_number', header: 'Serial #' }, { key: 'equipment_name', header: 'Name' }, { key: 'quantity', header: 'Qty' }, { key: 'location', header: 'Location' },
         { key: 'assigned_to', header: 'Assigned To' }, { key: 'status', header: 'Status' }, { key: 'purchase_price', header: 'Price' }
-    ]}, actionColumnRenderer: actionColumnRenderer, modalRenderer: async () => { document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="inventory-modal" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="inventory-modal-title">Equipment Details</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><form id="inventory-form"><div class="modal-body"><input type="hidden" name="id"><div class="row g-3"><div class="col-md-6"><label class="form-label">Equipment Name</label><input type="text" class="form-control" name="equipment_name" required></div><div class="col-md-3"><label class="form-label">Serial / Control #</label><input type="text" class="form-control" name="serial_number" placeholder="Optional"></div><div class="col-md-3"><label class="form-label">Quantity</label><input type="number" class="form-control" name="quantity" min="1" value="1" required></div><div class="col-12"><label class="form-label">Description</label><textarea class="form-control" name="description"></textarea></div><div class="col-md-6"><label class="form-label">Acquisition Date</label><input type="date" class="form-control" name="acquisition_date"></div><div class="col-md-6"><label class="form-label">Purchase Price (Total)</label><input type="text" class="form-control format-number" name="purchase_price"></div><div class="col-md-6"><label class="form-label">Vendor</label><input type="text" class="form-control" name="vendor"></div><div class="col-md-6"><label class="form-label">Location</label><input type="text" class="form-control" name="location"></div><div class="col-md-6"><label class="form-label">Permanently Assigned To</label><input type="text" class="form-control" name="assigned_to"></div><div class="col-md-6"><label class="form-label">Warranty Expiration</label><input type="date" class="form-control" name="warranty_expiration_date"></div><div class="col-md-6"><label class="form-label">Status</label><select class="form-select" name="status">${App.buildLookupOptionsHTML('inventory_status')}</select></div><div class="col-md-6 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" name="is_rentable" id="is_rentable"><label class="form-check-label" for="is_rentable">This item can be rented</label></div></div><div class="col-12"><label class="form-label">Notes</label><textarea class="form-control" name="notes"></textarea></div></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save</button></div></form></div></div></div>`; }, formSubmitHandler: this.handleSaveInventory.bind(this), summaryRenderer: (data) => window.HOAInsights?.inventory(data) || '' });
+    ]}, actionColumnRenderer: actionColumnRenderer, modalRenderer: async () => { document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="inventory-modal" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="inventory-modal-title">Equipment Details</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><form id="inventory-form"><div class="modal-body"><input type="hidden" name="id"><div class="row g-3"><div class="col-md-6"><label class="form-label">Equipment Name</label><input type="text" class="form-control" name="equipment_name" required></div><div class="col-md-3"><label class="form-label">Serial / Control #</label><input type="text" class="form-control" name="serial_number" placeholder="Optional"></div><div class="col-md-3"><label class="form-label">Quantity</label><input type="number" class="form-control" name="quantity" min="1" value="1" required></div><div class="col-12"><label class="form-label">Description</label><textarea class="form-control" name="description"></textarea></div><div class="col-md-6"><label class="form-label">Acquisition Date</label><input type="date" class="form-control" name="acquisition_date"></div><div class="col-md-6"><label class="form-label">Purchase Price (Total)</label><input type="text" class="form-control format-number" name="purchase_price"></div><div class="col-md-6"><label class="form-label">Vendor</label><input type="text" class="form-control" name="vendor"></div><div class="col-md-6"><label class="form-label">Location</label><input type="text" class="form-control" name="location"></div><div class="col-md-6"><label class="form-label">Permanently Assigned To</label><input type="text" class="form-control" name="assigned_to"></div><div class="col-md-6"><label class="form-label">Warranty Expiration</label><input type="date" class="form-control" name="warranty_expiration_date"></div><div class="col-md-6"><label class="form-label">Status</label><select class="form-select" name="status">${App.buildLookupOptionsHTML('inventory_status')}</select></div><div class="col-md-6 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" name="is_rentable" id="is_rentable"><label class="form-check-label" for="is_rentable">This item can be rented</label></div></div><div class="col-12"><label class="form-label">Notes</label><textarea class="form-control" name="notes"></textarea></div></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save</button></div></form></div></div></div>`; }, formSubmitHandler: this.handleSaveInventory.bind(this), summaryRenderer: (data) => window.HOAInsights?.inventory(data) || '' });
     container.querySelector('.add-btn').addEventListener('click', () => { const form = document.getElementById('inventory-form'); if (form) { form.reset(); form.querySelector('input[name="id"]').value = ''; form.querySelector('input[name="quantity"]').value = '1'; document.getElementById('inventory-modal-title').textContent = 'Add Equipment'; new bootstrap.Modal(document.getElementById('inventory-modal')).show(); } });
 },
             
@@ -2511,7 +2568,7 @@
                                 </div>
                                 <div class="table-responsive" style="max-height:350px;overflow-y:auto;">
                                     <table class="table table-sm table-hover mb-0">
-                                        <thead class="table-light sticky-top"><tr><th>Date</th><th>Equipment</th><th>Rented By</th><th>Action</th></tr></thead>
+                                        <thead class="table-light sticky-top"><tr><th scope="col">Date</th><th scope="col">Equipment</th><th scope="col">Rented By</th><th scope="col">Action</th></tr></thead>
                                         <tbody>${activeRentalRows}</tbody>
                                     </table>
                                 </div>
@@ -2522,7 +2579,7 @@
                         <div class="card-header py-2"><strong><i class="bi bi-clock-history me-1"></i>Rental History</strong></div>
                         <div class="table-responsive" style="max-height:400px;overflow-y:auto;">
                             <table class="table table-sm table-hover mb-0">
-                                <thead class="table-light sticky-top"><tr><th>Rent Date</th><th>Return Date</th><th>Equipment</th><th>Rented By</th></tr></thead>
+                                <thead class="table-light sticky-top"><tr><th scope="col">Rent Date</th><th scope="col">Return Date</th><th scope="col">Equipment</th><th scope="col">Rented By</th></tr></thead>
                                 <tbody>${historyRows}</tbody>
                             </table>
                         </div>
@@ -2571,7 +2628,7 @@
                         <!-- Left: Steps 1 ? 2 ? 3 stacked -->
                         <div class="col-lg-5">
                             <div class="card border-0 shadow-sm" id="step1-card">
-                                <div class="card-header bg-primary bg-opacity-10 py-2 d-flex justify-content-between align-items-center" id="step1-header" style="cursor:pointer">
+                                <div class="card-header py-2 d-flex justify-content-between align-items-center" id="step1-header" style="cursor:pointer;background:var(--bg-subtle)">
                                     <h6 class="mb-0"><i class="bi bi-house-door me-2"></i>Step 1: Select Property</h6>
                                     <i class="bi bi-chevron-up small" id="step1-chevron"></i>
                                 </div>
@@ -2586,7 +2643,7 @@
                                 <div class="card-body py-2 px-3" id="step1-summary" style="display:none">
                                     <div class="d-flex justify-content-between align-items-center">
                                         <span class="fw-semibold small" id="step1-summary-text"></span>
-                                        <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" id="step1-change-btn" style="font-size:0.7rem"><i class="bi bi-arrow-repeat me-1"></i>Change</button>
+                                        <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" id="step1-change-btn" style="font-size:0.7rem"><i class="bi bi-arrow-repeat me-1"></i>Change</button>
                                     </div>
                                 </div>
                             </div>
@@ -2691,7 +2748,7 @@
                     <div class="row g-3">
                         <div class="col-lg-5">
                             <div class="card border-0 shadow-sm" id="step1-card">
-                                <div class="card-header bg-primary bg-opacity-10 py-2 d-flex justify-content-between align-items-center" id="step1-header" style="cursor:pointer">
+                                <div class="card-header py-2 d-flex justify-content-between align-items-center" id="step1-header" style="cursor:pointer;background:var(--bg-subtle)">
                                     <h6 class="mb-0"><i class="bi bi-house-door me-2"></i>Step 1: Select Property</h6>
                                     <i class="bi bi-chevron-up small" id="step1-chevron"></i>
                                 </div>
@@ -2705,7 +2762,7 @@
                                 <div class="card-body py-2 px-3" id="step1-summary" style="display:none">
                                     <div class="d-flex justify-content-between align-items-center">
                                         <span class="fw-semibold small" id="step1-summary-text"></span>
-                                        <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" id="step1-change-btn" style="font-size:0.7rem"><i class="bi bi-arrow-repeat me-1"></i>Change</button>
+                                        <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" id="step1-change-btn" style="font-size:0.7rem"><i class="bi bi-arrow-repeat me-1"></i>Change</button>
                                     </div>
                                 </div>
                             </div>
@@ -2824,7 +2881,8 @@
                     pay_membership: form.querySelector('#pay-membership-checkbox')?.checked || false,
                     bond_type: form.querySelector('input[name="bond_type"]:checked')?.value || null,
                     advance_months_to_pay: parseInt(form.querySelector('#advance-months')?.value, 10) || 0,
-                    car_sticker_type: form.querySelector('input[name="car_sticker_type"]:checked')?.value || null
+                    car_sticker_type: form.querySelector('input[name="car_sticker_type"]:checked')?.value || null,
+                    service_product_id: form.querySelector('#pos-service-product-id')?.value || null
                 };
                 
                 this.showPaymentSummaryModal(payload);
@@ -2835,7 +2893,7 @@
 				const propertyName = propertySelect.options[propertySelect.selectedIndex].text;
 
 				// Determine which receipt types are needed
-				const needsOR = payload.pay_dues || payload.pay_membership || !!payload.car_sticker_type;
+				const needsOR = payload.pay_dues || payload.pay_membership || !!payload.car_sticker_type || !!payload.service_product_id;
 				const needsAR = !!payload.bond_type;
 
 				let breakdownHtml = '';
@@ -2862,6 +2920,12 @@
 					if (stickerRadio) {
 						const stickerLabel = payload.car_sticker_type === '4wheel' ? '4-Wheel Vehicle Sticker' : '2/3-Wheel Vehicle Sticker';
 						breakdownHtml += `<tr><td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>${stickerLabel}</td><td class="text-end">${this.formatCurrency(stickerRadio.dataset.cost)}</td></tr>`;
+					}
+				}
+				if (payload.service_product_id) {
+					const svcBtn = document.querySelector(`.pos-service-btn[data-product-id="${payload.service_product_id}"]`);
+					if (svcBtn) {
+						breakdownHtml += `<tr><td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>${this.sanitizeHTML(svcBtn.dataset.productName)}</td><td class="text-end">${this.formatCurrency(svcBtn.dataset.productPrice)}</td></tr>`;
 					}
 				}
 
@@ -2920,8 +2984,8 @@
 									<table class="table table-sm mb-0">
 										<thead class="table-light">
 											<tr>
-												<th class="py-2" style="font-size:0.68rem;text-transform:uppercase;letter-spacing:.06em">Description</th>
-												<th class="py-2 text-end" style="font-size:0.68rem;text-transform:uppercase;letter-spacing:.06em">Amount</th>
+												<th scope="col" class="py-2" style="font-size:0.68rem;text-transform:uppercase;letter-spacing:.06em">Description</th>
+												<th scope="col" class="py-2 text-end" style="font-size:0.68rem;text-transform:uppercase;letter-spacing:.06em">Amount</th>
 											</tr>
 										</thead>
 										<tbody style="font-size:0.9rem">${breakdownHtml}</tbody>
@@ -3037,7 +3101,20 @@
 					confirmBtn.disabled = true;
 					confirmBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Processing...';
 
-					const result = await this.api('process_payment', payload, 'POST');
+					let result;
+					if (payload.service_product_id) {
+						result = await this.api('process_service_payment', {
+							property_id: payload.property_id,
+							product_id: payload.service_product_id,
+							or_number: payload.or_number,
+							payment_method: payload.payment_method,
+							payment_date: payload.payment_date,
+							reference_number: payload.reference_number || '',
+							send_email: payload.send_email
+						}, 'POST');
+					} else {
+						result = await this.api('process_payment', payload, 'POST');
+					}
 					
 					if (result && result.status === 'success') {
 						modal.hide();
@@ -3047,7 +3124,14 @@
 						if (npModal) { const bsNp = bootstrap.Modal.getInstance(npModal); if (bsNp) bsNp.hide(); else npModal.remove(); }
 
 						// Car sticker payment → show registration modal instead of receipt
-						if (payload.car_sticker_type) {
+						if (payload.service_product_id) {
+							this.showNotification('Service payment processed!', 'success');
+							if (result.payment_id) {
+								setTimeout(() => this.showPaymentReceiptModal(result.payment_id, false, true), 600);
+							} else {
+								this.router();
+							}
+						} else if (payload.car_sticker_type) {
 							this.showNotification('Car sticker payment recorded!', 'success');
 							setTimeout(() => this.showCarStickerRegistrationModal(payload.property_id, payload.car_sticker_type), 500);
 						} else if (result.bond_payment_id && result.dues_payment_id) {
@@ -3124,14 +3208,14 @@
 							<div class="modal-content">
 								<div class="modal-header ${headerBg}">
 									<h5 class="modal-title">${title}</h5>
-									<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+									<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 								</div>
 								<div class="modal-body">
 									<iframe src="${this.apiBaseUrl}?action=${action}&payment_id=${paymentId}" width="100%" height="500px" frameborder="0"></iframe>
 								</div>
 								<div class="modal-footer">
 									<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-									<a href="${this.apiBaseUrl}?action=${action}&payment_id=${paymentId}" target="_blank" class="btn btn-primary"><i class="bi bi-printer me-2"></i>Print / Download</a>
+									<a href="${this.apiBaseUrl}?action=${action}&payment_id=${paymentId}" target="_blank" rel="noopener" class="btn btn-primary"><i class="bi bi-printer me-2"></i>Print / Download</a>
 								</div>
 							</div>
 						</div>
@@ -3416,7 +3500,7 @@
 							<small class="text-muted">${periodLabel} \u2022 ${payments.length} payments</small>
 						</div>
 						<div class="d-flex flex-wrap gap-2 align-items-center">
-							<a href="resources/billing-payments-guide.html#payments" target="_blank" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
+							<a href="resources/billing-payments-guide.html#payments" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
 							${this.hasAccess('pos') ? '<button class="btn btn-success fw-bold shadow-sm" id="new-payment-btn" style="font-size:.95rem;padding:.5rem 1.2rem"><i class="bi bi-plus-circle me-1"></i>New Payment</button>' : ''}
 							<select id="payment-month-filter" class="form-select form-select-sm" style="width:130px">${monthOptions}</select>
 							<select id="payment-year-filter" class="form-select form-select-sm" style="width:90px">${yearOptions}</select>
@@ -3529,15 +3613,15 @@
 								<table class="table table-sm table-hover align-middle mb-0">
 									<thead class="table-light sticky-top">
 										<tr>
-											<th style="cursor:pointer;user-select:none" class="pay-sort-col" data-col="payment_date" title="Sort by date">Date ${sortIcon('payment_date')}</th>
-											<th style="cursor:pointer;user-select:none" class="pay-sort-col" data-col="or_number" title="Sort by receipt number">Receipt # ${sortIcon('or_number')}</th>
-											<th style="cursor:pointer;user-select:none" class="pay-sort-col" data-col="property" title="Sort by block/lot">Property & Owner ${sortIcon('property')}</th>
-											<th style="cursor:pointer;user-select:none" class="pay-sort-col col-hide-lg" data-col="payment_type" title="Sort by type">Type ${sortIcon('payment_type')}</th>
-											<th style="cursor:pointer;user-select:none" class="pay-sort-col col-hide-lg" data-col="payment_method" title="Sort by method">Method ${sortIcon('payment_method')}</th>
-											<th class="text-end pay-sort-col" style="cursor:pointer;user-select:none" data-col="amount" title="Sort by amount">Amount ${sortIcon('amount')}</th>
-											<th class="text-center pay-sort-col col-hide-xl" style="cursor:pointer;user-select:none" data-col="reconciliation" title="Sort by reconciliation status">Reconciliation ${sortIcon('reconciliation')}</th>
-											<th style="cursor:pointer;user-select:none" class="pay-sort-col col-hide-xxl" data-col="cashier" title="Sort by cashier">Cashier ${sortIcon('cashier')}</th>
-											<th class="text-end" style="width:100px">Actions</th>
+											<th scope="col" style="cursor:pointer;user-select:none" class="pay-sort-col" data-col="payment_date" title="Sort by date">Date ${sortIcon('payment_date')}</th>
+											<th scope="col" style="cursor:pointer;user-select:none" class="pay-sort-col" data-col="or_number" title="Sort by receipt number">Receipt # ${sortIcon('or_number')}</th>
+											<th scope="col" style="cursor:pointer;user-select:none" class="pay-sort-col" data-col="property" title="Sort by block/lot">Property & Owner ${sortIcon('property')}</th>
+											<th scope="col" style="cursor:pointer;user-select:none" class="pay-sort-col col-hide-lg" data-col="payment_type" title="Sort by type">Type ${sortIcon('payment_type')}</th>
+											<th scope="col" style="cursor:pointer;user-select:none" class="pay-sort-col col-hide-lg" data-col="payment_method" title="Sort by method">Method ${sortIcon('payment_method')}</th>
+											<th scope="col" class="text-end pay-sort-col" style="cursor:pointer;user-select:none" data-col="amount" title="Sort by amount">Amount ${sortIcon('amount')}</th>
+											<th scope="col" class="text-center pay-sort-col col-hide-xl" style="cursor:pointer;user-select:none" data-col="reconciliation" title="Sort by reconciliation status">Reconciliation ${sortIcon('reconciliation')}</th>
+											<th scope="col" style="cursor:pointer;user-select:none" class="pay-sort-col col-hide-xxl" data-col="cashier" title="Sort by cashier">Cashier ${sortIcon('cashier')}</th>
+											<th scope="col" class="text-end" style="width:100px">Actions</th>
 										</tr>
 									</thead>
 									<tbody id="payments-items-tbody">${buildPaymentRows()}</tbody>
@@ -3692,7 +3776,7 @@
 									<h5 class="modal-title mb-0"><i class="bi bi-receipt me-2"></i>Payment Details</h5>
 									<small class="text-muted">${rType} #${p.or_number || '\u2014'}</small>
 								</div>
-								<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+								<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 							</div>
 							<div class="modal-body">
 								<div class="row g-3 mb-3">
@@ -3780,7 +3864,7 @@
 									<h5 class="modal-title mb-0"><i class="bi bi-house-door me-2"></i>${blockLot}</h5>
 									<small class="text-muted">${ownerName}</small>
 								</div>
-								<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+								<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 							</div>
 							<div class="modal-body">
 								<!-- Status Strip -->
@@ -3835,17 +3919,17 @@
 
 								<!-- Payment History, Arrears, Payment Terms, Tenant, Vehicles Tabs -->
 								<ul class="nav nav-tabs nav-fill" role="tablist" style="font-size:0.8rem">
-									<li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#prov-tab-payments" role="tab"><i class="bi bi-receipt me-1"></i>Payments</a></li>
-									<li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#prov-tab-arrears" role="tab"><i class="bi bi-journal-text me-1"></i>Arrears</a></li>
+									${this.isModuleEnabled('payments') ? `<li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#prov-tab-payments" role="tab"><i class="bi bi-receipt me-1"></i>Payments</a></li>` : ''}
+									<li class="nav-item"><a class="nav-link${this.isModuleEnabled('payments') ? '' : ' active'}" data-bs-toggle="tab" href="#prov-tab-arrears" role="tab"><i class="bi bi-journal-text me-1"></i>Arrears</a></li>
 									<li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#prov-tab-terms" role="tab"><i class="bi bi-calendar-check me-1"></i>Terms</a></li>
 									<li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#prov-tab-tenant" role="tab"><i class="bi bi-person-vcard me-1"></i>Tenant</a></li>
 									<li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#prov-tab-vehicles" role="tab"><i class="bi bi-car-front me-1"></i>Vehicles</a></li>
 								</ul>
 								<div class="tab-content border border-top-0 rounded-bottom">
-									<div class="tab-pane fade show active p-2" id="prov-tab-payments" role="tabpanel">
+									${this.isModuleEnabled('payments') ? `<div class="tab-pane fade show active p-2" id="prov-tab-payments" role="tabpanel">
 										<div class="text-center py-3" id="prov-payments-loading"><span class="spinner-border spinner-border-sm me-2"></span>Loading...</div>
-									</div>
-									<div class="tab-pane fade p-2" id="prov-tab-arrears" role="tabpanel">
+									</div>` : ''}
+									<div class="tab-pane fade${this.isModuleEnabled('payments') ? '' : ' show active'} p-2" id="prov-tab-arrears" role="tabpanel">
 										<div class="text-center py-3" id="prov-arrears-loading"><span class="spinner-border spinner-border-sm me-2"></span>Loading...</div>
 									</div>
 									<div class="tab-pane fade p-2" id="prov-tab-terms" role="tabpanel">
@@ -3863,7 +3947,7 @@
 								<button class="btn btn-info btn-sm" id="prov-view-btn"><i class="bi bi-eye me-1"></i>View Property</button>
 								<div>
 									${canEdit ? `<button class="btn btn-primary btn-sm me-1" id="prov-edit-btn"><i class="bi bi-pencil me-1"></i>Edit</button>` : ''}
-									${this.hasAccess('pos') ? `<button class="btn btn-outline-success btn-sm" id="prov-pos-btn"><i class="bi bi-credit-card me-1"></i>Record Payment</button>` : ''}
+									${this.hasAccess('pos') && this.isModuleEnabled('payments') ? `<button class="btn btn-outline-success btn-sm" id="prov-pos-btn"><i class="bi bi-credit-card me-1"></i>Record Payment</button>` : ''}
 								</div>
 							</div>
 						</div>
@@ -3894,7 +3978,7 @@
 							return `<tr><td>${pay.payment_date}</td><td>${this.formatStatus(pay.payment_type)}</td><td><span class="badge ${rBadge} me-1" style="font-size:0.6rem">${rType}</span>${pay.or_number || '\u2014'}</td><td class="text-end">${this.formatCurrency(pay.amount)}</td></tr>`;
 						}).join('');
 						paymentsPane.innerHTML = payments.length
-							? `<div class="table-responsive" style="max-height:250px;overflow-y:auto"><table class="table table-sm table-hover mb-0"><thead><tr><th>Date</th><th>Type</th><th>Receipt #</th><th class="text-end">Amount</th></tr></thead><tbody>${payRows}</tbody></table></div>`
+							? `<div class="table-responsive" style="max-height:250px;overflow-y:auto"><table class="table table-sm table-hover mb-0"><thead><tr><th scope="col">Date</th><th scope="col">Type</th><th scope="col">Receipt #</th><th scope="col" class="text-end">Amount</th></tr></thead><tbody>${payRows}</tbody></table></div>`
 							: '<div class="text-center text-muted py-3">No payments found.</div>';
 					}
 
@@ -3910,7 +3994,7 @@
 								return `<tr><td>${a.period_label}${typeBadge}</td><td class="text-end">${this.formatCurrency(a.amount)}</td><td class="text-end">${this.formatCurrency(a.amount_paid)}</td><td class="text-end">${this.formatCurrency(a.remaining_balance)}</td><td><span class="badge bg-${sc}">${sl}</span></td></tr>`;
 							}).join('');
 						arrearsPane.innerHTML = arrears.length
-							? `<div class="table-responsive" style="max-height:250px;overflow-y:auto"><table class="table table-sm table-hover mb-0"><thead><tr><th>Period</th><th class="text-end">Billed</th><th class="text-end">Paid</th><th class="text-end">Balance</th><th>Status</th></tr></thead><tbody>${arrRows}</tbody></table></div>`
+							? `<div class="table-responsive" style="max-height:250px;overflow-y:auto"><table class="table table-sm table-hover mb-0"><thead><tr><th scope="col">Period</th><th scope="col" class="text-end">Billed</th><th scope="col" class="text-end">Paid</th><th scope="col" class="text-end">Balance</th><th scope="col">Status</th></tr></thead><tbody>${arrRows}</tbody></table></div>`
 							: '<div class="text-center text-muted py-3">No arrears history.</div>';
 					}
 
@@ -3937,7 +4021,7 @@
 						termsPane.innerHTML = `
 							${canManageTerms ? `<div class="mb-2 text-end"><button class="btn btn-sm btn-primary" id="prov-add-term-btn"><i class="bi bi-plus-circle me-1"></i>Add Payment Term</button></div>` : ''}
 							${terms.length ? `<div class="table-responsive" style="max-height:250px;overflow-y:auto"><table class="table table-sm table-hover mb-0">
-								<thead><tr><th>Status</th><th>Type</th><th>Start</th><th>End</th><th class="text-end">Amount/Period</th><th class="text-end" style="width:90px">Actions</th></tr></thead>
+								<thead><tr><th scope="col">Status</th><th scope="col">Type</th><th scope="col">Start</th><th scope="col">End</th><th scope="col" class="text-end">Amount/Period</th><th scope="col" class="text-end" style="width:90px">Actions</th></tr></thead>
 								<tbody>${termRows}</tbody></table></div>`
 							: '<div class="text-center text-muted py-3"><i class="bi bi-calendar-x fs-4 d-block mb-1"></i>No payment terms configured.</div>'}`;
 						// Wire add/edit/delete
@@ -3980,7 +4064,7 @@
 						if (!document.getElementById('property-overview-modal')) return;
 						const vehicles = vehResult?.data || [];
 						vehiclesPane.innerHTML = vehicles.length
-							? `<div class="table-responsive"><table class="table table-sm table-hover mb-0"><thead><tr><th>Sticker #</th><th>Plate</th><th>Vehicle</th><th>Year</th></tr></thead><tbody>${vehicles.map(v => `<tr><td class="fw-bold">${v.sticker_number}</td><td>${this.sanitizeHTML(v.plate_number || '\u2014')}</td><td>${this.sanitizeHTML(v.vehicle_make_model || '\u2014')}</td><td>${v.year_issued || '\u2014'}</td></tr>`).join('')}</tbody></table></div>`
+							? `<div class="table-responsive"><table class="table table-sm table-hover mb-0"><thead><tr><th scope="col">Sticker #</th><th scope="col">Plate</th><th scope="col">Vehicle</th><th scope="col">Year</th></tr></thead><tbody>${vehicles.map(v => `<tr><td class="fw-bold">${v.sticker_number}</td><td>${this.sanitizeHTML(v.plate_number || '\u2014')}</td><td>${this.sanitizeHTML(v.vehicle_make_model || '\u2014')}</td><td>${v.year_issued || '\u2014'}</td></tr>`).join('')}</tbody></table></div>`
 							: '<div class="text-center text-muted py-3"><i class="bi bi-car-front fs-4 d-block mb-1"></i>No vehicles registered.</div>';
 					}
 				} else {
@@ -4108,7 +4192,7 @@
 									<h5 class="modal-title mb-0"><i class="bi bi-person me-2"></i>${fullName}</h5>
 									<small class="text-muted">Homeowner Record</small>
 								</div>
-								<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+								<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 							</div>
 							<div class="modal-body">
 								<div class="row g-2 mb-3">
@@ -4170,14 +4254,14 @@
 					if (propsPane && propsResult?.data) {
 						const props = propsResult.data;
 						propsPane.innerHTML = props.length
-							? `<div class="table-responsive"><table class="table table-sm table-hover mb-0"><thead><tr><th>Block/Lot</th><th>Status</th><th>Model</th><th>Pasalo</th></tr></thead><tbody>${props.map(p => `<tr style="cursor:pointer" onclick="window.location.hash='#/property/${p.id}'"><td><strong>Blk ${p.block} Lot ${p.lot}</strong></td><td><span class="badge bg-${App.getLookupBadgeColor('property_status', p.status)}">${p.status}</span></td><td>${this.sanitizeHTML(p.model || 'N/A')}</td><td>${p.is_pasalo == 1 ? '<span class="badge bg-warning">Yes</span>' : 'No'}</td></tr>`).join('')}</tbody></table></div>`
+							? `<div class="table-responsive"><table class="table table-sm table-hover mb-0"><thead><tr><th scope="col">Block/Lot</th><th scope="col">Status</th><th scope="col">Model</th><th scope="col">Pasalo</th></tr></thead><tbody>${props.map(p => `<tr style="cursor:pointer" onclick="window.location.hash='#/property/${p.id}'"><td><strong>Blk ${p.block} Lot ${p.lot}</strong></td><td><span class="badge bg-${App.getLookupBadgeColor('property_status', p.status)}">${p.status}</span></td><td>${this.sanitizeHTML(p.model || 'N/A')}</td><td>${p.is_pasalo == 1 ? '<span class="badge bg-warning">Yes</span>' : 'No'}</td></tr>`).join('')}</tbody></table></div>`
 							: '<div class="text-center text-muted py-3"><i class="bi bi-building fs-4 d-block mb-1"></i>No linked properties.</div>';
 					}
 					const vehPane = document.getElementById('oov-tab-vehicles');
 					if (vehPane && vehResult?.data) {
 						const vehs = vehResult.data;
 						vehPane.innerHTML = vehs.length
-							? `<div class="table-responsive"><table class="table table-sm table-hover mb-0"><thead><tr><th>Sticker #</th><th>Plate</th><th>Vehicle</th><th>Property</th></tr></thead><tbody>${vehs.map(v => `<tr><td class="fw-bold">${v.sticker_number}</td><td>${this.sanitizeHTML(v.plate_number || '\u2014')}</td><td>${this.sanitizeHTML(v.vehicle_make_model || '\u2014')}</td><td>Blk ${v.block} Lot ${v.lot}</td></tr>`).join('')}</tbody></table></div>`
+							? `<div class="table-responsive"><table class="table table-sm table-hover mb-0"><thead><tr><th scope="col">Sticker #</th><th scope="col">Plate</th><th scope="col">Vehicle</th><th scope="col">Property</th></tr></thead><tbody>${vehs.map(v => `<tr><td class="fw-bold">${v.sticker_number}</td><td>${this.sanitizeHTML(v.plate_number || '\u2014')}</td><td>${this.sanitizeHTML(v.vehicle_make_model || '\u2014')}</td><td>Blk ${v.block} Lot ${v.lot}</td></tr>`).join('')}</tbody></table></div>`
 							: '<div class="text-center text-muted py-3"><i class="bi bi-car-front fs-4 d-block mb-1"></i>No vehicles registered.</div>';
 					}
 				});
@@ -4209,7 +4293,7 @@
 									<h5 class="modal-title mb-0"><i class="bi bi-box-seam me-2"></i>${this.sanitizeHTML(it.equipment_name)}</h5>
 									<small class="text-muted">${it.serial_number || 'No serial #'}</small>
 								</div>
-								<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+								<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 							</div>
 							<div class="modal-body">
 								<div class="row g-2 mb-3">
@@ -4273,7 +4357,7 @@
 									<h5 class="modal-title mb-0"><i class="bi bi-megaphone me-2"></i>${this.sanitizeHTML(a.title)}</h5>
 									<small class="text-muted">By ${author} \u2014 ${new Date(a.created_at).toLocaleString()}</small>
 								</div>
-								<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+								<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 							</div>
 							<div class="modal-body">
 								<div class="d-flex gap-2 mb-3">
@@ -4316,7 +4400,7 @@
 									<h5 class="modal-title mb-0"><i class="bi bi-exclamation-triangle me-2"></i>Violation Record</h5>
 									<small class="text-muted">${v.violation_date}</small>
 								</div>
-								<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+								<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 							</div>
 							<div class="modal-body">
 								<div class="d-flex gap-2 mb-3">
@@ -4332,7 +4416,7 @@
 										${v.description ? `<tr><td class="text-muted">Description</td><td class="small">${this.sanitizeHTML(v.description)}</td></tr>` : ''}
 									</tbody>
 								</table>
-								${v.photo_path ? `<div class="mt-3"><a href="${v.photo_path}" target="_blank" class="btn btn-sm btn-outline-info"><i class="bi bi-image me-1"></i>View Photo Evidence</a></div>` : ''}
+								${v.photo_path ? `<div class="mt-3"><a href="${v.photo_path}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info"><i class="bi bi-image me-1"></i>View Photo Evidence</a></div>` : ''}
 							</div>
 							<div class="modal-footer border-0 justify-content-between">
 								${v.property_id ? `<button class="btn btn-outline-info btn-sm" id="vov-view-prop-btn"><i class="bi bi-house-door me-1"></i>View Property</button>` : '<div></div>'}
@@ -4371,7 +4455,7 @@
 								<div>
 									<h5 class="modal-title mb-0"><i class="bi bi-file-earmark-text me-2"></i>Document</h5>
 								</div>
-								<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+								<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 							</div>
 							<div class="modal-body">
 								<table class="table table-sm table-borderless mb-0">
@@ -4385,7 +4469,7 @@
 								</table>
 							</div>
 							<div class="modal-footer border-0 justify-content-between">
-								<a href="${d.file_path}" target="_blank" class="btn btn-primary btn-sm"><i class="bi bi-box-arrow-up-right me-1"></i>Open File</a>
+								<a href="${d.file_path}" target="_blank" rel="noopener" class="btn btn-primary btn-sm"><i class="bi bi-box-arrow-up-right me-1"></i>Open File</a>
 								<div>
 									${canDelete ? `<button class="btn btn-outline-danger btn-sm" id="dov-delete-btn"><i class="bi bi-trash me-1"></i>Delete</button>` : ''}
 									<button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
@@ -4420,7 +4504,7 @@
 									<h5 class="modal-title mb-0"><i class="bi bi-car-front me-2"></i>Sticker #${this.sanitizeHTML(String(s.sticker_number || ''))}</h5>
 									<small class="text-muted">${s.plate_number || 'No plate'}</small>
 								</div>
-								<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+								<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 							</div>
 							<div class="modal-body">
 								<table class="table table-sm table-borderless mb-0">
@@ -4471,7 +4555,7 @@
 									<h5 class="modal-title mb-0"><i class="bi bi-cash-stack me-2"></i>Expense Details</h5>
 									<small class="text-muted">${exp.expense_date}</small>
 								</div>
-								<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+								<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 							</div>
 							<div class="modal-body">
 								<div class="row g-3 mb-3">
@@ -4542,7 +4626,7 @@
                             <div class="modal-content">
                                 <div class="modal-header">
                                     <h5 class="modal-title" id="payments-modal-title">Edit Payment</h5>
-                                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                                 </div>
                                 <form id="payments-form">
                                     <div class="modal-body">
@@ -4802,7 +4886,7 @@
 						<div class="modal-content">
 							<div class="modal-header">
 								<h5 class="modal-title">Payment Reconciliation</h5>
-								<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+								<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 							</div>
 							<div class="modal-body">
 								<div class="row mb-3">
@@ -4831,12 +4915,12 @@
 										<table class="table table-sm table-hover">
 											<thead class="table-light">
 												<tr>
-													<th>Date</th>
-													<th>OR #</th>
-													<th>Amount</th>
-													<th>Type</th>
-													<th>Property</th>
-													<th style="width: 60px; text-align: center;">
+													<th scope="col">Date</th>
+													<th scope="col">OR #</th>
+													<th scope="col">Amount</th>
+													<th scope="col">Type</th>
+													<th scope="col">Property</th>
+													<th scope="col" style="width: 60px; text-align: center;">
 														<input type="checkbox" id="select-all-payments" class="form-check-input">
 													</th>
 												</tr>
@@ -5172,7 +5256,7 @@
                 <small class="text-muted">${periodLabel} \u2014 ${activeExpenses.length} transactions</small>
             </div>
             <div class="d-flex gap-2 align-items-center">
-                <a href="resources/expenses-guide.html#expenses" target="_blank" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
+                <a href="resources/expenses-guide.html#expenses" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
                 <select id="expense-month-filter" class="form-select form-select-sm" style="width:auto">${monthOptions}</select>
                 <select id="expense-year-filter" class="form-select form-select-sm" style="width:auto">${yearOptions}</select>
                 <button class="btn btn-sm analytics-toggle-btn ${localStorage.getItem('expenses_charts_hidden') === '1' ? 'collapsed btn-outline-primary' : 'btn-primary'}" id="expenses-charts-toggle" type="button" title="Toggle Charts & Analytics">
@@ -5339,13 +5423,13 @@
                     <table class="table table-sm table-hover align-middle mb-0">
                         <thead class="table-light sticky-top">
                             <tr>
-                                <th style="cursor:pointer" id="exp-sort-date" title="Expense date">Date <i class="bi bi-arrow-down-up small"></i></th>
-                                <th title="Expense category">Category</th>
-                                <th title="Brief description of the expense">Description</th>
-                                <th title="Vendor or supplier name">Vendor</th>
-                                <th title="Receipt or reference number">Receipt #</th>
-                                <th class="text-end" style="cursor:pointer" id="exp-sort-amount" title="Expense amount">Amount <i class="bi bi-arrow-down-up small"></i></th>
-                                <th class="text-end" style="width:120px">Actions</th>
+                                <th scope="col" style="cursor:pointer" id="exp-sort-date" title="Expense date">Date <i class="bi bi-arrow-down-up small"></i></th>
+                                <th scope="col" title="Expense category">Category</th>
+                                <th scope="col" title="Brief description of the expense">Description</th>
+                                <th scope="col" title="Vendor or supplier name">Vendor</th>
+                                <th scope="col" title="Receipt or reference number">Receipt #</th>
+                                <th scope="col" class="text-end" style="cursor:pointer" id="exp-sort-amount" title="Expense amount">Amount <i class="bi bi-arrow-down-up small"></i></th>
+                                <th scope="col" class="text-end" style="width:120px">Actions</th>
                             </tr>
                         </thead>
                         <tbody id="expense-items-tbody">${buildExpenseRows()}</tbody>
@@ -5374,7 +5458,7 @@
         <div class="modal fade" id="expenses-modal" tabindex="-1">
             <div class="modal-dialog modal-lg">
                 <div class="modal-content">
-                    <div class="modal-header"><h5 class="modal-title" id="expenses-modal-title">Log Expense</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                    <div class="modal-header"><h5 class="modal-title" id="expenses-modal-title">Log Expense</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
                     <form id="expenses-form">
                         <div class="modal-body">
                             <input type="hidden" name="id">
@@ -5794,7 +5878,7 @@ _renderExpenseCharts(trendDates, dailyTrend, sortedCategories, totalExpenses) {
                 <small class="text-muted">${this.budgetState.allData.length} categories &mdash; ${this.formatCurrency(totalBudgeted)} total budget</small>
             </div>
             <div class="d-flex gap-2 align-items-center flex-wrap">
-                <a href="resources/expenses-guide.html#budget" target="_blank" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
+                <a href="resources/expenses-guide.html#budget" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
                 <div class="btn-group btn-group-sm">
                     <button class="btn btn-outline-secondary" id="prev-year-btn" title="Previous year"><i class="bi bi-chevron-left"></i></button>
                     <span class="btn btn-outline-secondary disabled fw-bold px-3">${currentYear}</span>
@@ -5888,13 +5972,13 @@ _renderExpenseCharts(trendDates, dailyTrend, sortedCategories, totalExpenses) {
                     <table class="table table-sm table-hover align-middle mb-0">
                         <thead class="table-light sticky-top" style="font-size:0.78rem">
                             <tr>
-                                <th class="ps-3">Category</th>
-                                <th class="text-end">Budgeted</th>
-                                <th class="text-end">Actual</th>
-                                <th class="text-end">Remaining</th>
-                                <th style="min-width:150px">Utilization</th>
-                                <th class="text-center">Txns</th>
-                                <th class="text-end pe-3" style="width:90px">Actions</th>
+                                <th scope="col" class="ps-3">Category</th>
+                                <th scope="col" class="text-end">Budgeted</th>
+                                <th scope="col" class="text-end">Actual</th>
+                                <th scope="col" class="text-end">Remaining</th>
+                                <th scope="col" style="min-width:150px">Utilization</th>
+                                <th scope="col" class="text-center">Txns</th>
+                                <th scope="col" class="text-end pe-3" style="width:90px">Actions</th>
                             </tr>
                         </thead>
                         <tbody id="budget-items-tbody">${buildBudgetRows()}</tbody>
@@ -5921,7 +6005,7 @@ _renderExpenseCharts(trendDates, dailyTrend, sortedCategories, totalExpenses) {
                     <div class="modal-content">
                         <div class="modal-header py-2 border-bottom">
                             <h6 class="modal-title fw-bold"><i class="bi bi-magic me-2 text-primary"></i>Setup Budget — <span id="setup-modal-year"></span></h6>
-                            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body p-3">
                             <div class="alert alert-info border-0 py-2 px-3 mb-3 d-flex align-items-start gap-2" style="font-size:0.82rem">
@@ -5954,7 +6038,7 @@ _renderExpenseCharts(trendDates, dailyTrend, sortedCategories, totalExpenses) {
                     <div class="modal-content">
                         <div class="modal-header py-2">
                             <h6 class="modal-title fw-bold" id="budget-modal-title"><i class="bi bi-pencil me-2"></i>Edit Budget Item</h6>
-                            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <form id="budget-form">
                             <div class="modal-body p-3">
@@ -6364,14 +6448,14 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     <table class="table table-sm mb-0" id="refunds-table">
                                         <thead class="table-light">
                                             <tr>
-                                                <th style="cursor:pointer;" class="sortable" data-sort="refund_date">Date <i class="bi bi-arrow-down-up"></i></th>
-                                                <th style="cursor:pointer;" class="sortable" data-sort="property">Property <i class="bi bi-arrow-down-up"></i></th>
-                                                <th style="cursor:pointer;" class="sortable" data-sort="payment_type">Payment Type <i class="bi bi-arrow-down-up"></i></th>
-                                                <th class="text-end" style="cursor:pointer;" class="sortable" data-sort="original_amount">Original Amount <i class="bi bi-arrow-down-up"></i></th>
-                                                <th class="text-end" style="cursor:pointer;" class="sortable" data-sort="refund_amount">Refund Amount <i class="bi bi-arrow-down-up"></i></th>
-                                                <th>Disposition</th>
-                                                <th>Notes</th>
-                                                <th>Processed By</th>
+                                                <th scope="col" style="cursor:pointer;" class="sortable" data-sort="refund_date">Date <i class="bi bi-arrow-down-up"></i></th>
+                                                <th scope="col" style="cursor:pointer;" class="sortable" data-sort="property">Property <i class="bi bi-arrow-down-up"></i></th>
+                                                <th scope="col" style="cursor:pointer;" class="sortable" data-sort="payment_type">Payment Type <i class="bi bi-arrow-down-up"></i></th>
+                                                <th scope="col" class="text-end" style="cursor:pointer;" class="sortable" data-sort="original_amount">Original Amount <i class="bi bi-arrow-down-up"></i></th>
+                                                <th scope="col" class="text-end" style="cursor:pointer;" class="sortable" data-sort="refund_amount">Refund Amount <i class="bi bi-arrow-down-up"></i></th>
+                                                <th scope="col">Disposition</th>
+                                                <th scope="col">Notes</th>
+                                                <th scope="col">Processed By</th>
                                             </tr>
                                         </thead>
                                         <tbody>${refundRows}</tbody>
@@ -6391,14 +6475,14 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             <table class="table table-hover mb-0">
                                 <thead class="table-light">
                                     <tr>
-                                        <th>First Payment</th>
-                                        <th>Property</th>
-                                        <th>Bond Type</th>
-                                        <th class="text-end">Total Paid</th>
-                                        <th class="text-end">Admin Fee</th>
-                                        <th class="text-end">Total Refunded</th>
-                                        <th class="text-end">Refundable Balance</th>
-                                        <th>Action</th>
+                                        <th scope="col">First Payment</th>
+                                        <th scope="col">Property</th>
+                                        <th scope="col">Bond Type</th>
+                                        <th scope="col" class="text-end">Total Paid</th>
+                                        <th scope="col" class="text-end">Admin Fee</th>
+                                        <th scope="col" class="text-end">Total Refunded</th>
+                                        <th scope="col" class="text-end">Refundable Balance</th>
+                                        <th scope="col">Action</th>
                                     </tr>
                                 </thead>
                                 <tbody>${activeBondRows}</tbody>
@@ -6411,13 +6495,13 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             <table class="table table-sm mb-0">
                                 <thead class="table-light">
                                     <tr>
-                                        <th>First Payment</th>
-                                        <th>Property</th>
-                                        <th>Bond Type</th>
-                                        <th class="text-end">Total Paid</th>
-                                        <th class="text-end">Admin Fee</th>
-                                        <th class="text-end">Total Refunded</th>
-                                        <th>Disposition</th>
+                                        <th scope="col">First Payment</th>
+                                        <th scope="col">Property</th>
+                                        <th scope="col">Bond Type</th>
+                                        <th scope="col" class="text-end">Total Paid</th>
+                                        <th scope="col" class="text-end">Admin Fee</th>
+                                        <th scope="col" class="text-end">Total Refunded</th>
+                                        <th scope="col">Disposition</th>
                                     </tr>
                                 </thead>
                                 <tbody>${completedBondRows}</tbody>
@@ -6441,7 +6525,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         <div class="modal fade" id="refund-modal" tabindex="-1">
                             <div class="modal-dialog">
                                 <div class="modal-content">
-                                    <div class="modal-header"><h5 class="modal-title">Process Refund</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                                    <div class="modal-header"><h5 class="modal-title">Process Refund</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
                                     <form id="refund-form">
                                         <div class="modal-body">
                                             <input type="hidden" name="property_id">
@@ -6470,7 +6554,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         <div class="modal fade" id="edit-refund-modal" tabindex="-1">
                             <div class="modal-dialog">
                                 <div class="modal-content">
-                                    <div class="modal-header"><h5 class="modal-title">Edit Refund Disposition</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                                    <div class="modal-header"><h5 class="modal-title">Edit Refund Disposition</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
                                     <form id="edit-refund-form">
                                         <div class="modal-body">
                                             <input type="hidden" name="refund_id">
@@ -6507,6 +6591,8 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 // Force-refresh settings from server when visiting Settings page
                 const settingsData = await this.api('get_settings', {}, 'GET');
                 if (settingsData) this.settings = settingsData.settings;
+                this._soaTplLoaded = false;
+                this._refDataLoaded = false;
                 const monthOptions = Array.from({length: 12}, (_, i) => {
                     const month = i + 1;
                     const monthName = new Date(0, i).toLocaleString('en-US', {month: 'long'});
@@ -6525,18 +6611,23 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 <!-- Settings Tabs Navigation -->
                 <ul class="nav nav-tabs settings-tabs mb-3" id="settingsTab" role="tablist">
                     <li class="nav-item" role="presentation">
-                        <button class="nav-link active" id="general-tab" data-bs-toggle="tab" data-bs-target="#tab-general" type="button" role="tab">
-                            <i class="bi bi-sliders me-1"></i><span class="d-none d-sm-inline">General</span>
+                        <button class="nav-link active" id="profile-tab" data-bs-toggle="tab" data-bs-target="#tab-profile" type="button" role="tab">
+                            <i class="bi bi-building me-1"></i><span class="d-none d-sm-inline">HOA Profile</span>
                         </button>
                     </li>
                     <li class="nav-item" role="presentation">
                         <button class="nav-link" id="billing-tab" data-bs-toggle="tab" data-bs-target="#tab-billing" type="button" role="tab">
-                            <i class="bi bi-receipt me-1"></i><span class="d-none d-sm-inline">Billing & SOA</span>
+                            <i class="bi bi-receipt me-1"></i><span class="d-none d-sm-inline">Billing & Fees</span>
                         </button>
                     </li>
                     <li class="nav-item" role="presentation">
                         <button class="nav-link" id="email-tab" data-bs-toggle="tab" data-bs-target="#tab-email" type="button" role="tab">
-                            <i class="bi bi-envelope me-1"></i><span class="d-none d-sm-inline">Email</span>
+                            <i class="bi bi-envelope me-1"></i><span class="d-none d-sm-inline">Email & Legal</span>
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link" id="soatpl-tab" data-bs-toggle="tab" data-bs-target="#tab-soatpl" type="button" role="tab">
+                            <i class="bi bi-file-earmark-ruled me-1"></i><span class="d-none d-sm-inline">SOA Templates</span>
                         </button>
                     </li>
                     <li class="nav-item" role="presentation">
@@ -6549,35 +6640,10 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             <i class="bi bi-database me-1"></i><span class="d-none d-sm-inline">Reference Data</span>
                         </button>
                     </li>
-                    <li class="nav-item" role="presentation">
-                        <button class="nav-link" id="legal-tab" data-bs-toggle="tab" data-bs-target="#tab-legal" type="button" role="tab">
-                            <i class="bi bi-shield-check me-1"></i><span class="d-none d-sm-inline">Legal</span>
-                        </button>
-                    </li>
                     ${isSuperadmin ? `
                     <li class="nav-item" role="presentation">
-                        <button class="nav-link" id="bonds-tab" data-bs-toggle="tab" data-bs-target="#tab-bonds" type="button" role="tab">
-                            <i class="bi bi-cash-coin me-1"></i><span class="d-none d-sm-inline">Bond Types</span>
-                        </button>
-                    </li>
-                    <li class="nav-item" role="presentation">
-                        <button class="nav-link" id="soa-mgmt-tab" data-bs-toggle="tab" data-bs-target="#tab-soa-mgmt" type="button" role="tab">
-                            <i class="bi bi-clipboard2-pulse me-1"></i><span class="d-none d-sm-inline">SOA Management</span>
-                        </button>
-                    </li>
-                    <li class="nav-item" role="presentation">
-                        <button class="nav-link" id="import-tab" data-bs-toggle="tab" data-bs-target="#tab-import" type="button" role="tab">
-                            <i class="bi bi-cloud-upload me-1"></i><span class="d-none d-sm-inline">Import</span>
-                        </button>
-                    </li>
-                    <li class="nav-item" role="presentation">
-                        <button class="nav-link" id="tools-tab" data-bs-toggle="tab" data-bs-target="#tab-tools" type="button" role="tab">
-                            <i class="bi bi-wrench-adjustable me-1"></i><span class="d-none d-sm-inline">Tools</span>
-                        </button>
-                    </li>
-                    <li class="nav-item" role="presentation">
-                        <button class="nav-link" id="health-tab" data-bs-toggle="tab" data-bs-target="#tab-health" type="button" role="tab">
-                            <i class="bi bi-heart-pulse me-1"></i><span class="d-none d-sm-inline">Data Health</span>
+                        <button class="nav-link" id="admin-tab" data-bs-toggle="tab" data-bs-target="#tab-admin" type="button" role="tab">
+                            <i class="bi bi-wrench-adjustable me-1"></i><span class="d-none d-sm-inline">Admin Tools</span>
                         </button>
                     </li>
                     ` : ''}
@@ -6586,10 +6652,10 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 <!-- Tab Content -->
                 <div class="tab-content" id="settingsTabContent">
 
-                    <!-- ==================== GENERAL TAB ==================== -->
-                    <div class="tab-pane fade show active" id="tab-general" role="tabpanel">
+                    <!-- ==================== HOA PROFILE TAB ==================== -->
+                    <div class="tab-pane fade show active" id="tab-profile" role="tabpanel">
                         <div class="card">
-                            <div class="card-header"><strong><i class="bi bi-building me-1"></i> General & Fees</strong></div>
+                            <div class="card-header"><strong><i class="bi bi-building me-1"></i> HOA Profile</strong></div>
                             <form id="settings-form" class="card-body">
                                 <div class="row g-3">
                                     <div class="col-md-6">
@@ -6605,57 +6671,16 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                         <input type="text" class="form-control" name="tin_id" value="${this.settings.tin_id || ''}">
                                     </div>
                                     <div class="col-md-6">
-                                        <label class="form-label fw-semibold">Billing Mode</label>
-                                        <select class="form-select" name="dues_billing_mode" id="dues-billing-mode">
-                                            <option value="per_sqm" ${(!this.settings.dues_billing_mode || this.settings.dues_billing_mode === 'per_sqm') ? 'selected' : ''}>Per Square Meter</option>
-                                            <option value="flat_rate" ${this.settings.dues_billing_mode === 'flat_rate' ? 'selected' : ''}>Flat Rate (same for all)</option>
-                                        </select>
-                                    </div>
-                                    <div class="col-md-6" id="dues-per-sqm-wrap" style="${this.settings.dues_billing_mode === 'flat_rate' ? 'display:none' : ''}">
-                                        <label class="form-label">Rate (Pesos per sqm)</label>
-                                        <input type="number" step="0.01" class="form-control" name="pesos_per_sqm" value="${this.settings.pesos_per_sqm || '8.00'}">
-                                    </div>
-                                    <div class="col-md-6" id="dues-flat-rate-wrap" style="${this.settings.dues_billing_mode === 'flat_rate' ? '' : 'display:none'}">
-                                        <label class="form-label">Flat Rate Amount (₱/month per property)</label>
-                                        <input type="number" step="0.01" class="form-control" name="flat_rate_amount" value="${this.settings.flat_rate_amount || '0.00'}">
-                                    </div>
-                                    <div class="col-md-6">
-                                        <div class="form-check form-switch mt-3">
-                                            <input type="hidden" name="prorate_first_month" value="0">
-                                            <input class="form-check-input" type="checkbox" name="prorate_first_month" id="prorate_first_month"
-                                                ${(this.settings.prorate_first_month ?? '0') === '1' ? 'checked' : ''} value="1">
-                                            <label class="form-check-label" for="prorate_first_month">
-                                                <i class="bi bi-pie-chart me-1"></i>Pro-rate First Month
-                                            </label>
-                                            <p class="text-muted small mb-0">When enabled, the first month's dues are pro-rated based on the property's acceptance date.</p>
+                                        <label class="form-label">HOA Billing Start Date</label>
+                                        <div class="form-control bg-light text-muted" style="pointer-events:none;">
+                                            ${(() => {
+                                                const m = parseInt(this.settings.hoa_billing_start_month || 0);
+                                                const y = parseInt(this.settings.hoa_billing_start_year || 0);
+                                                if (m && y) { return new Date(y, m - 1).toLocaleString('en-US', { month: 'long', year: 'numeric' }); }
+                                                return '<em>Not set</em>';
+                                            })()}
                                         </div>
-                                    </div>
-                                    <div class="col-md-6">
-                                        <label class="form-label">Interior Bond Non-Refundable Fee</label>
-                                        <input type="number" step="0.01" class="form-control" name="construction_bond_non_refundable_fee_interior" value="${this.settings.construction_bond_non_refundable_fee_interior || '1000.00'}">
-                                    </div>
-                                    <div class="col-md-6">
-                                        <label class="form-label">Exterior Bond Non-Refundable Fee</label>
-                                        <input type="number" step="0.01" class="form-control" name="construction_bond_non_refundable_fee_exterior" value="${this.settings.construction_bond_non_refundable_fee_exterior || '2500.00'}">
-                                    </div>
-                                    <div class="col-md-6">
-                                        <label class="form-label">Session Timeout (minutes)</label>
-                                        <input type="number" class="form-control" name="session_timeout_minutes" value="${this.settings.session_timeout_minutes || '30'}">
-                                    </div>
-                                    <div class="col-md-6">
-                                        <label class="form-label">Company Logo URL <small class="text-muted">(used in emails)</small></label>
-                                        <input type="url" class="form-control" name="logo_url" id="logo-url-input" value="${this.settings.logo_url || ''}" placeholder="https://i.imgur.com/your-logo.png">
-                                        <div class="mt-2" id="logo-url-preview-container">
-                                            ${this.settings.logo_url ? `<img src="${this.settings.logo_url}" alt="Logo Preview" style="max-height:80px;border:1px solid #dee2e6;border-radius:6px;padding:4px;background:#fff;">` : '<span class="text-muted small">No logo URL set</span>'}
-                                        </div>
-                                        <small class="text-muted">Tip: Use a publicly hosted image URL (e.g. imgur) so it displays in all email clients.</small>
-                                    </div>
-                                    <div class="col-md-6">
-                                        <label class="form-label">Company Logo File <small class="text-muted">(used in PDFs)</small></label>
-                                        <input type="file" class="form-control" name="logo" accept="image/*" id="logo-file-input">
-                                        <div class="mt-1" id="logo-file-preview-container">
-                                            ${this.settings.logo ? `<span class="text-success small"><i class="bi bi-check-circle"></i> ${this.settings.logo}</span>` : '<span class="text-muted small">No file uploaded</span>'}
-                                        </div>
+                                        <small class="text-muted">Set during onboarding. No arrears are generated before this date.</small>
                                     </div>
                                     <div class="col-md-6">
                                         <label class="form-label">HOA Address</label>
@@ -6665,69 +6690,79 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                         <label class="form-label">HOA Phone Number</label>
                                         <input type="text" class="form-control" name="hoa_phone" value="${this.settings.hoa_phone || ''}" placeholder="(xxx) xxx-xxxx">
                                     </div>
-                                </div>
-                                <hr>
-                                <h5 class="mt-3"><i class="bi bi-receipt"></i> ESOA Generation Mode</h5>
-                                <p class="text-muted"><small>Choose how monthly arrears (ESOA) are generated when an admin or superadmin logs in on the 16th or later.</small></p>
-                                <div class="form-check mb-2">
-                                    <input class="form-check-input" type="radio" name="esoa_generation_mode" id="esoa_mode_auto" value="automatic" ${(!this.settings.esoa_generation_mode || this.settings.esoa_generation_mode === 'automatic') ? 'checked' : ''}>
-                                    <label class="form-check-label" for="esoa_mode_auto"><strong>Automatic</strong> \u2014 Generate arrears and send SOA emails automatically on login <span class="badge bg-success">Default</span></label>
-                                </div>
-                                <div class="form-check mb-2">
-                                    <input class="form-check-input" type="radio" name="esoa_generation_mode" id="esoa_mode_generate_only" value="generate_only" ${this.settings.esoa_generation_mode === 'generate_only' ? 'checked' : ''}>
-                                    <label class="form-check-label" for="esoa_mode_generate_only"><strong>Generate Only</strong> \u2014 Auto-generate arrears but do NOT send emails.</label>
-                                </div>
-                                <div class="form-check mb-2">
-                                    <input class="form-check-input" type="radio" name="esoa_generation_mode" id="esoa_mode_manual" value="manual" ${this.settings.esoa_generation_mode === 'manual' ? 'checked' : ''}>
-                                    <label class="form-check-label" for="esoa_mode_manual"><strong>Fully Manual</strong> \u2014 Do not auto-generate arrears or send emails on login.</label>
-                                </div>
-
-                                <hr>
-                                <h5 class="mt-3"><i class="bi bi-calendar-check me-1"></i> Payment Terms</h5>
-                                <p class="text-muted"><small>Delinquent homeowners on structured payment terms (quarterly, semi-annual, annual) can optionally be treated as "Good Standing."</small></p>
-                                <div class="form-check form-switch mb-2">
-                                    <input class="form-check-input" type="checkbox" name="payment_terms_good_standing" id="payment_terms_good_standing" ${this.settings.payment_terms_good_standing === '1' ? 'checked' : ''}>
-                                    <label class="form-check-label" for="payment_terms_good_standing"><strong>Count "On Terms" as Good Standing</strong> \u2014 Homeowners with active payment terms will appear as Good Standing instead of Delinquent.</label>
-                                </div>
-
-                                <hr>
-                                <h5 class="mt-3"><i class="bi bi-envelope-at me-1"></i> Email (SMTP) Settings</h5>
-                                <p class="text-muted">Credentials used to send emails (SOAs, notices). For Gmail, use an App Password.</p>
-                                <div class="row g-3">
                                     <div class="col-md-6">
-                                        <label class="form-label">SMTP Host</label>
-                                        <input type="text" class="form-control" name="smtp_host" value="${this.settings.smtp_host || ''}" placeholder="smtp.gmail.com">
-                                    </div>
-                                    <div class="col-md-3">
-                                        <label class="form-label">SMTP Port</label>
-                                        <input type="number" class="form-control" name="smtp_port" value="${this.settings.smtp_port || ''}" placeholder="587">
-                                    </div>
-                                    <div class="col-md-3">
-                                        <label class="form-label">Encryption</label>
-                                        <select class="form-select" name="smtp_secure">
-                                            <option value="tls" ${this.settings.smtp_secure === 'tls' ? 'selected' : ''}>TLS</option>
-                                            <option value="ssl" ${this.settings.smtp_secure === 'ssl' ? 'selected' : ''}>SSL</option>
-                                        </select>
+                                        <label class="form-label">Company Logo</label>
+                                        <input type="file" class="form-control" name="logo" accept="image/*" id="logo-file-input">
+                                        <div class="mt-2" id="logo-file-preview-container">
+                                            ${this.settings.logo ? `<img src="${this.settings.logo}" alt="Logo Preview" style="max-height:80px;border:1px solid #dee2e6;border-radius:6px;padding:4px;background:#fff;">` : '<span class="text-muted small">No logo uploaded</span>'}
+                                        </div>
                                     </div>
                                     <div class="col-md-6">
-                                        <label class="form-label">SMTP Username</label>
-                                        <input type="email" class="form-control" name="smtp_user" value="${this.settings.smtp_user || ''}" placeholder="your-email@gmail.com">
-                                    </div>
-                                    <div class="col-md-6">
-                                        <label class="form-label">SMTP Password</label>
-                                        <input type="password" class="form-control" name="smtp_pass" value="${this.settings.smtp_pass || ''}" placeholder="App-Specific Password">
+                                        <label class="form-label">Session Timeout (minutes)</label>
+                                        <input type="number" class="form-control" name="session_timeout_minutes" value="${this.settings.session_timeout_minutes || '30'}">
                                     </div>
                                 </div>
                                 <div class="mt-4">
-                                    <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg me-1"></i>Save Settings</button>
+                                    <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg me-1"></i>Save Profile</button>
                                 </div>
                             </form>
                         </div>
                     </div>
 
-                    <!-- ==================== BILLING & SOA TAB ==================== -->
+                    <!-- ==================== BILLING & FEES TAB ==================== -->
                     <div class="tab-pane fade" id="tab-billing" role="tabpanel">
                         <div class="row g-3">
+                            <!-- Dues & Fees Configuration -->
+                            <div class="col-12">
+                                <div class="card">
+                                    <div class="card-header"><strong><i class="bi bi-currency-exchange me-1"></i> Dues & Fees</strong></div>
+                                    <div class="card-body">
+                                        <div class="alert alert-info d-flex align-items-start gap-2 mb-3" role="alert">
+                                            <i class="bi bi-info-circle-fill fs-5 mt-1" aria-hidden="true"></i>
+                                            <div>
+                                                <strong>Rates managed in Products & Services.</strong>
+                                                Dues rates, billing mode, fees, and bond amounts are now configured in the
+                                                <a href="#/products_services" class="alert-link">Products & Services catalog</a>.
+                                            </div>
+                                        </div>
+                                        <div class="row g-3">
+                                            <div class="col-md-4">
+                                                <div class="form-check form-switch mt-1">
+                                                    <input class="form-check-input" type="checkbox" id="billing-prorate" ${(this.settings.prorate_first_month ?? '0') === '1' ? 'checked' : ''}>
+                                                    <label class="form-check-label" for="billing-prorate">
+                                                        <i class="bi bi-pie-chart me-1"></i>Pro-rate First Month
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <hr>
+                                        <h6 class="mt-2"><i class="bi bi-receipt me-1"></i> ESOA Generation Mode</h6>
+                                        <p class="text-muted small mb-2">How monthly arrears are generated when an admin logs in on the 16th or later.</p>
+                                        <div class="form-check mb-1">
+                                            <input class="form-check-input" type="radio" name="esoa_generation_mode" id="esoa_mode_auto" value="automatic" ${(!this.settings.esoa_generation_mode || this.settings.esoa_generation_mode === 'automatic') ? 'checked' : ''}>
+                                            <label class="form-check-label" for="esoa_mode_auto"><strong>Automatic</strong> \u2014 Generate arrears + send SOA emails <span class="badge bg-success">Default</span></label>
+                                        </div>
+                                        <div class="form-check mb-1">
+                                            <input class="form-check-input" type="radio" name="esoa_generation_mode" id="esoa_mode_generate_only" value="generate_only" ${this.settings.esoa_generation_mode === 'generate_only' ? 'checked' : ''}>
+                                            <label class="form-check-label" for="esoa_mode_generate_only"><strong>Generate Only</strong> \u2014 Auto-generate arrears, no emails</label>
+                                        </div>
+                                        <div class="form-check mb-1">
+                                            <input class="form-check-input" type="radio" name="esoa_generation_mode" id="esoa_mode_manual" value="manual" ${this.settings.esoa_generation_mode === 'manual' ? 'checked' : ''}>
+                                            <label class="form-check-label" for="esoa_mode_manual"><strong>Fully Manual</strong> \u2014 No auto-generation or emails</label>
+                                        </div>
+                                        <hr>
+                                        <div class="form-check form-switch">
+                                            <input class="form-check-input" type="checkbox" id="billing-payment-terms-gs" ${this.settings.payment_terms_good_standing === '1' ? 'checked' : ''}>
+                                            <label class="form-check-label" for="billing-payment-terms-gs"><strong>Count "On Terms" as Good Standing</strong></label>
+                                            <p class="text-muted small mb-0">Homeowners on payment terms appear as Good Standing instead of Delinquent.</p>
+                                        </div>
+                                        <div class="mt-3 d-flex align-items-center gap-2">
+                                            <button class="btn btn-primary btn-sm" id="save-billing-general-btn"><i class="bi bi-check-lg me-1"></i>Save Dues & Fees</button>
+                                            <span class="text-muted small" id="billing-general-save-status"></span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
                             <!-- ==================== AUTOMATION SETTINGS ==================== -->
                             <div class="col-12">
                                 <div class="card border-primary">
@@ -7013,8 +7048,263 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 </div>
                             </div>
 
-                            <div class="col-lg-6">
-                                <div class="card h-100">
+                        </div>
+                    </div>
+
+                    <!-- ==================== EMAIL & LEGAL TAB ==================== -->
+                    <div class="tab-pane fade" id="tab-email" role="tabpanel">
+                        <div class="row g-3">
+                            <div class="col-12">
+                                <div class="card">
+                                    <div class="card-header"><strong><i class="bi bi-envelope-at me-1"></i> Email (SMTP) Settings</strong></div>
+                                    <div class="card-body">
+                                        <p class="text-muted small mb-3">Credentials used to send emails (SOAs, notices). For Gmail, use an <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">App Password</a>.</p>
+                                        <div class="row g-3">
+                                            <div class="col-md-6">
+                                                <label class="form-label">SMTP Host</label>
+                                                <input type="text" class="form-control" id="smtp-host" value="${this.settings.smtp_host || ''}" placeholder="smtp.gmail.com">
+                                            </div>
+                                            <div class="col-md-3">
+                                                <label class="form-label">SMTP Port</label>
+                                                <input type="number" class="form-control" id="smtp-port" value="${this.settings.smtp_port || ''}" placeholder="587">
+                                            </div>
+                                            <div class="col-md-3">
+                                                <label class="form-label">Encryption</label>
+                                                <select class="form-select" id="smtp-secure">
+                                                    <option value="tls" ${this.settings.smtp_secure === 'tls' ? 'selected' : ''}>TLS</option>
+                                                    <option value="ssl" ${this.settings.smtp_secure === 'ssl' ? 'selected' : ''}>SSL</option>
+                                                </select>
+                                            </div>
+                                            <div class="col-md-6">
+                                                <label class="form-label">SMTP Username</label>
+                                                <input type="email" class="form-control" id="smtp-user" value="${this.settings.smtp_user || ''}" placeholder="your-email@gmail.com">
+                                            </div>
+                                            <div class="col-md-6">
+                                                <label class="form-label">SMTP Password</label>
+                                                <input type="password" class="form-control" id="smtp-pass" value="${this.settings.smtp_pass || ''}" placeholder="App-Specific Password">
+                                            </div>
+                                        </div>
+                                        <div class="mt-3 d-flex align-items-center gap-2">
+                                            <button class="btn btn-primary btn-sm" id="save-smtp-settings-btn"><i class="bi bi-check-lg me-1"></i>Save Email Settings</button>
+                                            <span class="text-muted small" id="smtp-save-status"></span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-12">
+                                <div class="card">
+                                    <div class="card-header"><strong><i class="bi bi-shield-check me-1"></i> Legal Templates</strong></div>
+                                    <div class="card-body">
+                                        <p class="text-muted small mb-3">Legal notices and disclaimers used in SOA PDFs, delinquency letters, and email communications.</p>
+                                        <div class="row g-3">
+                                            <div class="col-lg-6">
+                                                <label class="form-label"><i class="bi bi-file-earmark-text me-1"></i>SOA Disclaimer</label>
+                                                <textarea class="form-control" name="legal_soa_disclaimer" rows="4" placeholder="Disclaimer text shown at the bottom of SOA PDFs...">${this.settings.legal_soa_disclaimer || ''}</textarea>
+                                                <small class="text-muted">Appears at the footer of every Statement of Account PDF.</small>
+                                            </div>
+                                            <div class="col-lg-6">
+                                                <label class="form-label"><i class="bi bi-exclamation-triangle me-1"></i>Delinquency Notice</label>
+                                                <textarea class="form-control" name="legal_delinquency_notice" rows="4" placeholder="Notice text inserted into delinquency letters...">${this.settings.legal_delinquency_notice || ''}</textarea>
+                                                <small class="text-muted">Inserted into delinquency notice letters after the balance summary.</small>
+                                            </div>
+                                            <div class="col-lg-6">
+                                                <label class="form-label"><i class="bi bi-envelope-check me-1"></i>Email Confidentiality</label>
+                                                <textarea class="form-control" name="legal_email_confidentiality" rows="4" placeholder="Confidentiality notice for emails...">${this.settings.legal_email_confidentiality || ''}</textarea>
+                                                <small class="text-muted">Confidentiality notice shown in all outgoing email footers.</small>
+                                            </div>
+                                            <div class="col-lg-6">
+                                                <label class="form-label"><i class="bi bi-lock me-1"></i>Data Privacy Notice (DPA)</label>
+                                                <textarea class="form-control" name="legal_dpa_notice" rows="4" placeholder="Data Privacy Act compliance notice...">${this.settings.legal_dpa_notice || ''}</textarea>
+                                                <small class="text-muted">RA 10173 compliance notice shown in email footers.</small>
+                                            </div>
+                                        </div>
+                                        <div class="mt-3 d-flex align-items-center gap-2">
+                                            <button class="btn btn-primary btn-sm" id="save-legal-settings-btn"><i class="bi bi-check-lg me-1"></i>Save Legal Templates</button>
+                                            <span id="legal-save-status" class="small"></span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ==================== MODULES TAB ==================== -->
+                    <div class="tab-pane fade" id="tab-modules" role="tabpanel">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <div>
+                                <h5 class="mb-1"><i class="bi bi-grid-1x2 me-2"></i>Module Settings</h5>
+                                <p class="text-muted small mb-0">Configure preferences and behavior for each system module.</p>
+                            </div>
+                            <button class="btn btn-primary btn-sm" id="save-all-module-settings-btn"><i class="bi bi-check-lg me-1"></i>Save All Settings</button>
+                        </div>
+                        <div id="module-settings-container" class="row g-3"></div>
+                    </div>
+
+                    <!-- ==================== SOA TEMPLATES TAB ==================== -->
+                    <div class="tab-pane fade" id="tab-soatpl" role="tabpanel">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <div>
+                                <h5 class="mb-1"><i class="bi bi-file-earmark-ruled me-2"></i>SOA Templates</h5>
+                                <p class="text-muted small mb-0">Customise the payment note and reminders shown on Statement of Account PDFs.</p>
+                            </div>
+                        </div>
+                        <div id="soa-tpl-container">
+                            <div class="text-center p-5 text-muted" id="soa-tpl-loading">
+                                <div class="spinner-border mb-2" role="status"><span class="visually-hidden">Loading templates…</span></div>
+                                <p class="mb-0">Loading SOA templates…</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ==================== REFERENCE DATA TAB ==================== -->
+                    <div class="tab-pane fade" id="tab-refdata" role="tabpanel">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <div>
+                                <h5 class="mb-1"><i class="bi bi-database me-2"></i>Reference Data</h5>
+                                <p class="text-muted small mb-0">Manage dropdown values, categories, and lookup data used across the system.</p>
+                            </div>
+                            <div class="d-flex gap-2">
+                                <input type="text" class="form-control form-control-sm" id="refdata-search" placeholder="Search categories..." style="width:220px">
+                                ${isSuperadmin ? '<button class="btn btn-primary btn-sm" id="add-refdata-category-btn"><i class="bi bi-plus-circle me-1"></i>New Category</button>' : ''}
+                            </div>
+                        </div>
+                        <div id="refdata-container"></div>
+                    </div>
+
+                    ${isSuperadmin ? `
+                    <!-- ==================== ADMIN TOOLS TAB ==================== -->
+                    <div class="tab-pane fade" id="tab-admin" role="tabpanel">
+                        <ul class="nav nav-pills mb-3" id="adminToolsTabs">
+                            <li class="nav-item">
+                                <button class="nav-link active" data-bs-toggle="pill" data-bs-target="#admin-soa" type="button">
+                                    <i class="bi bi-clipboard2-pulse me-1"></i>SOA Management
+                                </button>
+                            </li>
+                            <li class="nav-item">
+                                <button class="nav-link" data-bs-toggle="pill" data-bs-target="#admin-import" type="button">
+                                    <i class="bi bi-cloud-upload me-1"></i>Import
+                                </button>
+                            </li>
+                            <li class="nav-item">
+                                <button class="nav-link" data-bs-toggle="pill" data-bs-target="#admin-tools" type="button">
+                                    <i class="bi bi-database-gear me-1"></i>System Overview
+                                </button>
+                            </li>
+                            <li class="nav-item">
+                                <button class="nav-link" data-bs-toggle="pill" data-bs-target="#admin-health" type="button">
+                                    <i class="bi bi-heart-pulse me-1"></i>Data Health
+                                </button>
+                            </li>
+                        </ul>
+
+                        <div class="tab-content">
+                            <!-- SOA Management -->
+                            <div class="tab-pane fade show active" id="admin-soa">
+                                <div class="card mb-3">
+                                    <div class="card-header"><strong><i class="bi bi-clipboard2-pulse me-1"></i> SOA Coverage Report</strong></div>
+                                    <div class="card-body">
+                                        <p class="text-muted small">View which properties have arrears generated for a specific period and which are missing.</p>
+                                        <div class="row g-2 align-items-end mb-3">
+                                            <div class="col-md-3">
+                                                <label for="soa-report-month" class="form-label">Month</label>
+                                                <select id="soa-report-month" class="form-select">${monthOptions}</select>
+                                            </div>
+                                            <div class="col-md-3">
+                                                <label for="soa-report-year" class="form-label">Year</label>
+                                                <input type="number" id="soa-report-year" class="form-control" value="${currentYear}">
+                                            </div>
+                                            <div class="col-md-3">
+                                                <button id="run-soa-coverage-btn" class="btn btn-primary w-100"><i class="bi bi-search me-1"></i>Run Report</button>
+                                            </div>
+                                            <div class="col-md-3">
+                                                <button id="export-soa-coverage-btn" class="btn btn-outline-secondary w-100" disabled><i class="bi bi-download me-1"></i>Export CSV</button>
+                                            </div>
+                                        </div>
+                                        <div class="row g-2 mb-3" id="soa-coverage-summary" style="display:none;">
+                                            <div class="col-6 col-md-3">
+                                                <div class="card text-center bg-primary text-white">
+                                                    <div class="card-body py-2">
+                                                        <div class="fs-4 fw-bold" id="soa-total-props">0</div>
+                                                        <small>Total Properties</small>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div class="col-6 col-md-3">
+                                                <div class="card text-center bg-success text-white">
+                                                    <div class="card-body py-2">
+                                                        <div class="fs-4 fw-bold" id="soa-with-arrear">0</div>
+                                                        <small>With Arrears</small>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div class="col-6 col-md-3">
+                                                <div class="card text-center bg-warning">
+                                                    <div class="card-body py-2">
+                                                        <div class="fs-4 fw-bold" id="soa-without-arrear">0</div>
+                                                        <small>Missing Arrears</small>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div class="col-6 col-md-3">
+                                                <div class="card text-center bg-secondary text-white">
+                                                    <div class="card-body py-2">
+                                                        <div class="fs-4 fw-bold" id="soa-ineligible">0</div>
+                                                        <small>Ineligible</small>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div id="soa-coverage-results" style="display:none;">
+                                            <ul class="nav nav-pills mb-3" id="soaCoverageTabs">
+                                                <li class="nav-item">
+                                                    <button class="nav-link active" data-bs-toggle="pill" data-bs-target="#soa-with-list" type="button">
+                                                        <i class="bi bi-check-circle text-success me-1"></i>With Arrears <span class="badge bg-success ms-1" id="soa-with-badge">0</span>
+                                                    </button>
+                                                </li>
+                                                <li class="nav-item">
+                                                    <button class="nav-link" data-bs-toggle="pill" data-bs-target="#soa-without-list" type="button">
+                                                        <i class="bi bi-exclamation-triangle text-warning me-1"></i>Missing <span class="badge bg-warning ms-1" id="soa-without-badge">0</span>
+                                                    </button>
+                                                </li>
+                                                <li class="nav-item">
+                                                    <button class="nav-link" data-bs-toggle="pill" data-bs-target="#soa-ineligible-list" type="button">
+                                                        <i class="bi bi-dash-circle text-secondary me-1"></i>Ineligible <span class="badge bg-secondary ms-1" id="soa-ineligible-badge">0</span>
+                                                    </button>
+                                                </li>
+                                            </ul>
+                                            <div class="tab-content">
+                                                <div class="tab-pane fade show active" id="soa-with-list">
+                                                    <div class="table-responsive"><table class="table table-hover table-sm" id="soa-with-table">
+                                                        <thead><tr><th scope="col">Block/Lot</th><th scope="col">Owner</th><th scope="col">Lot Area</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Email</th></tr></thead>
+                                                        <tbody></tbody>
+                                                    </table></div>
+                                                </div>
+                                                <div class="tab-pane fade" id="soa-without-list">
+                                                    <div class="mb-2 d-flex justify-content-between align-items-center">
+                                                        <div class="form-check">
+                                                            <input class="form-check-input" type="checkbox" id="select-all-missing">
+                                                            <label class="form-check-label" for="select-all-missing"><strong>Select All</strong></label>
+                                                        </div>
+                                                        <button class="btn btn-warning btn-sm" id="generate-selected-arrears-btn" disabled>
+                                                            <i class="bi bi-lightning-charge me-1"></i>Generate Arrears for Selected
+                                                        </button>
+                                                    </div>
+                                                    <div class="table-responsive"><table class="table table-hover table-sm" id="soa-without-table">
+                                                        <thead><tr><th scope="col" width="40"><input type="checkbox" class="form-check-input" id="select-all-missing-top"></th><th scope="col">Block/Lot</th><th scope="col">Owner</th><th scope="col">Lot Area</th><th scope="col">BAD</th><th scope="col">Email</th></tr></thead>
+                                                        <tbody></tbody>
+                                                    </table></div>
+                                                </div>
+                                                <div class="tab-pane fade" id="soa-ineligible-list">
+                                                    <div class="table-responsive"><table class="table table-hover table-sm" id="soa-ineligible-table">
+                                                        <thead><tr><th scope="col">Block/Lot</th><th scope="col">Owner</th><th scope="col">Lot Area</th><th scope="col">BAD</th><th scope="col">Reason</th></tr></thead>
+                                                        <tbody></tbody>
+                                                    </table></div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="card">
                                     <div class="card-header"><strong><i class="bi bi-envelope-paper me-1"></i> Bulk Send SOA by Month</strong></div>
                                     <div class="card-body">
                                         <p class="text-muted small">Send SOA emails to all homeowners with unpaid arrears for the selected month.</p>
@@ -7036,336 +7326,57 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 </div>
                             </div>
 
-                        </div>
-                    </div>
-
-                    <!-- ==================== EMAIL TAB ==================== -->
-                    <div class="tab-pane fade" id="tab-email" role="tabpanel">
-                        <div class="card">
-                            <div class="card-header"><strong><i class="bi bi-envelope-at me-1"></i> Email Configuration</strong></div>
-                            <div class="card-body">
-                                <div class="alert alert-info small">
-                                    <i class="bi bi-info-circle me-1"></i>
-                                    SMTP settings are saved in the <strong>General</strong> tab. This tab shows a quick reference and connection test.
-                                </div>
-                                <div class="row g-3">
-                                    <div class="col-md-6">
-                                        <div class="card bg-light">
-                                            <div class="card-body">
-                                                <h6><i class="bi bi-server me-1"></i>Current Configuration</h6>
-                                                <table class="table table-sm mb-0">
-                                                    <tr><td class="fw-bold">Host</td><td>${this.settings.smtp_host || '<em class="text-muted">Not set</em>'}</td></tr>
-                                                    <tr><td class="fw-bold">Port</td><td>${this.settings.smtp_port || '<em class="text-muted">Not set</em>'}</td></tr>
-                                                    <tr><td class="fw-bold">Encryption</td><td>${(this.settings.smtp_secure || 'tls').toUpperCase()}</td></tr>
-                                                    <tr><td class="fw-bold">Username</td><td>${this.settings.smtp_user || '<em class="text-muted">Not set</em>'}</td></tr>
-                                                    <tr><td class="fw-bold">Password</td><td>${this.settings.smtp_pass ? '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022' : '<em class="text-danger">Not set</em>'}</td></tr>
-                                                    <tr><td class="fw-bold">Logo URL</td><td>${this.settings.logo_url ? '<img src="' + this.settings.logo_url + '" style="max-height:30px;"> \u2714' : '<em class="text-danger">Not set</em>'}</td></tr>
-                                                </table>
+                            <!-- Import -->
+                            <div class="tab-pane fade" id="admin-import">
+                                <div class="card">
+                                    <div class="card-header"><strong><i class="bi bi-cloud-upload me-1"></i> Unified Import (CSV or XLSX)</strong></div>
+                                    <div class="card-body">
+                                        <div class="row gy-4">
+                                            <div class="col-lg-6">
+                                                <p class="text-muted small">Bulk import data across modules.</p>
+                                                <form class="import-form" id="unified-import-form">
+                                                    <div class="mb-3">
+                                                        <label class="form-label">Import Type</label>
+                                                        <select class="form-select" name="import_type" id="import-type-select" required>
+                                                            <option value="">Choose...</option>
+                                                            <option value="owners">Owners</option>
+                                                            <option value="properties">Properties</option>
+                                                            <option value="payments">Payments</option>
+                                                            <option value="expenses">Expenses</option>
+                                                            <option value="car_stickers">Car Stickers</option>
+                                                        </select>
+                                                    </div>
+                                                    <div class="mb-3">
+                                                        <label class="form-label">File (CSV / XLSX)</label>
+                                                        <input type="file" class="form-control" name="import_file" id="import-file-input" required accept=".csv,.xlsx">
+                                                        <div class="form-text" id="import-headers-hint">Pick a type to see the required headers.</div>
+                                                    </div>
+                                                    <div class="d-flex gap-2 flex-wrap">
+                                                        <button type="button" class="btn btn-outline-secondary" id="download-template-btn"><i class="bi bi-download me-1"></i>Download Template</button>
+                                                        <button type="submit" class="btn btn-secondary"><i class="bi bi-upload me-1"></i>Upload</button>
+                                                    </div>
+                                                </form>
                                             </div>
-                                        </div>
-                                    </div>
-                                    <div class="col-md-6">
-                                        <div class="card bg-light">
-                                            <div class="card-body">
-                                                <h6><i class="bi bi-lightbulb me-1"></i>Setup Tips</h6>
-                                                <ul class="small mb-0">
-                                                    <li><strong>Gmail:</strong> Enable 2FA, then create an <a href="https://myaccount.google.com/apppasswords" target="_blank">App Password</a></li>
-                                                    <li><strong>Host:</strong> smtp.gmail.com (Gmail), smtp.office365.com (Outlook)</li>
-                                                    <li><strong>Port:</strong> 587 (TLS) or 465 (SSL)</li>
-                                                    <li>The system sends SOAs as PDF attachments via PHPMailer</li>
-                                                    <li><strong>Logo URL:</strong> Use a publicly hosted image (e.g. imgur) for email compatibility</li>
+                                            <div class="col-lg-6">
+                                                <h6>Required &amp; Optional Headers</h6>
+                                                <ul class="small mb-3">
+                                                    <li><strong>Owners</strong>: first_name, last_name <span class="text-muted">(+ email, phone)</span></li>
+                                                    <li><strong>Properties</strong>: block, lot <span class="text-muted">(+ lot_area, model, etc.)</span></li>
+                                                    <li><strong>Payments</strong>: block, lot, payment_type, amount <span class="text-muted">(+ or_number, payment_date)</span></li>
+                                                    <li><strong>Expenses</strong>: expense_date, category, amount <span class="text-muted">(+ description, vendor)</span></li>
+                                                    <li><strong>Car Stickers</strong>: block, lot, sticker_number <span class="text-muted">(+ plate_number, etc.)</span></li>
                                                 </ul>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                        ${isSuperadmin ? `
-                        <div class="card mt-3">
-                            <div class="card-header"><strong><i class="bi bi-rocket-takeoff me-1"></i> Portal Migration Announcement</strong></div>
-                            <div class="card-body">
-                                <p class="text-muted small mb-3">Send a one-time postcard email announcing the move to the new homeowner portal at <strong>nllbhoainc.site/portal</strong>. Includes QR code and step-by-step instructions.</p>
-                                <div class="row g-3 align-items-end">
-                                    <div class="col-md-4">
-                                        <label class="form-label fw-semibold">Send Mode</label>
-                                        <select id="portal-email-mode" class="form-select">
-                                            <option value="test">Test \u2014 Send to my email only</option>
-                                            <option value="all">All Homeowners with email</option>
-                                        </select>
-                                    </div>
-                                    <div class="col-md-4" id="portal-email-test-col">
-                                        <label class="form-label fw-semibold">Test Email Address</label>
-                                        <input type="email" id="portal-email-test-addr" class="form-control" value="${this.user?.email || this.settings.smtp_user || ''}" placeholder="your@email.com">
-                                    </div>
-                                    <div class="col-md-4">
-                                        <button id="portal-email-send-btn" class="btn btn-primary w-100"><i class="bi bi-send me-1"></i>Send Portal Announcement</button>
-                                    </div>
-                                </div>
-                                <div id="portal-email-result" class="mt-3" style="display:none;"></div>
-                            </div>
-                        </div>` : ''}
-                    </div>
-
-                    <!-- ==================== MODULES TAB ==================== -->
-                    <div class="tab-pane fade" id="tab-modules" role="tabpanel">
-                        <div class="d-flex justify-content-between align-items-center mb-3">
-                            <div>
-                                <h5 class="mb-1"><i class="bi bi-grid-1x2 me-2"></i>Module Settings</h5>
-                                <p class="text-muted small mb-0">Configure preferences and behavior for each system module.</p>
-                            </div>
-                            <button class="btn btn-primary btn-sm" id="save-all-module-settings-btn"><i class="bi bi-check-lg me-1"></i>Save All Settings</button>
-                        </div>
-                        <div id="module-settings-container" class="row g-3"></div>
-                    </div>
-
-                    <!-- ==================== REFERENCE DATA TAB ==================== -->
-                    <div class="tab-pane fade" id="tab-refdata" role="tabpanel">
-                        <div class="d-flex justify-content-between align-items-center mb-3">
-                            <div>
-                                <h5 class="mb-1"><i class="bi bi-database me-2"></i>Reference Data</h5>
-                                <p class="text-muted small mb-0">Manage dropdown values, categories, and lookup data used across the system.</p>
-                            </div>
-                            <div class="d-flex gap-2">
-                                <input type="text" class="form-control form-control-sm" id="refdata-search" placeholder="Search categories..." style="width:220px">
-                                ${isSuperadmin ? '<button class="btn btn-primary btn-sm" id="add-refdata-category-btn"><i class="bi bi-plus-circle me-1"></i>New Category</button>' : ''}
-                            </div>
-                        </div>
-                        <div id="refdata-container"></div>
-                    </div>
-
-                    <!-- ==================== LEGAL TAB ==================== -->
-                    <div class="tab-pane fade" id="tab-legal" role="tabpanel">
-                        <h5 class="mb-3"><i class="bi bi-shield-check me-2"></i>Legal Templates</h5>
-                        <p class="text-muted small mb-3">Configure legal notices and disclaimers used in SOA PDFs, delinquency letters, and email communications.</p>
-                        <div class="row g-3">
-                            <div class="col-lg-6">
-                                <div class="card h-100">
-                                    <div class="card-header"><i class="bi bi-file-earmark-text me-1"></i>SOA Disclaimer</div>
-                                    <div class="card-body">
-                                        <textarea class="form-control" name="legal_soa_disclaimer" rows="4" placeholder="Disclaimer text shown at the bottom of SOA PDFs...">${this.settings.legal_soa_disclaimer || ''}</textarea>
-                                        <small class="text-muted">Appears at the footer of every Statement of Account PDF.</small>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="col-lg-6">
-                                <div class="card h-100">
-                                    <div class="card-header"><i class="bi bi-exclamation-triangle me-1"></i>Delinquency Notice</div>
-                                    <div class="card-body">
-                                        <textarea class="form-control" name="legal_delinquency_notice" rows="4" placeholder="Notice text inserted into delinquency letters...">${this.settings.legal_delinquency_notice || ''}</textarea>
-                                        <small class="text-muted">Inserted into delinquency notice letters after the balance summary.</small>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="col-lg-6">
-                                <div class="card h-100">
-                                    <div class="card-header"><i class="bi bi-envelope-check me-1"></i>Email Confidentiality</div>
-                                    <div class="card-body">
-                                        <textarea class="form-control" name="legal_email_confidentiality" rows="4" placeholder="Confidentiality notice for emails...">${this.settings.legal_email_confidentiality || ''}</textarea>
-                                        <small class="text-muted">Confidentiality notice shown in all outgoing email footers.</small>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="col-lg-6">
-                                <div class="card h-100">
-                                    <div class="card-header"><i class="bi bi-lock me-1"></i>Data Privacy Notice (DPA)</div>
-                                    <div class="card-body">
-                                        <textarea class="form-control" name="legal_dpa_notice" rows="4" placeholder="Data Privacy Act compliance notice...">${this.settings.legal_dpa_notice || ''}</textarea>
-                                        <small class="text-muted">RA 10173 compliance notice shown in email footers alongside confidentiality notice.</small>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="mt-3 d-flex align-items-center gap-2">
-                            <button class="btn btn-primary btn-sm" id="save-legal-settings-btn"><i class="bi bi-check-lg me-1"></i>Save Legal Templates</button>
-                            <span id="legal-save-status" class="small"></span>
-                        </div>
-                    </div>
-
-                    ${isSuperadmin ? `
-                    <div class="tab-pane fade" id="tab-bonds" role="tabpanel">
-                        <div class="card">
-                            <div class="card-header d-flex justify-content-between align-items-center">
-                                <strong><i class="bi bi-cash-coin me-1"></i> Bond Types Configuration</strong>
-                                <button class="btn btn-sm btn-primary" id="create-bond-type-btn"><i class="bi bi-plus-circle me-1"></i>Create New Bond Type</button>
-                            </div>
-                            <div class="card-body">
-                                <p class="text-muted small mb-3">Configure construction bond types, amounts, and non-refundable fees. Custom bond codes are fully supported.</p>
-                                <div id="bond-types-table-container">
-                                    <div class="text-center p-4"><div class="spinner-border"></div></div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- ==================== SOA MANAGEMENT CENTER TAB ==================== -->
-                    <div class="tab-pane fade" id="tab-soa-mgmt" role="tabpanel">
-                        <div class="card mb-3">
-                            <div class="card-header"><strong><i class="bi bi-clipboard2-pulse me-1"></i> SOA Coverage Report</strong></div>
-                            <div class="card-body">
-                                <p class="text-muted small">View which properties have arrears generated for a specific period and which are missing. Selectively generate arrears for uncovered properties.</p>
-                                <div class="row g-2 align-items-end mb-3">
-                                    <div class="col-md-3">
-                                        <label for="soa-report-month" class="form-label">Month</label>
-                                        <select id="soa-report-month" class="form-select">${monthOptions}</select>
-                                    </div>
-                                    <div class="col-md-3">
-                                        <label for="soa-report-year" class="form-label">Year</label>
-                                        <input type="number" id="soa-report-year" class="form-control" value="${currentYear}">
-                                    </div>
-                                    <div class="col-md-3">
-                                        <button id="run-soa-coverage-btn" class="btn btn-primary w-100"><i class="bi bi-search me-1"></i>Run Report</button>
-                                    </div>
-                                    <div class="col-md-3">
-                                        <button id="export-soa-coverage-btn" class="btn btn-outline-secondary w-100" disabled><i class="bi bi-download me-1"></i>Export CSV</button>
-                                    </div>
-                                </div>
-
-                                <!-- Summary Cards -->
-                                <div class="row g-2 mb-3" id="soa-coverage-summary" style="display:none;">
-                                    <div class="col-6 col-md-3">
-                                        <div class="card text-center bg-primary text-white">
-                                            <div class="card-body py-2">
-                                                <div class="fs-4 fw-bold" id="soa-total-props">0</div>
-                                                <small>Total Properties</small>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div class="col-6 col-md-3">
-                                        <div class="card text-center bg-success text-white">
-                                            <div class="card-body py-2">
-                                                <div class="fs-4 fw-bold" id="soa-with-arrear">0</div>
-                                                <small>With Arrears</small>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div class="col-6 col-md-3">
-                                        <div class="card text-center bg-warning">
-                                            <div class="card-body py-2">
-                                                <div class="fs-4 fw-bold" id="soa-without-arrear">0</div>
-                                                <small>Missing Arrears</small>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div class="col-6 col-md-3">
-                                        <div class="card text-center bg-secondary text-white">
-                                            <div class="card-body py-2">
-                                                <div class="fs-4 fw-bold" id="soa-ineligible">0</div>
-                                                <small>Ineligible</small>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <!-- Coverage Results -->
-                                <div id="soa-coverage-results" style="display:none;">
-                                    <!-- Sub-tabs for coverage categories -->
-                                    <ul class="nav nav-pills mb-3" id="soaCoverageTabs">
-                                        <li class="nav-item">
-                                            <button class="nav-link active" data-bs-toggle="pill" data-bs-target="#soa-with-list" type="button">
-                                                <i class="bi bi-check-circle text-success me-1"></i>With Arrears <span class="badge bg-success ms-1" id="soa-with-badge">0</span>
-                                            </button>
-                                        </li>
-                                        <li class="nav-item">
-                                            <button class="nav-link" data-bs-toggle="pill" data-bs-target="#soa-without-list" type="button">
-                                                <i class="bi bi-exclamation-triangle text-warning me-1"></i>Missing <span class="badge bg-warning ms-1" id="soa-without-badge">0</span>
-                                            </button>
-                                        </li>
-                                        <li class="nav-item">
-                                            <button class="nav-link" data-bs-toggle="pill" data-bs-target="#soa-ineligible-list" type="button">
-                                                <i class="bi bi-dash-circle text-secondary me-1"></i>Ineligible <span class="badge bg-secondary ms-1" id="soa-ineligible-badge">0</span>
-                                            </button>
-                                        </li>
-                                    </ul>
-
-                                    <div class="tab-content">
-                                        <div class="tab-pane fade show active" id="soa-with-list">
-                                            <div class="table-responsive"><table class="table table-hover table-sm" id="soa-with-table">
-                                                <thead><tr><th>Block/Lot</th><th>Owner</th><th>Lot Area</th><th>Amount</th><th>Status</th><th>Email</th></tr></thead>
-                                                <tbody></tbody>
-                                            </table></div>
-                                        </div>
-                                        <div class="tab-pane fade" id="soa-without-list">
-                                            <div class="mb-2 d-flex justify-content-between align-items-center">
-                                                <div class="form-check">
-                                                    <input class="form-check-input" type="checkbox" id="select-all-missing">
-                                                    <label class="form-check-label" for="select-all-missing"><strong>Select All</strong></label>
+                                                <div class="alert alert-info small mb-0">
+                                                    <i class="bi bi-lightbulb me-1"></i><strong>Tip:</strong> Download the template for each type to get started.
                                                 </div>
-                                                <button class="btn btn-warning btn-sm" id="generate-selected-arrears-btn" disabled>
-                                                    <i class="bi bi-lightning-charge me-1"></i>Generate Arrears for Selected
-                                                </button>
                                             </div>
-                                            <div class="table-responsive"><table class="table table-hover table-sm" id="soa-without-table">
-                                                <thead><tr><th width="40"><input type="checkbox" class="form-check-input" id="select-all-missing-top"></th><th>Block/Lot</th><th>Owner</th><th>Lot Area</th><th>BAD</th><th>Email</th></tr></thead>
-                                                <tbody></tbody>
-                                            </table></div>
-                                        </div>
-                                        <div class="tab-pane fade" id="soa-ineligible-list">
-                                            <div class="table-responsive"><table class="table table-hover table-sm" id="soa-ineligible-table">
-                                                <thead><tr><th>Block/Lot</th><th>Owner</th><th>Lot Area</th><th>BAD</th><th>Reason</th></tr></thead>
-                                                <tbody></tbody>
-                                            </table></div>
                                         </div>
                                     </div>
                                 </div>
                             </div>
-                        </div>
-                    </div>
 
-                    <!-- ==================== IMPORT TAB ==================== -->
-                    <div class="tab-pane fade" id="tab-import" role="tabpanel">
-                        <div class="card">
-                            <div class="card-header"><strong><i class="bi bi-cloud-upload me-1"></i> Unified Import (CSV or XLSX)</strong></div>
-                            <div class="card-body">
-                                <div class="row gy-4">
-                                    <div class="col-lg-6">
-                                        <p class="text-muted small">Bulk import data across modules. Supported: owners, properties, payments, expenses, car_stickers.</p>
-                                        <form class="import-form" id="unified-import-form">
-                                            <div class="mb-3">
-                                                <label class="form-label">Import Type</label>
-                                                <select class="form-select" name="import_type" id="import-type-select" required>
-                                                    <option value="">Choose...</option>
-                                                    <option value="owners">Owners</option>
-                                                    <option value="properties">Properties</option>
-                                                    <option value="payments">Payments</option>
-                                                    <option value="expenses">Expenses</option>
-                                                    <option value="car_stickers">Car Stickers</option>
-                                                </select>
-                                            </div>
-                                            <div class="mb-3">
-                                                <label class="form-label">File (CSV / XLSX)</label>
-                                                <input type="file" class="form-control" name="import_file" id="import-file-input" required accept=".csv,.xlsx">
-                                                <div class="form-text" id="import-headers-hint">Pick a type to see the required headers.</div>
-                                            </div>
-                                            <div class="d-flex gap-2 flex-wrap">
-                                                <button type="button" class="btn btn-outline-secondary" id="download-template-btn"><i class="bi bi-download me-1"></i>Download Template</button>
-                                                <button type="submit" class="btn btn-secondary"><i class="bi bi-upload me-1"></i>Upload</button>
-                                            </div>
-                                        </form>
-                                    </div>
-                                    <div class="col-lg-6">
-                                        <h6>Required &amp; Optional Headers</h6>
-                                        <ul class="small mb-3" id="import-headers-list">
-                                            <li><strong>Owners</strong>: first_name, last_name <span class="text-muted">(+ email, phone)</span></li>
-                                            <li><strong>Properties</strong>: block, lot <span class="text-muted">(+ lot_area, model, owner_first_name, owner_last_name, buyers_acceptance_date, move_in_date, status, is_pasalo)</span></li>
-                                            <li><strong>Payments</strong>: block, lot, payment_type, amount <span class="text-muted">(+ or_number, payment_date)</span></li>
-                                            <li><strong>Expenses</strong>: expense_date, category, amount <span class="text-muted">(+ description, vendor, receipt_number)</span></li>
-                                            <li><strong>Car Stickers</strong>: block, lot, sticker_number <span class="text-muted">(+ plate_number, vehicle_make_model, year_issued)</span></li>
-                                        </ul>
-                                        <div class="alert alert-info small mb-0">
-                                            <i class="bi bi-lightbulb me-1"></i><strong>Tip:</strong> You don't need to know any IDs. Use owner names for properties, and block+lot to reference properties in payments and stickers. Download the template for each type to get started.
-                                        </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- ==================== TOOLS TAB ==================== -->
-                    <div class="tab-pane fade" id="tab-tools" role="tabpanel">
-                        <div class="row g-3">
-                            <div class="col-12">
+                            <!-- System Overview -->
+                            <div class="tab-pane fade" id="admin-tools">
                                 <div class="card">
                                     <div class="card-header"><strong><i class="bi bi-database-gear me-1"></i> System Overview</strong></div>
                                     <div class="card-body">
@@ -7375,14 +7386,14 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                             <h6 class="mt-4"><i class="bi bi-clock-history me-1"></i>Recent Activity</h6>
                                             <div class="table-responsive">
                                                 <table class="table table-sm table-hover" id="recent-activity-table">
-                                                    <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Details</th></tr></thead>
+                                                    <thead><tr><th scope="col">Time</th><th scope="col">User</th><th scope="col">Action</th><th scope="col">Details</th></tr></thead>
                                                     <tbody></tbody>
                                                 </table>
                                             </div>
                                             <h6 class="mt-4"><i class="bi bi-hdd-stack me-1"></i>Database Tables</h6>
                                             <div class="table-responsive">
                                                 <table class="table table-sm table-hover" id="db-tables-table">
-                                                    <thead><tr><th>Table</th><th class="text-end">Rows</th><th class="text-end">Size (MB)</th></tr></thead>
+                                                    <thead><tr><th scope="col">Table</th><th scope="col" class="text-end">Rows</th><th scope="col" class="text-end">Size (MB)</th></tr></thead>
                                                     <tbody></tbody>
                                                 </table>
                                             </div>
@@ -7390,115 +7401,44 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     </div>
                                 </div>
                             </div>
+
+                            <!-- Data Health -->
+                            <div class="tab-pane fade" id="admin-health">
+                                <div class="card mb-3">
+                                    <div class="card-header d-flex justify-content-between align-items-center">
+                                        <strong><i class="bi bi-heart-pulse me-1"></i> Data Integrity Report</strong>
+                                        <button id="run-health-check-btn" class="btn btn-sm btn-primary"><i class="bi bi-arrow-clockwise me-1"></i>Run Health Check</button>
+                                    </div>
+                                    <div class="card-body">
+                                        <p class="text-muted small">Scan the database for data quality issues. Click on any issue count to see affected records.</p>
+                                        <div id="health-check-results" style="display:none;">
+                                            <div class="row g-2 mb-3" id="health-summary-cards"></div>
+                                            <div class="row g-2" id="health-issue-cards"></div>
+                                        </div>
+                                        <div id="health-check-loading" style="display:none;" class="text-center p-4">
+                                            <div class="spinner-border"></div><p class="mt-2 text-muted">Scanning database...</p>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="card" id="health-detail-card" style="display:none;">
+                                    <div class="card-header d-flex justify-content-between align-items-center">
+                                        <strong id="health-detail-title">Issue Details</strong>
+                                        <button class="btn btn-sm btn-outline-secondary" id="close-health-detail"><i class="bi bi-x-lg"></i></button>
+                                    </div>
+                                    <div class="card-body">
+                                        <div class="table-responsive" id="health-detail-table-container"></div>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
-
-                    <!-- ==================== DATA HEALTH TAB ==================== -->
-                    <div class="tab-pane fade" id="tab-health" role="tabpanel">
-                        <div class="card mb-3">
-                            <div class="card-header d-flex justify-content-between align-items-center">
-                                <strong><i class="bi bi-heart-pulse me-1"></i> Data Integrity Report</strong>
-                                <button id="run-health-check-btn" class="btn btn-sm btn-primary"><i class="bi bi-arrow-clockwise me-1"></i>Run Health Check</button>
-                            </div>
-                            <div class="card-body">
-                                <p class="text-muted small">Scan the entire database for data quality issues. Click on any issue count to see affected records.</p>
-                                <div id="health-check-results" style="display:none;">
-                                    <div class="row g-2 mb-3" id="health-summary-cards"></div>
-                                    <div class="row g-2" id="health-issue-cards"></div>
-                                </div>
-                                <div id="health-check-loading" style="display:none;" class="text-center p-4">
-                                    <div class="spinner-border"></div><p class="mt-2 text-muted">Scanning database...</p>
-                                </div>
-                            </div>
-                        </div>
-                        <!-- Drill-down detail modal area -->
-                        <div class="card" id="health-detail-card" style="display:none;">
-                            <div class="card-header d-flex justify-content-between align-items-center">
-                                <strong id="health-detail-title">Issue Details</strong>
-                                <button class="btn btn-sm btn-outline-secondary" id="close-health-detail"><i class="bi bi-x-lg"></i></button>
-                            </div>
-                            <div class="card-body">
-                                <div class="table-responsive" id="health-detail-table-container"></div>
-                            </div>
-                        </div>
-                    </div>
-
                     ` : ''}
                 </div>`;
 
                 // ===== POST-RENDER WIRING =====
 
-                // Portal Migration Email wiring
+                // Bond Types + Admin Tools (superadmin only)
                 if (isSuperadmin) {
-                    const portalModeSelect = container.querySelector('#portal-email-mode');
-                    const portalTestCol = container.querySelector('#portal-email-test-col');
-                    const portalSendBtn = container.querySelector('#portal-email-send-btn');
-                    if (portalModeSelect) {
-                        portalModeSelect.addEventListener('change', () => {
-                            if (portalTestCol) portalTestCol.style.display = portalModeSelect.value === 'test' ? '' : 'none';
-                        });
-                    }
-                    if (portalSendBtn) {
-                        portalSendBtn.addEventListener('click', async () => {
-                            const mode = portalModeSelect?.value || 'test';
-                            const resultDiv = document.getElementById('portal-email-result');
-
-                            if (mode === 'all') {
-                                if (!confirm('This will send the portal migration email to ALL homeowners with an email address on file.\n\nEmails will be queued and sent in the background \u2014 you can continue using the system.\n\nContinue?')) return;
-                            }
-
-                            const payload = { mode };
-                            if (mode === 'test') {
-                                payload.test_email = document.getElementById('portal-email-test-addr')?.value || '';
-                                if (!payload.test_email) { this.showToast('Please enter a test email address', 'warning'); return; }
-                            }
-
-                            portalSendBtn.disabled = true;
-                            portalSendBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Fetching recipients...';
-                            if (resultDiv) { resultDiv.style.display = 'none'; }
-
-                            try {
-                                const res = await this.api('get_portal_migration_recipients', payload);
-                                if (!res || res.status !== 'success' || !res.data?.length) {
-                                    throw new Error(res?.message || 'No recipients found.');
-                                }
-
-                                const items = res.data.map(r => ({
-                                    type: 'portal_migration',
-                                    email: r.email,
-                                    display_name: r.display_name,
-                                    label: r.display_name || r.email
-                                }));
-
-                                this.enqueueEmails(items, 'Portal Migration Email');
-
-                                if (resultDiv) {
-                                    resultDiv.innerHTML = `<div class="alert alert-info small mb-0">
-                                        <i class="bi bi-send-check me-1"></i>
-                                        <strong>${items.length} email${items.length !== 1 ? 's' : ''} queued.</strong> Sending in the background \u2014 you can navigate away. Check the progress widget at the bottom-right.
-                                    </div>`;
-                                    resultDiv.style.display = '';
-                                }
-                                this.showToast(`${items.length} emails queued for sending`, 'success');
-                            } catch (err) {
-                                this.showToast('Failed: ' + err.message, 'danger');
-                                if (resultDiv) {
-                                    resultDiv.innerHTML = `<div class="alert alert-danger small mb-0"><i class="bi bi-exclamation-triangle me-1"></i>${this.sanitizeHTML(err.message)}</div>`;
-                                    resultDiv.style.display = '';
-                                }
-                            } finally {
-                                portalSendBtn.disabled = false;
-                                portalSendBtn.innerHTML = '<i class="bi bi-send me-1"></i>Send Portal Announcement';
-                            }
-                        });
-                    }
-                }
-
-                // Bond Types (superadmin only)
-                if (isSuperadmin) {
-                    this.loadBondTypes();
-                    container.querySelector('#create-bond-type-btn')?.addEventListener('click', () => this.showBondTypeModal(null));
-
                     // SOA Coverage Report wiring
                     this.wireSOACoverageReport(container, monthOptions);
 
@@ -7510,7 +7450,6 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     container.querySelector('#close-health-detail')?.addEventListener('click', () => {
                         document.getElementById('health-detail-card').style.display = 'none';
                     });
-
                 }
 
                 // Import helper wiring (header hints + template download)
@@ -7577,16 +7516,61 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     if (sel) sel.value = currentMonth;
                 });
 
-                // Billing mode toggle visibility
-                document.getElementById('dues-billing-mode')?.addEventListener('change', (e) => {
-                    const isFlat = e.target.value === 'flat_rate';
-                    document.getElementById('dues-per-sqm-wrap').style.display = isFlat ? 'none' : '';
-                    document.getElementById('dues-flat-rate-wrap').style.display = isFlat ? '' : 'none';
+                // ===== BILLING DUES & FEES SAVE =====
+                container.querySelector('#save-billing-general-btn')?.addEventListener('click', async (e) => {
+                    const btn = e.currentTarget;
+                    const status = document.getElementById('billing-general-save-status');
+                    const esoaMode = document.querySelector('input[name="esoa_generation_mode"]:checked')?.value || 'automatic';
+                    const payload = {
+                        prorate_first_month: document.getElementById('billing-prorate')?.checked ? '1' : '0',
+                        esoa_generation_mode: esoaMode,
+                        payment_terms_good_standing: document.getElementById('billing-payment-terms-gs')?.checked ? '1' : '0',
+                    };
+                    btn.disabled = true;
+                    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving...';
+                    const result = await this.api('save_settings', payload, 'POST');
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>Save Dues & Fees';
+                    if (result && result.status === 'success') {
+                        Object.keys(payload).forEach(k => this.settings[k] = payload[k]);
+                        if (status) { status.textContent = '\u2714 Saved'; status.className = 'text-success small'; setTimeout(() => status.textContent = '', 3000); }
+                    } else {
+                        if (status) { status.textContent = '\u2716 Failed'; status.className = 'text-danger small'; }
+                    }
+                });
+
+                // ===== SMTP SETTINGS SAVE =====
+                container.querySelector('#save-smtp-settings-btn')?.addEventListener('click', async (e) => {
+                    const btn = e.currentTarget;
+                    const status = document.getElementById('smtp-save-status');
+                    const payload = {
+                        smtp_host: document.getElementById('smtp-host')?.value || '',
+                        smtp_port: document.getElementById('smtp-port')?.value || '',
+                        smtp_secure: document.getElementById('smtp-secure')?.value || 'tls',
+                        smtp_user: document.getElementById('smtp-user')?.value || '',
+                        smtp_pass: document.getElementById('smtp-pass')?.value || '',
+                    };
+                    btn.disabled = true;
+                    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving...';
+                    const result = await this.api('save_settings', payload, 'POST');
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>Save Email Settings';
+                    if (result && result.status === 'success') {
+                        Object.keys(payload).forEach(k => this.settings[k] = payload[k]);
+                        if (status) { status.textContent = '\u2714 Saved'; status.className = 'text-success small'; setTimeout(() => status.textContent = '', 3000); }
+                    } else {
+                        if (status) { status.textContent = '\u2716 Failed'; status.className = 'text-danger small'; }
+                    }
                 });
 
                 // ===== MODULE SETTINGS TAB WIRING =====
                 this.renderModuleSettingsTab();
                 container.querySelector('#save-all-module-settings-btn')?.addEventListener('click', () => this.saveAllModuleSettings());
+
+                // ===== SOA TEMPLATES TAB WIRING =====
+                document.getElementById('soatpl-tab')?.addEventListener('shown.bs.tab', () => {
+                    if (!this._soaTplLoaded) this.loadSoaTemplates();
+                });
 
                 // ===== REFERENCE DATA TAB WIRING =====
                 document.getElementById('refdata-tab')?.addEventListener('shown.bs.tab', () => {
@@ -7597,8 +7581,11 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
                 // ===== DEEP-LINK TAB ACTIVATION (e.g. #/settings/billing) =====
                 if (tabId) {
+                    // Backward-compatible tab ID mapping
+                    const tabMap = { general: 'profile', legal: 'email', 'soa-mgmt': 'admin', import: 'admin', tools: 'admin', health: 'admin', 'soa-templates': 'soatpl' };
+                    const resolvedTab = tabMap[tabId] || tabId;
                     setTimeout(() => {
-                        const tabEl = document.getElementById(`${tabId}-tab`);
+                        const tabEl = document.getElementById(`${resolvedTab}-tab`);
                         if (tabEl && typeof bootstrap !== 'undefined') {
                             new bootstrap.Tab(tabEl).show();
                         }
@@ -8174,7 +8161,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     // Build table dynamically based on columns
                     const columns = Object.keys(records[0]);
                     let html = '<table class="table table-sm table-hover"><thead><tr>';
-                    columns.forEach(col => { html += `<th>${col.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}</th>`; });
+                    columns.forEach(col => { html += `<th scope="col">${col.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}</th>`; });
                     html += '</tr></thead><tbody>';
                     records.forEach(rec => {
                         html += '<tr>';
@@ -8219,12 +8206,12 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         <table class="table table-hover">
                             <thead>
                                 <tr>
-                                    <th>Code</th>
-                                    <th>Display Name</th>
-                                    <th class="text-end">Total Amount</th>
-                                    <th class="text-end">Non-Refundable</th>
-                                    <th class="text-center">Status</th>
-                                    <th class="text-center">Actions</th>
+                                    <th scope="col">Code</th>
+                                    <th scope="col">Display Name</th>
+                                    <th scope="col" class="text-end">Total Amount</th>
+                                    <th scope="col" class="text-end">Non-Refundable</th>
+                                    <th scope="col" class="text-center">Status</th>
+                                    <th scope="col" class="text-center">Actions</th>
                                 </tr>
                             </thead>
                             <tbody>`;
@@ -8541,6 +8528,10 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 sessionStorage.setItem('user', JSON.stringify(result.user)); 
                 this.user = result.user; 
                 this.initSessionTimeout(); 
+
+                // Force re-fetch of settings with authenticated session
+                // (pre-auth fetch only returns safe_keys, missing module_*_enabled)
+                this.settings = null;
 
                 // Check if password change is required
                 if (result.user.must_change_password == 1 || result.user.password_expired) {
@@ -9248,7 +9239,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     // NEW: Add checkbox header
                     // On mobile, show only first 2 visible columns + expand toggle; hide the rest
                     const isMobile = window.innerWidth <= 767;
-                    const tableHeaders = `<th class="text-center d-mobile-none" style="width: 1%;"><input type="checkbox" id="select-all-checkbox"></th>` + orderedVisibleHeaders.map((key, idx) => { const c = columnConfig[key]; const hideClass = (isMobile && idx >= 2) ? ' d-mobile-none' : ''; return `<th class="${hideClass}"${c.tooltip ? ` title="${c.tooltip}" style="cursor:help"` : ''}>${c.header}</th>`; }).join('') + (actionColumnRenderer ? '<th class="d-mobile-none">Actions</th>' : '') + (isMobile ? '<th style="width:28px"></th>' : '');
+                    const tableHeaders = `<th scope="col" class="text-center d-mobile-none" style="width: 1%;"><input type="checkbox" id="select-all-checkbox"></th>` + orderedVisibleHeaders.map((key, idx) => { const c = columnConfig[key]; const hideClass = (isMobile && idx >= 2) ? ' d-mobile-none' : ''; return `<th scope="col" class="${hideClass}"${c.tooltip ? ` title="${c.tooltip}" style="cursor:help"` : ''}>${c.header}</th>`; }).join('') + (actionColumnRenderer ? '<th scope="col" class="d-mobile-none">Actions</th>' : '') + (isMobile ? '<th scope="col" style="width:28px"></th>' : '');
                     
                     let tableRows = '';
                     let lastBlock = null;
@@ -9526,7 +9517,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 <div class="modal fade" id="${modalId}" tabindex="-1">
                     <div class="modal-dialog">
                         <div class="modal-content">
-                            <div class="modal-header"><h5 class="modal-title">Bulk Edit ${ids.length} Payments</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                            <div class="modal-header"><h5 class="modal-title">Bulk Edit ${ids.length} Payments</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
                             <div class="modal-body">
                                 <p>Only fill the fields you want to change for all selected items.</p>
                                 <div class="mb-3">
@@ -9604,7 +9595,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 const modalHTML = `
                 <div class="modal fade" id="${modalId}" tabindex="-1">
                     <div class="modal-dialog"><div class="modal-content">
-                        <div class="modal-header"><h5 class="modal-title">Bulk Edit ${ids.length} Inventory Items</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                        <div class="modal-header"><h5 class="modal-title">Bulk Edit ${ids.length} Inventory Items</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
                         <div class="modal-body">
                             <p>Only fill the fields you want to change.</p>
                             <div class="mb-3"><label class="form-label">Set Status</label><select id="bulk-inventory-status" class="form-select"><option value="">-- Don't Change --</option>${statusOptions}</select></div>
@@ -9662,7 +9653,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         <div class="modal-content">
                             <div class="modal-header">
                                 <h5 class="modal-title">Bulk Edit ${ids.length} Properties</h5>
-                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                             </div>
                             <div class="modal-body">
                                 <p>The changes made here will apply to all selected properties.</p>
@@ -9763,7 +9754,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     <div class="d-flex justify-content-between align-items-center pt-3 pb-2 mb-3">
                         <h1 class="h3 mb-0">Homeowner Management</h1>
                         <div class="d-flex gap-1 align-items-center">
-                            <a href="resources/properties-guide.html#owners" target="_blank" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
+                            <a href="resources/properties-guide.html#owners" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
                             <button class="btn btn-primary btn-sm add-btn"><i class="bi bi-plus-circle me-1"></i>Add New</button>
                         </div>
                     </div>
@@ -9781,7 +9772,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     actionColumnRenderer: o => { let b = ''; if (this.hasAccess('owners_edit')) b += `<button class="btn btn-sm btn-outline-primary edit-btn me-1" title="Edit"><i class="bi bi-pencil"></i></button>`; if (this.hasAccess('owners_delete')) b += `<button class="btn btn-sm btn-outline-danger delete-btn" title="Delete"><i class="bi bi-trash"></i></button>`; return b || '<span class="text-muted small">View only</span>'; }, 
                     modalRenderer: async () => { 
                         if (document.getElementById('owners-modal')) return;
-                        document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="owners-modal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="owners-modal-title">Owner Details</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><form id="owners-form"><div class="modal-body"><input type="hidden" name="id"><div class="mb-3"><label class="form-label">First Name</label><input type="text" class="form-control" name="first_name" required></div><div class="mb-3"><label class="form-label">Last Name</label><input type="text" class="form-control" name="last_name" required></div><div class="mb-3"><label class="form-label">Email</label><input type="email" class="form-control" name="email"></div><div class="mb-3"><label class="form-label">Phone</label><input type="tel" class="form-control" name="phone"></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save</button></div></form></div></div></div>`; 
+                        document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="owners-modal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="owners-modal-title">Owner Details</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><form id="owners-form"><div class="modal-body"><input type="hidden" name="id"><div class="mb-3"><label class="form-label">First Name</label><input type="text" class="form-control" name="first_name" required></div><div class="mb-3"><label class="form-label">Last Name</label><input type="text" class="form-control" name="last_name" required></div><div class="mb-3"><label class="form-label">Email</label><input type="email" class="form-control" name="email"></div><div class="mb-3"><label class="form-label">Phone</label><input type="tel" class="form-control" name="phone"></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save</button></div></form></div></div></div>`; 
                     }, 
                     formSubmitHandler: this.handleSaveOwner.bind(this) 
                 });
@@ -9899,7 +9890,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 <div class="modal-content">
                                     <div class="modal-header">
                                         <h5 class="modal-title" id="tenants-modal-title">Tenant Details</h5>
-                                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                                     </div>
                                     <form id="tenants-form">
                                         <div class="modal-body">
@@ -9992,9 +9983,9 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     this.propertiesState.secondarySort = 'block_lot';
                 }
                 
-                const apiParams = { type: 'properties', standing: this.propertiesState.filterStanding, status: this.propertiesState.filterStatus, pasalo: this.propertiesState.filterPasalo, moved_in: this.propertiesState.filterMovedIn, membership: this.propertiesState.filterMembership, developer: this.propertiesState.filterDeveloper, advance: this.propertiesState.filterAdvance, balance: this.propertiesState.filterBalance };
+                const apiParams = { standing: this.propertiesState.filterStanding, status: this.propertiesState.filterStatus, pasalo: this.propertiesState.filterPasalo, moved_in: this.propertiesState.filterMovedIn, membership: this.propertiesState.filterMembership, developer: this.propertiesState.filterDeveloper, advance: this.propertiesState.filterAdvance, balance: this.propertiesState.filterBalance };
                 const [data, behaviorResult] = await Promise.all([
-                    this.api('get_data', apiParams, 'GET'),
+                    this.api('get_properties', apiParams, 'GET'),
                     this.api('get_payment_behavior', {}, 'GET')
                 ]);
                 if (!data) return;
@@ -10378,7 +10369,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 <button class="btn btn-outline-secondary active" data-view="list" title="List View"><i class="bi bi-list-ul"></i></button>
                                 <button class="btn btn-outline-secondary" data-view="map" title="Map View"><i class="bi bi-map"></i></button>
                             </div>
-                            <a href="resources/properties-guide.html#properties" target="_blank" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
+                            <a href="resources/properties-guide.html#properties" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
                             <button class="btn btn-sm btn-outline-secondary" id="toggle-prop-filters-btn" title="Toggle Filters"><i class="bi bi-funnel"></i></button>
                             <button class="btn btn-sm btn-outline-info" id="toggle-prop-insights-btn" title="AI Insights"><i class="bi bi-stars"></i></button>
                             ${this.hasAccess('properties_edit') ? '<button class="btn btn-sm btn-primary" id="add-property-btn" title="Add Property"><i class="bi bi-plus-lg me-1"></i><span class="d-none d-lg-inline">Add Property</span></button>' : ''}
@@ -10571,7 +10562,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                            <small class="text-muted">Owner: ${this.sanitizeHTML(ownerName)}</small>
                         </div>
                         <div class="d-flex gap-1 align-items-center">
-                            <a href="resources/properties-guide.html#property-details" target="_blank" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
+                            <a href="resources/properties-guide.html#property-details" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
                             <a href="#/properties" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Back to List</a>
                         </div>
                     </div>
@@ -10580,7 +10571,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     <div class="d-flex flex-wrap gap-2 mb-3">
                         <button class="btn btn-sm btn-outline-primary view-soa-btn" data-id="${id}"><i class="bi bi-file-earmark-text me-1"></i>View SOA</button>
                         <a href="#/property-arrears/${id}" class="btn btn-sm btn-outline-warning"><i class="bi bi-journal-plus me-1"></i>Manage Arrears</a>
-                        ${this.hasAccess('pos') ? `<a href="#/pos" class="btn btn-sm btn-outline-success"><i class="bi bi-credit-card me-1"></i>Record Payment</a>` : ''}
+                        ${this.hasAccess('pos') && this.isModuleEnabled('payments') ? `<a href="#/pos" class="btn btn-sm btn-outline-success"><i class="bi bi-credit-card me-1"></i>Record Payment</a>` : ''}
                         ${isDelinquent ? `<button class="btn btn-sm btn-outline-danger" id="delinquent-letter-btn" data-id="${id}"><i class="bi bi-envelope-exclamation me-1"></i>Delinquent Letter</button>` : ''}
                         ${isDelinquent ? `<button class="btn btn-sm btn-outline-warning" id="send-reminder-btn" data-id="${id}"><i class="bi bi-bell me-1"></i>Send Reminder</button>` : ''}
                         <button class="btn btn-sm btn-outline-secondary" onclick="App.exportPropertySummary(${id})"><i class="bi bi-download me-1"></i>Export Summary</button>
@@ -10627,11 +10618,12 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     <!-- Section Tabs -->
                     <ul class="nav nav-tabs mt-3" id="propDetailTabs" role="tablist" style="border-bottom:2px solid #e2e8f0;">
                         <li class="nav-item" role="presentation"><button class="nav-link active fw-semibold" data-bs-toggle="tab" data-bs-target="#propTab-overview" type="button" role="tab"><i class="bi bi-person-vcard me-1"></i>Overview</button></li>
-                        <li class="nav-item" role="presentation"><button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#propTab-payments" type="button" role="tab"><i class="bi bi-receipt me-1"></i>Payments</button></li>
-                        <li class="nav-item" role="presentation"><button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#propTab-fines" type="button" role="tab"><i class="bi bi-exclamation-triangle me-1"></i>Fines</button></li>
-                        <li class="nav-item" role="presentation"><button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#propTab-collections" type="button" role="tab"><i class="bi bi-cash-stack me-1"></i>Collections</button></li>
+                        ${this.isModuleEnabled('payments') ? `<li class="nav-item" role="presentation"><button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#propTab-payments" type="button" role="tab"><i class="bi bi-receipt me-1"></i>Payments</button></li>` : ''}
+                        ${this.isModuleEnabled('violations') ? `<li class="nav-item" role="presentation"><button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#propTab-fines" type="button" role="tab"><i class="bi bi-exclamation-triangle me-1"></i>Fines</button></li>` : ''}
+                        ${this.isModuleEnabled('payments') ? `<li class="nav-item" role="presentation"><button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#propTab-collections" type="button" role="tab"><i class="bi bi-cash-stack me-1"></i>Collections</button></li>` : ''}
                         <li class="nav-item" role="presentation"><button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#propTab-tenants" type="button" role="tab"><i class="bi bi-people me-1"></i>Tenants</button></li>
                         <li class="nav-item" role="presentation"><button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#propTab-activity" type="button" role="tab"><i class="bi bi-clock-history me-1"></i>Activity</button></li>
+                        <li class="nav-item" role="presentation"><button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#propTab-services" type="button" role="tab"><i class="bi bi-link-45deg me-1"></i>Services</button></li>
                     </ul>
                     <div class="tab-content mt-3" id="propDetailTabContent">
                         <!-- Overview Tab -->
@@ -10671,7 +10663,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                             <h6 class="mt-4">Arrears / Dues Ledger</h6>
                                             <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
                                                 <table class="table table-sm table-hover mb-0">
-                                                    <thead><tr><th>Period</th><th class="text-end">Billed</th><th class="text-end">Paid</th><th class="text-end">Balance</th><th>Status</th></tr></thead>
+                                                    <thead><tr><th scope="col">Period</th><th scope="col" class="text-end">Billed</th><th scope="col" class="text-end">Paid</th><th scope="col" class="text-end">Balance</th><th scope="col">Status</th></tr></thead>
                                                     <tbody>${arrearRows}</tbody>
                                                 </table>
                                             </div>
@@ -10751,7 +10743,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                         <div class="card-header"><strong><i class="bi bi-receipt me-2"></i>Payment History</strong></div>
                                         <div class="table-responsive" style="max-height: 400px;">
                                             <table class="table table-hover mb-0">
-                                                <thead><tr><th>Date</th><th>Type</th><th>Receipt #</th><th class="text-end">Amount</th></tr></thead>
+                                                <thead><tr><th scope="col">Date</th><th scope="col">Type</th><th scope="col">Receipt #</th><th scope="col" class="text-end">Amount</th></tr></thead>
                                                 <tbody>${paymentRows}</tbody>
                                             </table>
                                         </div>
@@ -10775,10 +10767,12 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         <div class="tab-pane fade" id="propTab-tenants" role="tabpanel"><div id="propTab-tenants-content"><div class="text-center py-4"><div class="spinner-border spinner-border-sm text-primary"></div> Loading...</div></div></div>
                         <!-- Activity Tab -->
                         <div class="tab-pane fade" id="propTab-activity" role="tabpanel"><div id="propTab-activity-content"><div class="text-center py-4"><div class="spinner-border spinner-border-sm text-primary"></div> Loading...</div></div></div>
+                        <!-- Services Tab -->
+                        <div class="tab-pane fade" id="propTab-services" role="tabpanel"><div id="propTab-services-content"><div class="text-center py-4"><div class="spinner-border spinner-border-sm text-primary"></div> Loading...</div></div></div>
                     </div>`;
 
                 // Load enhanced tab content
-                const tabLoaded = { fines: false, collections: false, tenants: false, activity: false };
+                const tabLoaded = { fines: false, collections: false, tenants: false, activity: false, services: false };
                 const loadTabContent = async (tab) => {
                     if (tab === 'fines' && !tabLoaded.fines) {
                         tabLoaded.fines = true;
@@ -10797,6 +10791,15 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         const el = document.getElementById('propTab-activity-content');
                         if (el && this.renderPropertyActivityLog) await this.renderPropertyActivityLog(el, id);
                         this.addTimelineStyles?.();
+                    } else if (tab === 'services' && !tabLoaded.services) {
+                        tabLoaded.services = true;
+                        const el = document.getElementById('propTab-services-content');
+                        if (el && this._psRenderPropertyCard) {
+                            el.innerHTML = await this._psRenderPropertyCard(id);
+                            el.querySelectorAll('.ps-prop-assign-btn').forEach(btn => {
+                                btn.addEventListener('click', () => this._psShowAssignModal(parseInt(btn.dataset.property, 10)));
+                            });
+                        }
                     }
                 };
 
@@ -10808,6 +10811,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         else if (target === '#propTab-collections') loadTabContent('collections');
                         else if (target === '#propTab-tenants') loadTabContent('tenants');
                         else if (target === '#propTab-activity') loadTabContent('activity');
+                        else if (target === '#propTab-services') loadTabContent('services');
                     });
                 });
 
@@ -11134,7 +11138,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     <div class="modal-content">
                       <div class="modal-header">
                         <h5 class="modal-title"><i class="bi bi-house-add me-2"></i>Add New Property</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                       </div>
                       <div class="modal-body">
 
@@ -11312,10 +11316,38 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
                 mainModal.show();
 
+                // ── Load all existing block+lot pairs for duplicate check ────
+                const _existingBlockLots = new Set();
+                const _blData = await this.api('get_properties', { standing: 'all', status: 'all' }, 'GET');
+                if (_blData?.data) {
+                    _blData.data.forEach(p => _existingBlockLots.add(`${p.block}_${p.lot}`));
+                }
+
                 // ── Pasalo toggle ────────────────────────────────────────────
                 document.getElementById('ap-is-pasalo').addEventListener('change', function () {
                     document.getElementById('ap-assumed-row').style.display = this.checked ? '' : 'none';
                 });
+
+                // ── Live block+lot duplicate check ───────────────────────────
+                const _checkDuplicate = () => {
+                    const block = parseInt(document.getElementById('ap-block').value);
+                    const lot   = parseInt(document.getElementById('ap-lot').value);
+                    const lotInput = document.getElementById('ap-lot');
+                    const lotErr   = document.getElementById('ap-lot-err');
+                    if (block > 0 && lot > 0 && _existingBlockLots.has(`${block}_${lot}`)) {
+                        lotInput.classList.add('is-invalid');
+                        lotErr.textContent = `Block ${block} Lot ${lot} already exists.`;
+                        return true;
+                    }
+                    // Clear only if the error was a duplicate message
+                    if (lotErr.textContent.includes('already exists')) {
+                        lotInput.classList.remove('is-invalid');
+                        lotErr.textContent = '';
+                    }
+                    return false;
+                };
+                document.getElementById('ap-block').addEventListener('input', _checkDuplicate);
+                document.getElementById('ap-lot').addEventListener('input', _checkDuplicate);
 
                 // ── Arrears preview on acceptance date change ────────────────
                 let _previewTimer = null;
@@ -11364,26 +11396,6 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         _previewTimer = setTimeout(_triggerPreview, 300);
                     }
                 });
-
-                // ── Block/Lot duplicate check on blur ────────────────────────
-                const _checkDuplicate = async () => {
-                    const b = document.getElementById('ap-block').value;
-                    const l = document.getElementById('ap-lot').value;
-                    const errEl = document.getElementById('ap-lot-err');
-                    const lotInput = document.getElementById('ap-lot');
-                    if (!b || !l) return;
-                    const props = this.propertiesState.allData || [];
-                    const exists = props.some(p => String(p.block) === String(b) && String(p.lot) === String(l));
-                    if (exists) {
-                        lotInput.classList.add('is-invalid');
-                        errEl.textContent = `Block ${b} Lot ${l} already exists.`;
-                    } else {
-                        lotInput.classList.remove('is-invalid');
-                        errEl.textContent = '';
-                    }
-                };
-                document.getElementById('ap-block').addEventListener('blur', _checkDuplicate);
-                document.getElementById('ap-lot').addEventListener('blur', _checkDuplicate);
 
                 // ── Quick Add Owner modal ────────────────────────────────────
                 document.getElementById('ap-quick-add-owner-btn').addEventListener('click', () => {
@@ -11471,9 +11483,15 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     } else { blockInput.classList.remove('is-invalid'); }
                     if (!lot || lot < 1) {
                         lotInput.classList.add('is-invalid');
-                        if (!document.getElementById('ap-lot-err').textContent) document.getElementById('ap-lot-err').textContent = 'Required.';
+                        document.getElementById('ap-lot-err').textContent = 'Required.';
                         ok = false;
-                    } else if (!lotInput.classList.contains('is-invalid')) { lotInput.classList.remove('is-invalid'); }
+                    } else { lotInput.classList.remove('is-invalid'); document.getElementById('ap-lot-err').textContent = ''; }
+                    // Check block+lot duplicate directly
+                    if (ok && _existingBlockLots.has(`${block}_${lot}`)) {
+                        lotInput.classList.add('is-invalid');
+                        document.getElementById('ap-lot-err').textContent = `Block ${block} Lot ${lot} already exists.`;
+                        ok = false;
+                    }
                     return ok;
                 };
 
@@ -11492,6 +11510,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     _setLoading(addAnother ? otherBtn : saveBtn, true);
                     (addAnother ? saveBtn : otherBtn).disabled = true;
 
+                    this._lastApiError = null;
                     const res = await this.api('add_property', _collectPayload(), 'POST');
 
                     _setLoading(addAnother ? otherBtn : saveBtn, false);
@@ -11526,7 +11545,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             }
                         }
                     } else {
-                        errorEl.textContent = res?.message || 'Failed to create property.';
+                        errorEl.textContent = res?.message || this._lastApiError || 'Failed to create property.';
                     }
                 };
 
@@ -11555,7 +11574,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
     
     container.innerHTML = `
         <div class="d-flex justify-content-between align-items-center pt-3 pb-2 mb-3">
-            <h1 class="h3 mb-0">Announcements <a href="resources/concerns-guide.html#announcements" target="_blank" class="text-muted ms-2" style="font-size:.7em" title="Open Announcements Guide"><i class="bi bi-question-circle"></i></a></h1>
+            <h1 class="h3 mb-0">Announcements <a href="resources/concerns-guide.html#announcements" target="_blank" rel="noopener" class="text-muted ms-2" style="font-size:.7em" title="Open Announcements Guide"><i class="bi bi-question-circle"></i></a></h1>
             <div class="d-flex gap-2">
                 <button class="btn btn-primary btn-sm add-btn"><i class="bi bi-plus-circle me-1"></i>Create Announcement</button>
             </div>
@@ -11589,7 +11608,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
         overviewHandler: (id) => this.showAnnouncementOverviewModal(id),
         actionColumnRenderer: item => { let b = ''; b += `<button class="btn btn-sm btn-outline-info email-ann-btn me-1" data-id="${item.id}" title="Email Homeowners"><i class="bi bi-envelope"></i></button>`; if (this.hasAccess('announcements_edit')) b += `<button class="btn btn-sm btn-outline-primary edit-btn me-1" title="Edit"><i class="bi bi-pencil"></i></button>`; if (this.hasAccess('announcements_delete')) b += `<button class="btn btn-sm btn-outline-danger delete-btn" title="Delete"><i class="bi bi-trash"></i></button>`; return b || '<span class="text-muted small">View only</span>'; },
         modalRenderer: async () => {
-            document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="announcements-modal" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="announcements-modal-title">Announcement</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><form id="announcements-form"><div class="modal-body"><input type="hidden" name="id"><div class="mb-3"><label class="form-label">Title</label><input type="text" class="form-control" name="title" required></div><div class="row mb-3"><div class="col-md-4"><label class="form-label">Priority</label><select class="form-select" name="priority">${App.buildLookupOptionsHTML('announcement_priority', 'normal')}</select></div><div class="col-md-4"><label class="form-label">Category</label><select class="form-select" name="category">${App.buildLookupOptionsHTML('announcement_category', 'general')}</select></div><div class="col-md-4"><label class="form-label">Expires On</label><input type="date" class="form-control" name="expires_at"></div></div><div class="mb-3"><label class="form-label">Content</label><textarea id="announcement-content" name="content"></textarea></div><div class="form-check"><input class="form-check-input" type="checkbox" name="send_email" id="send_email" value="1"><label class="form-check-label" for="send_email">Send this announcement via email to all registered owners</label></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save Announcement</button></div></form></div></div></div>`;
+            document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="announcements-modal" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="announcements-modal-title">Announcement</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><form id="announcements-form"><div class="modal-body"><input type="hidden" name="id"><div class="mb-3"><label class="form-label">Title</label><input type="text" class="form-control" name="title" required></div><div class="row mb-3"><div class="col-md-4"><label class="form-label">Priority</label><select class="form-select" name="priority">${App.buildLookupOptionsHTML('announcement_priority', 'normal')}</select></div><div class="col-md-4"><label class="form-label">Category</label><select class="form-select" name="category">${App.buildLookupOptionsHTML('announcement_category', 'general')}</select></div><div class="col-md-4"><label class="form-label">Expires On</label><input type="date" class="form-control" name="expires_at"></div></div><div class="mb-3"><label class="form-label">Content</label><textarea id="announcement-content" name="content"></textarea></div><div class="form-check"><input class="form-check-input" type="checkbox" name="send_email" id="send_email" value="1"><label class="form-check-label" for="send_email">Send this announcement via email to all registered owners</label></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save Announcement</button></div></form></div></div></div>`;
         },
         formSubmitHandler: this.handleSaveAnnouncement.bind(this)
     });
@@ -11621,7 +11640,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             <div class="modal-content">
               <div class="modal-header">
                 <h5 class="modal-title"><i class="bi bi-envelope me-2"></i>Email Announcement</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
               </div>
               <div class="modal-body">
                 <input type="hidden" id="ann-email-ann-id">
@@ -11999,7 +12018,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         <div class="modal-content">
                             <div class="modal-header">
                                 <h5 class="modal-title">Generate Bulk Letters</h5>
-                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                             </div>
                             <div class="modal-body">
                                 <div id="lt-gen-status" class="text-center py-4">
@@ -12455,7 +12474,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 <div class="text-success mb-3"><i class="bi bi-check-circle" style="font-size:2.5rem"></i></div>
                                 <p class="fw-bold">PDF Generated Successfully!</p>
                                 <div class="d-flex gap-2 justify-content-center">
-                                    <a href="${url}" target="_blank" class="btn btn-primary btn-sm"><i class="bi bi-eye me-1"></i>View PDF</a>
+                                    <a href="${url}" target="_blank" rel="noopener" class="btn btn-primary btn-sm"><i class="bi bi-eye me-1"></i>View PDF</a>
                                     <a href="${url}" download="BulkLetters_${new Date().toISOString().slice(0,10)}.pdf" class="btn btn-outline-primary btn-sm"><i class="bi bi-download me-1"></i>Download</a>
                                 </div>`;
                         } else {
@@ -12645,7 +12664,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     id: 'rsvp-modal', title: `RSVPs \u2014 ${ev ? this.sanitizeHTML(ev.title) : 'Event'}`, size: 'md',
                     body: rsvps.length === 0
                         ? '<div class="text-center text-muted py-4"><i class="bi bi-people" style="font-size:2rem;opacity:0.3"></i><p class="mt-2">No RSVPs yet</p></div>'
-                        : `<div class="table-responsive"><table class="table table-sm"><thead><tr><th>Name</th><th>Status</th><th>Date</th></tr></thead><tbody>${rsvps.map(r =>
+                        : `<div class="table-responsive"><table class="table table-sm"><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Date</th></tr></thead><tbody>${rsvps.map(r =>
                             `<tr><td>${this.sanitizeHTML(r.name)}</td><td><span class="badge bg-${statusColors[r.status] || 'secondary'}">${statusLabels[r.status] || r.status}</span></td><td class="text-muted small">${new Date(r.created_at).toLocaleDateString()}</td></tr>`
                           ).join('')}</tbody></table></div>
                         <div class="mt-2 text-muted small">Total: ${rsvps.length}${ev?.max_rsvp ? ` / ${ev.max_rsvp}` : ''}`,
@@ -12884,8 +12903,8 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         <div class="d-flex gap-2 align-items-center flex-wrap">
                             <input type="date" class="form-control form-control-sm" id="dh-date-picker" style="width:auto" value="${new Date().toISOString().slice(0,10)}">
                             <select class="form-select form-select-sm" id="dh-standing-filter" style="width:auto">
-                                <option value="all">All Standings</option>
-                                <option value="delinquent" selected>Delinquent</option>
+                                <option value="all" selected>All Standings</option>
+                                <option value="delinquent">Delinquent</option>
                                 <option value="good_standing">Good Standing</option>
                                 <option value="on_terms">On Terms</option>
                                 <option value="na">N/A</option>
@@ -12941,13 +12960,13 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 <table class="table table-sm table-hover mb-0" id="dh-table">
                                     <thead class="table-light">
                                         <tr>
-                                            <th>#</th>
-                                            <th>Block/Lot</th>
-                                            <th>Homeowner</th>
-                                            <th class="text-center">Unpaid Months</th>
-                                            <th class="text-end">Total Arrears</th>
-                                            <th class="text-center">Standing</th>
-                                            <th class="text-center">Actions</th>
+                                            <th scope="col">#</th>
+                                            <th scope="col">Block/Lot</th>
+                                            <th scope="col">Homeowner</th>
+                                            <th scope="col" class="text-center">Unpaid Months</th>
+                                            <th scope="col" class="text-end">Total Arrears</th>
+                                            <th scope="col" class="text-center">Standing</th>
+                                            <th scope="col" class="text-center">Actions</th>
                                         </tr>
                                     </thead>
                                     <tbody id="dh-tbody">
@@ -13181,7 +13200,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     body: !history.length
                         ? '<div class="text-center text-muted py-4"><i class="bi bi-clock" style="font-size:2rem;opacity:0.3"></i><p class="mt-2">No standing history recorded yet.</p></div>'
                         : `<div class="table-responsive"><table class="table table-sm">
-                            <thead><tr><th>Date</th><th class="text-center">Standing</th><th class="text-center">Unpaid Months</th><th class="text-end">Total Arrears</th><th class="text-center">Membership</th><th class="text-center">Payment Terms</th></tr></thead>
+                            <thead><tr><th scope="col">Date</th><th scope="col" class="text-center">Standing</th><th scope="col" class="text-center">Unpaid Months</th><th scope="col" class="text-end">Total Arrears</th><th scope="col" class="text-center">Membership</th><th scope="col" class="text-center">Payment Terms</th></tr></thead>
                             <tbody>${history.map(h => {
                                 // Detect changes: highlight rows where standing changed from previous
                                 return `<tr>
@@ -13228,7 +13247,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 <div class="d-flex justify-content-between align-items-center pt-3 pb-2 mb-3 flex-wrap gap-2">
                     <h1 class="h3 mb-0"><i class="bi bi-camera-fill text-primary"></i> Payment Proofs</h1>
                     <div class="d-flex align-items-center gap-2 flex-wrap">
-                        <a href="resources/billing-payments-guide.html#proofs" target="_blank" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
+                        <a href="resources/billing-payments-guide.html#proofs" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
                         <select class="form-select form-select-sm proof-status-filter" style="width:auto;">
                             <option value="all">All Statuses</option>
                             <option value="Pending" selected>Pending</option>
@@ -13248,7 +13267,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         <div class="modal-content">
                             <div class="modal-header">
                                 <h5 class="modal-title"><i class="bi bi-camera-fill text-primary me-2"></i>Review Payment Proof</h5>
-                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                             </div>
                             <div class="modal-body" id="proofReviewBody"></div>
                             <div class="modal-footer" id="proofReviewFooter"></div>
@@ -13261,7 +13280,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         <div class="modal-content">
                             <div class="modal-header">
                                 <h5 class="modal-title"><i class="bi bi-cash-coin text-success me-2"></i>Record Payment</h5>
-                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                             </div>
                             <div class="modal-body">
                                 <div class="alert alert-info small mb-3"><i class="bi bi-info-circle me-1"></i>Auto-filled from verified proof. Adjust if needed, then confirm.</div>
@@ -13370,7 +13389,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 </div>` : (p.status !== 'Pending' ? `
                                 <div class="card-footer bg-transparent border-top pt-2 pb-2 d-flex gap-2 justify-content-center">
                                     <button class="btn btn-sm btn-outline-primary proof-card-review" data-proof-id="${this.sanitizeHTML(p.id)}"><i class="bi bi-eye"></i> View</button>
-                                    ${(p.status||'') === 'Verified' && p.status !== 'Recorded' ? `<button class="btn btn-sm btn-success proof-record-payment" data-proof-id="${this.sanitizeHTML(p.id)}"><i class="bi bi-cash-coin"></i> Record Payment</button>` : ''}
+                                    ${(p.status||'') === 'Verified' && p.status !== 'Recorded' && this.isModuleEnabled('payments') ? `<button class="btn btn-sm btn-success proof-record-payment" data-proof-id="${this.sanitizeHTML(p.id)}"><i class="bi bi-cash-coin"></i> Record Payment</button>` : ''}
                                     ${this.user.role==='superadmin'?`<button class="btn btn-sm btn-outline-danger proof-delete-btn" data-id="${this.sanitizeHTML(p.id)}" title="Delete"><i class="bi bi-trash"></i></button>`:''}
                                 </div>` : (this.user.role==='superadmin'?`
                                 <div class="card-footer bg-transparent border-top pt-2 pb-2 d-flex gap-2 justify-content-center">
@@ -13466,21 +13485,21 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     ? `<a href="${this.sanitizeHTML(proof.image_url)}" target="_blank" rel="noopener">
                                          <img src="${this.sanitizeHTML(proof.image_url)}" class="img-fluid rounded shadow-sm" style="max-height:400px;width:100%;object-fit:contain;" alt="Payment Proof">
                                        </a>
-                                       <p class="text-center mt-2"><a href="${this.sanitizeHTML(proof.image_url)}" target="_blank" class="btn btn-sm btn-outline-secondary"><i class="bi bi-box-arrow-up-right"></i> Open Full Image</a></p>`
+                                       <p class="text-center mt-2"><a href="${this.sanitizeHTML(proof.image_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary"><i class="bi bi-box-arrow-up-right"></i> Open Full Image</a></p>`
                                     : `<div class="d-flex align-items-center justify-content-center bg-light rounded" style="height:300px;"><i class="bi bi-image text-muted" style="font-size:4rem;"></i></div>`}
                             </div>
                             <div class="col-md-6">
                                 <table class="table table-sm">
-                                    <tr><th style="width:35%">Property</th><td>${this.sanitizeHTML(propLabel)}</td></tr>
-                                    <tr><th>Owner</th><td>${this.sanitizeHTML(owner)}</td></tr>
-                                    <tr><th>Username</th><td>${this.sanitizeHTML(proof.username || '\u2014')}</td></tr>
-                                    <tr><th>Amount</th><td class="fw-bold">${amount}</td></tr>
-                                    <tr><th>Reference #</th><td>${this.sanitizeHTML(proof.reference_no || '\u2014')}</td></tr>
-                                    <tr><th>Notes</th><td>${this.sanitizeHTML(proof.notes || '\u2014')}</td></tr>
-                                    <tr><th>Status</th><td>${statusBadge(proof.status)}</td></tr>
-                                    <tr><th>Submitted</th><td>${formatDate(proof.submitted_at)}</td></tr>
-                                    ${proof.reviewed_at ? `<tr><th>Reviewed</th><td>${formatDate(proof.reviewed_at)}</td></tr>` : ''}
-                                    ${proof.review_note ? `<tr><th>Review Note</th><td><em>${this.sanitizeHTML(proof.review_note)}</em></td></tr>` : ''}
+                                    <tr><th scope="col" style="width:35%">Property</th><td>${this.sanitizeHTML(propLabel)}</td></tr>
+                                    <tr><th scope="col">Owner</th><td>${this.sanitizeHTML(owner)}</td></tr>
+                                    <tr><th scope="col">Username</th><td>${this.sanitizeHTML(proof.username || '\u2014')}</td></tr>
+                                    <tr><th scope="col">Amount</th><td class="fw-bold">${amount}</td></tr>
+                                    <tr><th scope="col">Reference #</th><td>${this.sanitizeHTML(proof.reference_no || '\u2014')}</td></tr>
+                                    <tr><th scope="col">Notes</th><td>${this.sanitizeHTML(proof.notes || '\u2014')}</td></tr>
+                                    <tr><th scope="col">Status</th><td>${statusBadge(proof.status)}</td></tr>
+                                    <tr><th scope="col">Submitted</th><td>${formatDate(proof.submitted_at)}</td></tr>
+                                    ${proof.reviewed_at ? `<tr><th scope="col">Reviewed</th><td>${formatDate(proof.reviewed_at)}</td></tr>` : ''}
+                                    ${proof.review_note ? `<tr><th scope="col">Review Note</th><td><em>${this.sanitizeHTML(proof.review_note)}</em></td></tr>` : ''}
                                 </table>
                                 ${this.hasAccess('payment_proofs_edit') ? `
                                 <hr>
@@ -13503,7 +13522,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         footer.innerHTML = `
                             ${this.user.role==='superadmin'?`<button type="button" class="btn btn-outline-danger me-auto" id="proof-modal-delete-btn"><i class="bi bi-trash"></i> Delete</button>`:''}
                             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                            ${proof.status === 'Verified' ? `<button type="button" class="btn btn-success" id="proof-record-payment-btn"><i class="bi bi-cash-coin"></i> Record Payment</button>` : ''}
+                            ${proof.status === 'Verified' && this.isModuleEnabled('payments') ? `<button type="button" class="btn btn-success" id="proof-record-payment-btn"><i class="bi bi-cash-coin"></i> Record Payment</button>` : ''}
                             <button type="button" class="btn btn-primary" id="proof-save-btn"><i class="bi bi-check-lg"></i> Save Review</button>`;
 
                         document.getElementById('proof-modal-delete-btn')?.addEventListener('click', async () => {
@@ -14127,7 +14146,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
         violation_type: { header: 'Type', tooltip: 'Type of violation', defaultVisible: true },
         status: { header: 'Status', tooltip: 'Current violation status', defaultVisible: true, formatter: val => `<span class="badge bg-${App.getLookupBadgeColor('violation_status', val)}">${val}</span>` },
         evidence: { header: 'Evidence', tooltip: 'Attached photo evidence', defaultVisible: true, formatter: (val, item) => {
-            return item.photo_path ? `<a href="${item.photo_path}" target="_blank" class="btn btn-sm btn-outline-info">View Photo</a>` : 'N/A';
+            return item.photo_path ? `<a href="${item.photo_path}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info">View Photo</a>` : 'N/A';
         }}
     };
 
@@ -14146,7 +14165,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 return `<option value="${p.id}">Block ${p.block} Lot ${p.lot} - ${ownerName}</option>`;
             }).join('');
             const statusOptions = this.buildLookupOptionsHTML('violation_status');
-            document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="violations-modal" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="violations-modal-title">Log Violation</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><form id="violations-form" enctype="multipart/form-data"><div class="modal-body"><input type="hidden" name="id"><div class="row g-3"><div class="col-md-6"><label class="form-label">Property</label><select class="form-select" name="property_id" required>${propertyOptions}</select></div><div class="col-md-6"><label class="form-label">Violation Date</label><input type="date" class="form-control" name="violation_date" required></div><div class="col-md-6"><label class="form-label">Violation Type</label><input type="text" class="form-control" name="violation_type" required placeholder="e.g., Unkempt Lawn, Improper Parking"></div><div class="col-md-6"><label class="form-label">Status</label><select class="form-select" name="status" required>${statusOptions}</select></div><div class="col-12"><label class="form-label">Description</label><textarea class="form-control" name="description" rows="3"></textarea></div><div class="col-12"><label class="form-label">Photo Evidence (Optional)</label><div class="input-group"><input type="file" class="form-control" name="photo" accept="image/*"><button type="button" class="btn btn-outline-primary" id="violation-scan-btn" title="Scan or capture photo"><i class="bi bi-upc-scan"></i> Scan</button></div></div></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save Violation</button></div></form></div></div></div>`;
+            document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="violations-modal" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="violations-modal-title">Log Violation</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><form id="violations-form" enctype="multipart/form-data"><div class="modal-body"><input type="hidden" name="id"><div class="row g-3"><div class="col-md-6"><label class="form-label">Property</label><select class="form-select" name="property_id" required>${propertyOptions}</select></div><div class="col-md-6"><label class="form-label">Violation Date</label><input type="date" class="form-control" name="violation_date" required></div><div class="col-md-6"><label class="form-label">Violation Type</label><input type="text" class="form-control" name="violation_type" required placeholder="e.g., Unkempt Lawn, Improper Parking"></div><div class="col-md-6"><label class="form-label">Status</label><select class="form-select" name="status" required>${statusOptions}</select></div><div class="col-12"><label class="form-label">Description</label><textarea class="form-control" name="description" rows="3"></textarea></div><div class="col-12"><label class="form-label">Photo Evidence (Optional)</label><div class="input-group"><input type="file" class="form-control" name="photo" accept="image/*"><button type="button" class="btn btn-outline-primary" id="violation-scan-btn" title="Scan or capture photo"><i class="bi bi-upc-scan"></i> Scan</button></div></div></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save Violation</button></div></form></div></div></div>`;
         },
         formSubmitHandler: this.handleSaveViolation.bind(this)
     });
@@ -14191,9 +14210,9 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     type: 'documents', state: this.documentsState, enableBulkEdit: true, enableBulkDelete: true, title: '', addButton: false, columnConfig,
                     summaryRenderer: (data) => { try { return HOAInsights?.documents(data) || ''; } catch(e) { return ''; } },
                     overviewHandler: (id) => this.showDocumentOverviewModal(id),
-                    actionColumnRenderer: item => { let b = `<a href="${item.file_path}" target="_blank" class="btn btn-sm btn-outline-primary me-1" title="Preview"><i class="bi bi-eye"></i></a>`; if (this.hasAccess('documents_delete')) b += `<button class="btn btn-sm btn-outline-danger delete-btn" title="Delete"><i class="bi bi-trash"></i></button>`; return b; },
+                    actionColumnRenderer: item => { let b = `<a href="${item.file_path}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary me-1" title="Preview"><i class="bi bi-eye"></i></a>`; if (this.hasAccess('documents_delete')) b += `<button class="btn btn-sm btn-outline-danger delete-btn" title="Delete"><i class="bi bi-trash"></i></button>`; return b; },
                     modalRenderer: async () => {
-                        document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="documents-modal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="documents-modal-title">Import Document</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><form id="documents-form" enctype="multipart/form-data"><div class="modal-body"><input type="hidden" name="id"><div class="mb-3"><label class="form-label">Title</label><input type="text" class="form-control" name="title" required></div><div class="mb-3"><label class="form-label">Category</label><select class="form-select" name="category" required><option value="">Select category...</option><option value="Bylaws">Bylaws</option><option value="Resolution">Resolution</option><option value="Financial">Financial Report</option><option value="Meeting Minutes">Meeting Minutes</option><option value="Notice">Notice</option><option value="Forms">Forms</option><option value="General">General</option></select></div><div class="mb-3"><label class="form-label">Description <small class="text-muted">(optional)</small></label><textarea class="form-control" name="description" rows="2" placeholder="Brief description of the document"></textarea></div><div class="mb-3"><label class="form-label">File</label><div class="input-group"><input type="file" class="form-control" name="document_file" required accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.jpg,.jpeg,.png"><button type="button" class="btn btn-outline-primary" id="doc-scan-btn" title="Scan document"><i class="bi bi-upc-scan"></i> Scan</button></div></div><div class="mb-3"><label class="form-label">Visibility</label><select class="form-select" name="is_public"><option value="1">Public \u2014 Visible to homeowners in the Portal</option><option value="0">Officers Only \u2014 Not visible to homeowners</option></select></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary"><i class="bi bi-upload me-1"></i>Import</button></div></form></div></div></div>`;
+                        document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="documents-modal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="documents-modal-title">Import Document</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><form id="documents-form" enctype="multipart/form-data"><div class="modal-body"><input type="hidden" name="id"><div class="mb-3"><label class="form-label">Title</label><input type="text" class="form-control" name="title" required></div><div class="mb-3"><label class="form-label">Category</label><select class="form-select" name="category" required><option value="">Select category...</option><option value="Bylaws">Bylaws</option><option value="Resolution">Resolution</option><option value="Financial">Financial Report</option><option value="Meeting Minutes">Meeting Minutes</option><option value="Notice">Notice</option><option value="Forms">Forms</option><option value="General">General</option></select></div><div class="mb-3"><label class="form-label">Description <small class="text-muted">(optional)</small></label><textarea class="form-control" name="description" rows="2" placeholder="Brief description of the document"></textarea></div><div class="mb-3"><label class="form-label">File</label><div class="input-group"><input type="file" class="form-control" name="document_file" required accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.jpg,.jpeg,.png"><button type="button" class="btn btn-outline-primary" id="doc-scan-btn" title="Scan document"><i class="bi bi-upc-scan"></i> Scan</button></div></div><div class="mb-3"><label class="form-label">Visibility</label><select class="form-select" name="is_public"><option value="1">Public \u2014 Visible to homeowners in the Portal</option><option value="0">Officers Only \u2014 Not visible to homeowners</option></select></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary"><i class="bi bi-upload me-1"></i>Import</button></div></form></div></div></div>`;
                     },
                     formSubmitHandler: this.handleSaveDocument.bind(this)
                 });
@@ -14240,7 +14259,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
         modalRenderer: async () => {
             const propertiesData = await this.api('get_data', { type: 'properties_for_forms' }, 'GET'); if (!propertiesData) return;
             const propertyOptions = propertiesData.data.map(p => `<option value="${p.id}">${this.formatBlockLot(p.block, p.lot)} - ${p.first_name || ''} ${p.last_name || ''}</option>`).join('');
-            document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="stickers-modal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="stickers-modal-title">Register Sticker</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div><form id="stickers-form"><div class="modal-body"><input type="hidden" name="id"><div class="row g-3"><div class="col-12"><label class="form-label">Property</label><select class="form-select" name="property_id" required>${propertyOptions}</select></div><div class="col-md-6"><label class="form-label">Sticker Number</label><input type="number" class="form-control" name="sticker_number" required></div><div class="col-md-6"><label class="form-label">Plate Number</label><input type="text" class="form-control" name="plate_number" placeholder="Leave blank if N/A"></div><div class="col-md-6"><label class="form-label">Vehicle Make & Model</label><input type="text" class="form-control" name="vehicle_make_model" placeholder="e.g., Toyota Vios"></div><div class="col-md-6"><label class="form-label">Vehicle Color</label><input type="text" class="form-control" name="vehicle_color" placeholder="e.g., White"></div><div class="col-md-6"><label class="form-label">Year Issued</label><input type="number" class="form-control" name="year_issued" value="${new Date().getFullYear()}" required></div></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save</button></div></form></div></div></div>`;
+            document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="stickers-modal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="stickers-modal-title">Register Sticker</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><form id="stickers-form"><div class="modal-body"><input type="hidden" name="id"><div class="row g-3"><div class="col-12"><label class="form-label">Property</label><select class="form-select" name="property_id" required>${propertyOptions}</select></div><div class="col-md-6"><label class="form-label">Sticker Number</label><input type="number" class="form-control" name="sticker_number" required></div><div class="col-md-6"><label class="form-label">Plate Number</label><input type="text" class="form-control" name="plate_number" placeholder="Leave blank if N/A"></div><div class="col-md-6"><label class="form-label">Vehicle Make & Model</label><input type="text" class="form-control" name="vehicle_make_model" placeholder="e.g., Toyota Vios"></div><div class="col-md-6"><label class="form-label">Vehicle Color</label><input type="text" class="form-control" name="vehicle_color" placeholder="e.g., White"></div><div class="col-md-6"><label class="form-label">Year Issued</label><input type="number" class="form-control" name="year_issued" value="${new Date().getFullYear()}" required></div></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save</button></div></form></div></div></div>`;
         },
         formSubmitHandler: this.handleSaveSticker.bind(this)
     });
@@ -14347,14 +14366,14 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             <table class="table table-hover">
                                 <thead>
                                     <tr>
-                                        <th title="Property with the booking">Property</th>
-                                        <th title="Owner who made the booking">Owner</th>
-                                        <th title="Facility or amenity booked">Facility</th>
-                                        <th title="Booking start date and time">Start Time</th>
-                                        <th title="Booking end date and time">End Time</th>
-                                        <th title="Current booking status">Status</th>
-                                        <th title="Date the booking was created">Created</th>
-                                        ${canManageBookings ? '<th>Actions</th>' : ''}
+                                        <th scope="col" title="Property with the booking">Property</th>
+                                        <th scope="col" title="Owner who made the booking">Owner</th>
+                                        <th scope="col" title="Facility or amenity booked">Facility</th>
+                                        <th scope="col" title="Booking start date and time">Start Time</th>
+                                        <th scope="col" title="Booking end date and time">End Time</th>
+                                        <th scope="col" title="Current booking status">Status</th>
+                                        <th scope="col" title="Date the booking was created">Created</th>
+                                        ${canManageBookings ? '<th scope="col">Actions</th>' : ''}
                                     </tr>
                                 </thead>
                                 <tbody id="bookings-list-tbody">
@@ -14453,7 +14472,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 container.querySelector('#wr-refresh-btn').addEventListener('click', () => this.renderWeeklyReportsPage(container));
 
                 // Fetch properties data
-                const result = await this.api('get_data', { type: 'properties', standing: 'all', status: 'all' }, 'GET');
+                const result = await this.api('get_properties', { standing: 'all', status: 'all' }, 'GET');
                 if (!result || !result.data) {
                     gsPanel.innerHTML = '<div class="text-center text-muted py-5"><i class="bi bi-exclamation-circle fs-3 d-block mb-2"></i>Could not load report data.</div>';
                     return;
@@ -14554,7 +14573,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 });
                 blockOrder.sort((a, b) => (parseInt(a) || 0) - (parseInt(b) || 0));
 
-                const counts = { good: 0, nomember: 0, warning: 0, critical: 0, vacant: 0, onTerms: 0 };
+                const counts = { good: 0, nomember: 0, warning: 0, critical: 0, na: 0, onTerms: 0 };
                 props.forEach(r => {
                     const sc = r.standing_clean || r.standing || 'N/A';
                     if (sc === 'Good Standing') counts.good++;
@@ -14564,7 +14583,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         if (!r.membership_fee_paid && mo < 4) counts.nomember++;
                         else if (mo >= 6) counts.critical++;
                         else counts.warning++;
-                    } else counts.vacant++;
+                    } else counts.na++;
                 });
 
                 const statBar = `
@@ -14573,7 +14592,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     <span class="me-3" style="color:#92400e"><i class="bi bi-exclamation-diamond-fill me-1"></i>${counts.nomember} No Membership</span>
                     <span class="me-3" style="color:#d97706"><i class="bi bi-exclamation-circle-fill me-1"></i>${counts.warning} Arrears</span>
                     <span class="text-danger me-3"><i class="bi bi-x-circle-fill me-1"></i>${counts.critical} Critical</span>
-                    <span class="text-muted"><i class="bi bi-dash-circle me-1"></i>${counts.vacant} Vacant</span>`;
+                    ${counts.na > 0 ? `<span class="text-muted"><i class="bi bi-dash-circle me-1"></i>${counts.na} N/A</span>` : ''}`;
 
                 let mapHtml = '';
                 blockOrder.forEach(blk => {
@@ -14585,13 +14604,13 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         const mo = r.unpaid_arrear_months || 0;
                         const ownerName = r.owner_name || 'N/A';
                         let cls, titleAttr, clickAttr = '';
-                        if (sc === 'N/A' || r.status === 'Vacant') {
-                            cls = 'tile-vacant'; titleAttr = `Lot ${r.lot} \u2014 Vacant`;
-                        } else if (sc === 'Good Standing') {
+                        if (sc === 'Good Standing') {
                             cls = 'tile-good'; titleAttr = `Lot ${r.lot} \u2014 ${ownerName}`;
                         } else if (sc === 'On Terms') {
                             cls = 'tile-on-terms'; titleAttr = `Lot ${r.lot} \u2014 ${ownerName} (On Terms)`;
                             clickAttr = ` data-prop-id="${r.id}" style="cursor:pointer"`;
+                        } else if (sc === 'N/A') {
+                            cls = 'tile-vacant'; titleAttr = `Lot ${r.lot} \u2014 Not yet billable`;
                         } else if (!r.membership_fee_paid && mo < 4) {
                             cls = 'tile-nomember'; titleAttr = `Lot ${r.lot} \u2014 ${ownerName} (No membership fee)`;
                             clickAttr = ` data-prop-id="${r.id}" style="cursor:pointer"`;
@@ -14615,7 +14634,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     <span><span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:#fef3c7;vertical-align:middle;margin-right:4px"></span>No Membership Fee</span>
                                     <span><span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:#fde68a;vertical-align:middle;margin-right:4px"></span>Arrears (4\u20145 mo)</span>
                                     <span><span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:#fca5a5;vertical-align:middle;margin-right:4px"></span>Arrears (6+ mo)</span>
-                                    <span><span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:#f1f5f9;vertical-align:middle;margin-right:4px"></span>Vacant</span>
+                                    <span><span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:#f1f5f9;vertical-align:middle;margin-right:4px"></span>N/A</span>
                                 </div>
                                 <div class="small fw-semibold text-muted">${statBar}</div>
                             </div>
@@ -14820,7 +14839,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         <div class="card mb-4"><div class="card-body" style="height:300px"><canvas id="monthly-income-chart"></canvas></div></div>
                         <div class="table-responsive">
                             <table class="table table-sm table-hover table-bordered">
-                                <thead class="table-light"><tr><th>Month</th><th class="text-center">Transactions</th><th class="text-end">Total</th><th>Breakdown by Type</th></tr></thead>
+                                <thead class="table-light"><tr><th scope="col">Month</th><th scope="col" class="text-center">Transactions</th><th scope="col" class="text-end">Total</th><th scope="col">Breakdown by Type</th></tr></thead>
                                 <tbody>${rows}</tbody>
                                 <tfoot class="table-light">
                                     <tr class="fw-bold"><td>Total</td><td class="text-center">${data.reduce((s, d) => s + d.transaction_count, 0)}</td><td class="text-end">${fmtCurrency(summary.grand_total)}</td><td></td></tr>
@@ -14895,7 +14914,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         </div>
                         <div class="table-responsive">
                             <table class="table table-sm table-hover table-bordered">
-                                <thead class="table-light"><tr><th>Date</th><th>Day</th><th class="text-center">Transactions</th><th class="text-end">Total</th><th>Breakdown by Type</th></tr></thead>
+                                <thead class="table-light"><tr><th scope="col">Date</th><th scope="col">Day</th><th scope="col" class="text-center">Transactions</th><th scope="col" class="text-end">Total</th><th scope="col">Breakdown by Type</th></tr></thead>
                                 <tbody>${rows}</tbody>
                                 <tfoot class="table-light">
                                     <tr class="fw-bold"><td colspan="2">Total</td><td class="text-center">${summary.total_transactions || 0}</td><td class="text-end">${fmtCurrency(summary.grand_total)}</td><td></td></tr>
@@ -15016,7 +15035,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
 					let headerHtml = orderedVisibleColumns.map(key => {
 						const sortIcon = sortBy === key ? (sortDir === 'asc' ? '<i class="bi bi-sort-up-alt ms-1"></i>' : '<i class="bi bi-sort-down ms-1"></i>') : '';
-						return `<th data-sort-key="${key}">${allColumns[key].header} ${sortIcon}</th>`;
+						return `<th scope="col" data-sort-key="${key}">${allColumns[key].header} ${sortIcon}</th>`;
 					}).join('');
 
 					let bodyHtml = filteredData.map(item => {
@@ -15115,6 +15134,11 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     totalDue += parseFloat(selectedSticker.dataset.cost);
                 }
 
+                const servicePrice = document.getElementById('pos-service-price');
+                if (servicePrice) {
+                    totalDue += parseFloat(servicePrice.value) || 0;
+                }
+
                 const totalDueEl = document.getElementById('total-due');
                 if (totalDueEl) {
                     if (totalDueEl.tagName === 'INPUT') {
@@ -15169,25 +15193,25 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 				// Bond status display
 				let bondBadges = '';
 				if (bond_status.has_exterior) {
-					bondBadges += `<span class="badge bg-info bg-opacity-25 text-info me-1" style="font-size:0.7rem"><i class="bi bi-shield-fill-check me-1"></i>Exterior Bond Paid</span>`;
+					bondBadges += `<span class="badge me-1" style="font-size:0.7rem;background:var(--bg-success);color:var(--text-success);border:1px solid var(--border-success)"><i class="bi bi-shield-fill-check me-1"></i>Exterior Bond Paid</span>`;
 				} else if (bond_status.has_interior) {
-					bondBadges += `<span class="badge bg-info bg-opacity-25 text-info me-1" style="font-size:0.7rem"><i class="bi bi-shield-fill-check me-1"></i>Interior Bond Paid</span>`;
+					bondBadges += `<span class="badge me-1" style="font-size:0.7rem;background:var(--bg-success);color:var(--text-success);border:1px solid var(--border-success)"><i class="bi bi-shield-fill-check me-1"></i>Interior Bond Paid</span>`;
 				} else {
-					bondBadges += `<span class="badge bg-warning bg-opacity-25 text-warning me-1" style="font-size:0.7rem"><i class="bi bi-shield-exclamation me-1"></i>No Bond</span>`;
+					bondBadges += `<span class="badge me-1" style="font-size:0.7rem;background:var(--bg-subtle);color:var(--text-secondary);border:1px solid var(--border-default)"><i class="bi bi-shield-exclamation me-1"></i>No Bond</span>`;
 				}
 
 				// Membership status display
 				let membershipBadge = '';
 				if (membership_due && (membership_due.balance > 0.01)) {
-					membershipBadge = `<span class="badge bg-warning" style="font-size:0.7rem"><i class="bi bi-person-exclamation me-1"></i>Membership Unpaid</span>`;
+					membershipBadge = `<span class="badge" style="font-size:0.7rem;background:var(--bg-subtle);color:var(--text-secondary);border:1px solid var(--border-default)"><i class="bi bi-person-exclamation me-1"></i>Membership Unpaid</span>`;
 				} else {
-					membershipBadge = `<span class="badge bg-success text-white" style="font-size:0.7rem"><i class="bi bi-person-check-fill me-1"></i>Member</span>`;
+					membershipBadge = `<span class="badge" style="font-size:0.7rem;background:var(--bg-success);color:var(--text-success);border:1px solid var(--border-success)"><i class="bi bi-person-check-fill me-1"></i>Member</span>`;
 				}
 
 				// Developer-acquired badge
 				let developerBadge = '';
 				if (property_details.acquired_by_developer == 1) {
-					developerBadge = `<span class="badge bg-info text-white" style="font-size:0.7rem"><i class="bi bi-building-gear me-1"></i>Developer-Acquired</span>`;
+					developerBadge = `<span class="badge" style="font-size:0.7rem;background:var(--bg-info);color:var(--text-info);border:1px solid var(--color-blue-400)"><i class="bi bi-building-gear me-1"></i>Developer-Acquired</span>`;
 				}
 
 				// Unpaid arrears list
@@ -15197,18 +15221,18 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 						<div class="mt-3">
 							<button type="button"
 								class="btn w-100 d-flex justify-content-between align-items-center px-3 py-2 fw-bold"
-								style="background:rgba(239,68,68,0.12);border:1.5px solid rgba(239,68,68,0.35);border-radius:8px;font-size:0.82rem;color:#ef4444"
+								style="background:var(--bg-subtle);border:1.5px solid var(--border-default);border-radius:8px;font-size:0.82rem;color:var(--text-secondary)"
 								data-bs-toggle="collapse" data-bs-target="#arrears-collapse" aria-expanded="false">
-								<span><i class="bi bi-exclamation-triangle-fill me-2"></i>Unpaid Dues (${unpaid_arrears.length})</span>
+								<span><i class="bi bi-exclamation-triangle me-2"></i>Unpaid Dues (${unpaid_arrears.length})</span>
 								<span class="d-flex align-items-center gap-2">
-									<span class="badge bg-danger">${this.formatCurrency(property_details.total_arrears)}</span>
+									<span class="badge" style="background:var(--bg-danger);color:var(--text-danger)">${this.formatCurrency(property_details.total_arrears)}</span>
 									<i class="bi bi-chevron-down" style="font-size:0.8rem;transition:transform .2s"></i>
 								</span>
 							</button>
 							<div class="collapse" id="arrears-collapse">
 								<div class="border rounded-bottom mt-0" style="max-height:160px;overflow-y:auto;border-top:none!important">
 									<table class="table table-sm table-striped mb-0" style="font-size:0.78rem">
-										<thead class="table-light"><tr><th class="py-1">Month</th><th class="py-1 text-end">Amount</th></tr></thead>
+										<thead class="table-light"><tr><th scope="col" class="py-1">Month</th><th scope="col" class="py-1 text-end">Amount</th></tr></thead>
 										<tbody>${unpaid_arrears.map(a => `<tr><td class="py-1">${a.month_name} ${a.year}</td><td class="py-1 text-end fw-semibold">${this.formatCurrency(a.amount)}</td></tr>`).join('')}</tbody>
 									</table>
 								</div>
@@ -15230,7 +15254,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 						<div class="mt-3">
 							<button type="button"
 								class="btn w-100 d-flex justify-content-between align-items-center px-3 py-2 fw-bold"
-								style="background:rgba(100,116,139,0.1);border:1.5px solid rgba(100,116,139,0.3);border-radius:8px;font-size:0.82rem"
+								style="background:var(--bg-subtle);border:1.5px solid var(--border-default);border-radius:8px;font-size:0.82rem;color:var(--text-primary)"
 								data-bs-toggle="collapse" data-bs-target="#recent-collapse" aria-expanded="false">
 								<span><i class="bi bi-clock-history me-2"></i>Recent Payments</span>
 								<i class="bi bi-chevron-down" style="font-size:0.8rem;transition:transform .2s"></i>
@@ -15238,13 +15262,15 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 							<div class="collapse" id="recent-collapse">
 								<div class="border rounded-bottom" style="border-top:none!important">
 									<table class="table table-sm table-borderless mb-0" style="font-size:0.78rem">
-										<thead class="table-light"><tr><th class="py-1">Date</th><th class="py-1">Receipt</th><th class="py-1">Type</th><th class="py-1 text-end">Amount</th></tr></thead>
+										<thead class="table-light"><tr><th scope="col" class="py-1">Date</th><th scope="col" class="py-1">Receipt</th><th scope="col" class="py-1">Type</th><th scope="col" class="py-1 text-end">Amount</th></tr></thead>
 										<tbody>${recent_payments.map(rp => {
-											const rtBadge = (rp.receipt_type || 'OR') === 'AR' ? 'info' : 'success';
 											const rtLabel = rp.receipt_type || 'OR';
+											const rtStyle = rtLabel === 'OR'
+												? 'background:var(--brand-primary);color:var(--brand-on-primary)'
+												: 'background:var(--bg-subtle);color:var(--text-primary);border:1px solid var(--border-default)';
 											return `<tr>
 												<td class="py-1 text-muted">${rp.payment_date}</td>
-												<td class="py-1"><span class="badge bg-${rtBadge}" style="font-size:0.65rem">${rtLabel}</span> ${rp.or_number || '\u2014'}</td>
+												<td class="py-1"><span class="badge" style="font-size:0.65rem;${rtStyle}">${rtLabel}</span> ${rp.or_number || '\u2014'}</td>
 												<td class="py-1">${this.formatStatus(rp.payment_type)}</td>
 												<td class="py-1 text-end fw-semibold">${this.formatCurrency(rp.amount)}</td>
 											</tr>`;
@@ -15258,10 +15284,10 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 				}
 
 				cashierPanel.innerHTML = `
-					<div class="card border-0 shadow" style="border-top:4px solid ${property_details.total_arrears > 0 ? '#ef4444' : '#22c55e'} !important">
-						<div class="card-header py-2 d-flex justify-content-between align-items-center" style="background:linear-gradient(135deg,#1e3a8a 0%,#2563eb 100%)">
-							<span class="text-white fw-bold"><i class="bi bi-info-circle-fill me-2"></i>Property Information</span>
-							<span class="badge bg-white text-dark" style="font-size:0.7rem">${this.sanitizeHTML(property_details.status)}</span>
+					<div class="card border-0 shadow" style="background:var(--bg-surface)">
+						<div class="card-header py-2 d-flex justify-content-between align-items-center" style="background:var(--brand-primary)">
+							<span style="color:var(--brand-on-primary)" class="fw-bold"><i class="bi bi-info-circle-fill me-2"></i>Property Information</span>
+							<span class="badge" style="font-size:0.7rem;background:var(--bg-surface);color:var(--text-primary)">${this.sanitizeHTML(property_details.status)}</span>
 						</div>
 						<div class="card-body p-3">
 
@@ -15283,15 +15309,15 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 								${bondBadges}${membershipBadge}${developerBadge}
 							</div>
 
-							<!-- Outstanding balance \u2014 large prominent box -->
-								<div class="rounded-3 p-3 mb-1 bg-${arrearsColor} bg-opacity-10 border border-${arrearsColor} border-opacity-25">
+							<!-- Outstanding balance -->
+								<div class="rounded-3 p-3 mb-1" style="background:var(--bg-subtle);border:1px solid var(--border-default)">
 									<div>
-										<div class="fw-bold text-${arrearsColor}" style="font-size:0.72rem;text-transform:uppercase;letter-spacing:.06em">
-											<i class="bi bi-${arrearsIcon} me-1"></i>Outstanding Balance
+										<div class="fw-bold" style="font-size:0.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-secondary)">
+											Outstanding Balance
 										</div>
-										<div class="text-muted" style="font-size:0.75rem">Monthly due: <strong>${this.formatCurrency(property_details.monthly_due)}</strong></div>
+										<div style="font-size:0.75rem;color:var(--text-muted)">Monthly due: <strong>${this.formatCurrency(property_details.monthly_due)}</strong></div>
 									</div>
-									<div class="fw-bold text-${arrearsColor}" style="font-size:1.6rem;line-height:1">${this.formatCurrency(property_details.total_arrears)}</div>
+									<div class="fw-bold" style="font-size:1.6rem;line-height:1;color:var(--text-primary)">${this.formatCurrency(property_details.total_arrears)}</div>
 								</div>
 							</div>
 
@@ -15302,8 +15328,8 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 							<div class="mt-3 pt-2 border-top d-flex align-items-center justify-content-between">
 								<span class="text-muted" style="font-size:0.75rem"><i class="bi bi-hash me-1"></i>Next Receipt</span>
 								<div class="d-flex gap-2">
-									<span class="badge bg-success px-3 py-2" style="font-size:0.8rem;letter-spacing:.03em">OR ${next_or || 1}</span>
-									<span class="badge bg-info px-3 py-2" style="font-size:0.8rem;letter-spacing:.03em">AR ${next_ar || 1}</span>
+									<span class="badge px-3 py-2" style="font-size:0.8rem;letter-spacing:.03em;background:var(--brand-primary);color:var(--brand-on-primary)">OR ${next_or || 1}</span>
+									<span class="badge px-3 py-2" style="font-size:0.8rem;letter-spacing:.03em;background:var(--bg-subtle);color:var(--text-primary);border:1px solid var(--border-default)">AR ${next_ar || 1}</span>
 								</div>
 							</div>
 						</div>
@@ -15321,22 +15347,29 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 					</button>`;
 				}
 				if (monthly_due_amount > 0 && !is_new_owner_scenario) {
-					txBtns += `<button type="button" class="btn btn-outline-success btn-sm w-100 text-start mb-1 pos-tx-btn" data-type="dues">
-						<i class="bi bi-calendar-check me-2"></i><strong>Association Dues</strong> <span class="badge bg-success bg-opacity-25 text-success ms-1">OR</span><br><small class="text-muted">Settle balance or pay in advance</small>
+					txBtns += `<button type="button" class="btn btn-outline-secondary btn-sm w-100 text-start mb-1 pos-tx-btn" data-type="dues">
+						<i class="bi bi-calendar-check me-2"></i><strong>Association Dues</strong> <span class="badge ms-1" style="background:var(--brand-primary);color:var(--brand-on-primary);font-size:0.6rem">OR</span><br><small class="text-muted">Settle balance or pay in advance</small>
 					</button>`;
 				}
 				if (!bond_status.has_exterior) {
-					txBtns += `<button type="button" class="btn btn-outline-info btn-sm w-100 text-start mb-1 pos-tx-btn" data-type="bond">
-						<i class="bi bi-shield-check me-2"></i><strong>Construction Bond</strong> <span class="badge bg-info bg-opacity-25 text-info ms-1">AR</span><br><small class="text-muted">Interior or exterior bond</small>
+					txBtns += `<button type="button" class="btn btn-outline-secondary btn-sm w-100 text-start mb-1 pos-tx-btn" data-type="bond">
+						<i class="bi bi-shield-check me-2"></i><strong>Construction Bond</strong> <span class="badge ms-1" style="background:var(--bg-subtle);color:var(--text-primary);border:1px solid var(--border-default);font-size:0.6rem">AR</span><br><small class="text-muted">Interior or exterior bond</small>
 					</button>`;
 				}
-				txBtns += `<button type="button" class="btn btn-outline-warning btn-sm w-100 text-start mb-1 pos-tx-btn" data-type="car_sticker">
-					<i class="bi bi-car-front-fill me-2"></i><strong>Car Sticker</strong> <span class="badge bg-success bg-opacity-25 text-success ms-1">OR</span><br><small class="text-muted">Vehicle sticker fee (4-wheel / 2-3 wheel)</small>
+				txBtns += `<button type="button" class="btn btn-outline-secondary btn-sm w-100 text-start mb-1 pos-tx-btn" data-type="car_sticker">
+					<i class="bi bi-car-front-fill me-2"></i><strong>Car Sticker</strong> <span class="badge ms-1" style="background:var(--brand-primary);color:var(--brand-on-primary);font-size:0.6rem">OR</span><br><small class="text-muted">Vehicle sticker fee (4-wheel / 2-3 wheel)</small>
 				</button>`;
+
+				// Other Services from catalog
+				if (!this.propertyServicesState.catalog.length) {
+					const catRes = await this.api('get_products_services', {}, 'GET');
+					this.propertyServicesState.catalog = (catRes?.data || []).filter(p => p.status === 'active');
+				}
+				txBtns += this._psBuildPosServiceButtons();
 
 				transactionDiv.innerHTML = `
 					<div class="card border-0 shadow-sm" id="step2-card">
-						<div class="card-header bg-success bg-opacity-10 py-2 d-flex justify-content-between align-items-center" id="step2-header" style="cursor:pointer">
+						<div class="card-header py-2 d-flex justify-content-between align-items-center" id="step2-header" style="cursor:pointer;background:var(--bg-subtle)">
 							<h6 class="mb-0"><i class="bi bi-cart me-2"></i>Step 2: Transaction Type</h6>
 							<i class="bi bi-chevron-up small" id="step2-chevron"></i>
 						</div>
@@ -15346,7 +15379,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 						<div class="card-body py-2 px-3" id="step2-summary" style="display:none">
 							<div class="d-flex justify-content-between align-items-center">
 								<span class="fw-semibold small" id="step2-summary-text"></span>
-								<button type="button" class="btn btn-outline-success btn-sm py-0 px-2" id="step2-change-btn" style="font-size:0.7rem"><i class="bi bi-arrow-repeat me-1"></i>Change</button>
+								<button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" id="step2-change-btn" style="font-size:0.7rem"><i class="bi bi-arrow-repeat me-1"></i>Change</button>
 							</div>
 						</div>
 					</div>`;
@@ -15406,7 +15439,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 				const { unpaid_arrears, bond_status, membership_due, monthly_due_amount } = data;
 
 				formHTML = `<div class="card border-0 shadow-sm">
-					<div class="card-header bg-warning bg-opacity-10 py-2">
+					<div class="card-header py-2" style="background:var(--bg-subtle)">
 						<h6 class="mb-0"><i class="bi bi-cash-stack me-2"></i>Step 3: Payment Details</h6>
 					</div>
 					<div class="card-body p-3 pt-2">`;
@@ -15444,37 +15477,37 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 						if (membership_due && membership_due.balance > 0.01) {
 							const isMFPartial = (membership_due.paid || 0) > 0;
 							formHTML += `
-								<div class="mt-3 rounded-3 overflow-hidden" style="border:2px solid #f59e0b">
+								<div class="mt-3 rounded-3 overflow-hidden" style="border:1.5px solid var(--border-strong)">
 									<!-- Header bar -->
-									<div class="d-flex justify-content-between align-items-center px-3 py-2" style="background:#f59e0b">
+									<div class="d-flex justify-content-between align-items-center px-3 py-2" style="background:var(--brand-primary)">
 										<span class="fw-bold text-white" style="font-size:0.8rem">
 											<i class="bi bi-person-badge-fill me-1"></i>MEMBERSHIP FEE
-											${isMFPartial ? '<span class="badge bg-white text-warning ms-1" style="font-size:0.65rem">PARTIAL PAYMENT</span>' : ''}
+											${isMFPartial ? '<span class="badge bg-white text-secondary ms-1" style="font-size:0.65rem">PARTIAL PAYMENT</span>' : ''}
 										</span>
-										<span class="badge bg-dark text-white" style="font-size:0.7rem">REQUIRED</span>
+										<span class="badge bg-white text-dark" style="font-size:0.7rem">REQUIRED</span>
 									</div>
 									<!-- Body -->
-									<div class="p-3" style="background:#fffbeb">
+									<div class="p-3" style="background:var(--bg-sunken)">
 										<div class="d-flex align-items-start gap-2">
 											<input class="form-check-input mt-1 flex-shrink-0" type="checkbox" id="pay-membership-checkbox" data-cost="${membership_due.amount}" checked disabled>
 											<div class="w-100">
 												${isMFPartial ? `
 												<div class="d-flex justify-content-between mb-1" style="font-size:0.8rem">
-													<span style="color:#92400e">Total Fee</span>
-													<span style="color:#64748b">${this.formatCurrency(membership_due.required)}</span>
+													<span style="color:var(--text-secondary)">Total Fee</span>
+													<span style="color:var(--text-secondary)">${this.formatCurrency(membership_due.required)}</span>
 												</div>
 												<div class="d-flex justify-content-between mb-1" style="font-size:0.8rem">
-													<span style="color:#92400e">Already Paid</span>
-													<span class="fw-bold" style="color:#16a34a">${this.formatCurrency(membership_due.paid)}</span>
+													<span style="color:var(--text-secondary)">Already Paid</span>
+													<span class="fw-bold" style="color:var(--text-success)">${this.formatCurrency(membership_due.paid)}</span>
 												</div>
 												<hr class="my-2">
 												` : ''}
 												<div class="d-flex justify-content-between align-items-center">
-													<span class="fw-bold" style="font-size:0.85rem;color:#92400e">${isMFPartial ? 'Balance Due' : 'Membership Fee'}</span>
-													<span class="fw-bold" style="font-size:1.3rem;color:#dc2626">${this.formatCurrency(membership_due.amount)}</span>
+													<span class="fw-bold" style="font-size:0.85rem;color:var(--text-secondary)">${isMFPartial ? 'Balance Due' : 'Membership Fee'}</span>
+													<span class="fw-bold" style="font-size:1.3rem;color:var(--text-primary)">${this.formatCurrency(membership_due.amount)}</span>
 												</div>
-												${!isMFPartial ? `<div style="font-size:0.72rem;color:#78716c;margin-top:2px">${membership_due.description}</div>` : ''}
-												<div class="mt-2 px-2 py-1 rounded" style="background:#fef3c7;font-size:0.72rem;color:#92400e">
+												${!isMFPartial ? `<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px">${membership_due.description}</div>` : ''}
+												<div class="mt-2 px-2 py-1 rounded" style="background:var(--bg-warning);font-size:0.72rem;color:var(--text-warning)">
 													<i class="bi bi-exclamation-triangle-fill me-1"></i>Must be paid before monthly dues can be settled on a regular basis.
 												</div>
 											</div>
@@ -15543,6 +15576,20 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         }
 						formHTML += bondHTML;
 						break;
+					case 'service': {
+						const activeBtn = document.querySelector('.pos-tx-btn.active.pos-service-btn');
+						const svcName = activeBtn?.dataset.productName || 'Service';
+						const svcPrice = parseFloat(activeBtn?.dataset.productPrice || 0);
+						formHTML += `
+							<p class="small text-muted mb-2"><i class="bi bi-tag me-1"></i>Service: <strong>${this.sanitizeHTML(svcName)}</strong></p>
+							<input type="hidden" id="pos-service-product-id" value="${activeBtn?.dataset.productId || ''}">
+							<input type="hidden" id="pos-service-price" value="${svcPrice}">
+							<div class="text-center py-2 rounded-3 mb-2" style="background:var(--bg-subtle)">
+								<div class="text-muted small">Amount</div>
+								<div class="fw-bold fs-4">${this.formatCurrency(svcPrice)}</div>
+							</div>`;
+						break;
+					}
 					case 'car_sticker':
 						formHTML += `
 							<p class="small text-muted mb-2"><i class="bi bi-car-front-fill me-1"></i>Select vehicle type:</p>
@@ -15564,9 +15611,9 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 					<div class="mt-3 rounded-3 p-3 border bg-body-tertiary">
 
 						<!-- Total due display -->
-						<div class="text-center mb-3 rounded-3 py-3" style="background:linear-gradient(135deg,#14532d 0%,#16a34a 100%)">
-							<div class="text-white opacity-75" style="font-size:0.68rem;text-transform:uppercase;letter-spacing:.12em;font-weight:700">Total Due</div>
-							<div class="text-white fw-bold" style="font-size:2rem;line-height:1.15;letter-spacing:-.01em" id="total-due">\u2014</div>
+						<div class="text-center mb-3 rounded-3 py-3" style="background:var(--brand-primary)">
+							<div style="font-size:0.68rem;text-transform:uppercase;letter-spacing:.12em;font-weight:700;color:var(--brand-on-primary);opacity:.8">Total Due</div>
+							<div class="fw-bold" style="font-size:2rem;line-height:1.15;letter-spacing:-.01em;color:var(--brand-on-primary)" id="total-due">\u2014</div>
 						</div>
 
 						<!-- Date + Amount row -->
@@ -15594,7 +15641,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 						</div>
 
 						<div class="d-grid">
-							<button type="submit" class="btn btn-success btn-lg fw-bold" style="font-size:1rem;letter-spacing:.02em">
+							<button type="submit" class="btn btn-lg fw-bold" style="font-size:1rem;letter-spacing:.02em;background:var(--brand-primary);color:var(--brand-on-primary)">
 								<i class="bi bi-arrow-right-circle-fill me-2"></i>Review Payment
 							</button>
 						</div>
@@ -15625,8 +15672,8 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
 				const paymentAmountInput = form.querySelector('input[name="payment_amount"]');
 				if (paymentAmountInput) {
-					// Bonds and car stickers have a fixed cost — keep readonly
-					if (type === 'bond' || type === 'car_sticker') {
+					// Bonds, car stickers, and services have a fixed cost — keep readonly
+					if (type === 'bond' || type === 'car_sticker' || type === 'service') {
 						paymentAmountInput.readOnly = true;
 						paymentAmountInput.classList.add('bg-light');
 					}
@@ -15685,7 +15732,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 if (!hexColor || !hexColor.startsWith('#')) return true; const hex = hexColor.replace('#', ''); const r = parseInt(hex.substring(0, 2), 16); const g = parseInt(hex.substring(2, 4), 16); const b = parseInt(hex.substring(4, 6), 16); const yiq = ((r * 299) + (g * 587) + (b * 114)) / 1000; return yiq >= 128;
             },
             
-            logout() { if (typeof this._portalUsersCleanup === 'function') { this._portalUsersCleanup(); this._portalUsersCleanup = null; } this.closeAllModals(); this.api('logout', {}, 'POST'); sessionStorage.removeItem('user'); localStorage.removeItem('officer_remember_token'); this.user = null; this._autoLoginAttempted = false; this._autoLoginInProgress = false; clearTimeout(this.sessionTimeout); document.getElementById('app-container').innerHTML = ''; document.getElementById('modal-container').innerHTML = ''; document.querySelectorAll('.modal-backdrop').forEach(el => el.remove()); document.body.classList.remove('modal-open'); document.body.style.removeProperty('overflow'); document.body.style.removeProperty('padding-right'); this.router(); },
+            logout() { if (typeof this._portalUsersCleanup === 'function') { this._portalUsersCleanup(); this._portalUsersCleanup = null; } this.closeAllModals(); this.api('logout', {}, 'POST', false); sessionStorage.removeItem('user'); localStorage.removeItem('officer_remember_token'); this.user = null; this._autoLoginAttempted = true; this._autoLoginInProgress = false; clearTimeout(this.sessionTimeout); document.getElementById('app-container').innerHTML = ''; document.getElementById('modal-container').innerHTML = ''; document.querySelectorAll('.modal-backdrop').forEach(el => el.remove()); document.body.classList.remove('modal-open'); document.body.style.removeProperty('overflow'); document.body.style.removeProperty('padding-right'); this.router(); },
             closeAllModals() { document.querySelectorAll('.modal.show').forEach(el => { try { bootstrap.Modal.getInstance(el)?.hide(); } catch(e) {} }); document.querySelectorAll('.modal-backdrop').forEach(el => el.remove()); document.body.classList.remove('modal-open'); document.body.style.removeProperty('overflow'); document.body.style.removeProperty('padding-right'); },
 
             updateActiveNav() { const hash = window.location.hash.replace('#/', '').split('/')[0] || 'dashboard'; document.querySelectorAll('.sidebar .nav-link').forEach(link => { const linkPath = link.getAttribute('href').replace('#/', ''); link.classList.toggle('active', linkPath === hash); if (linkPath === hash) { const groupItems = link.closest('.sidebar-group-items'); if (groupItems) { groupItems.classList.remove('collapsed'); const gId = groupItems.dataset.group; const heading = document.querySelector(`.sidebar-group-toggle[data-group="${gId}"]`); if (heading) heading.classList.remove('collapsed'); } } }); },
@@ -15736,7 +15783,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 const bgMap = { success: 'bg-success', danger: 'bg-danger', warning: 'bg-warning', info: 'bg-info' };
                 const icon = icons[type] || icons.info;
                 const bg = bgMap[type] || bgMap.info;
-                const toastHtml = `<div class="toast-container position-fixed top-0 end-0 p-3" style="z-index:9999"><div class="toast show align-items-center text-white ${bg} border-0" role="alert"><div class="d-flex"><div class="toast-body"><i class="bi ${icon} me-2"></i>${message}</div><button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div></div></div>`;
+                const toastHtml = `<div class="toast-container position-fixed top-0 end-0 p-3" style="z-index:9999"><div class="toast show align-items-center text-white ${bg} border-0" role="alert" aria-live="assertive" aria-atomic="true"><div class="d-flex"><div class="toast-body"><i class="bi ${icon} me-2"></i>${message}</div><button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button></div></div></div>`;
                 const toastDiv = document.createElement('div');
                 toastDiv.innerHTML = toastHtml;
                 document.body.appendChild(toastDiv);
@@ -15744,7 +15791,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             },
 
             showSuccessToast(message) {
-                const toastHtml = `<div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 9999;"><div class="toast show" role="alert"><div class="toast-header bg-success text-white"><i class="bi bi-check-circle-fill me-2"></i><strong class="me-auto">Auto-Generated</strong><button type="button" class="btn-close btn-close-white" data-bs-dismiss="toast"></button></div><div class="toast-body">${message}</div></div></div>`;
+                const toastHtml = `<div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 9999;"><div class="toast show" role="alert" aria-live="assertive" aria-atomic="true"><div class="toast-header bg-success text-white"><i class="bi bi-check-circle-fill me-2"></i><strong class="me-auto">Auto-Generated</strong><button type="button" class="btn-close btn-close-white" data-bs-dismiss="toast" aria-label="Close"></button></div><div class="toast-body">${message}</div></div></div>`;
                 const toastDiv = document.createElement('div');
                 toastDiv.innerHTML = toastHtml;
                 document.body.appendChild(toastDiv);
@@ -16497,8 +16544,8 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             sanitizeHTML(str) {
                 if (str === null || str === undefined) return '';
                 const temp = document.createElement('div');
-                temp.textContent = str;
-                return temp.innerHTML;
+                temp.textContent = String(str);
+                return temp.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
             },
 
             stripHTML(html) {
@@ -16691,7 +16738,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             <div class="modal-content">
                                 <div class="modal-header">
                                     <h5 class="modal-title">Bulk Send Delinquent Letters</h5>
-                                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                                 </div>
                                 <div class="modal-body">
                                     <p>You can add an optional message to the body of the email. The Notice of Delinquency will be attached automatically.</p>
@@ -16748,7 +16795,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             <div class="modal-content">
                                 <div class="modal-header">
                                     <h5 class="modal-title">${title}</h5>
-                                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                                 </div>
                                 ${contentHtml}
                             </div>
@@ -16867,7 +16914,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 const queryLower = String(query).toLowerCase();
 
                 // --- MODULES: comprehensive list from all nav groups + admin links ---
-                const alwaysVisible = ['dashboard','settings','users','audit_log','delinquency_history','guard_accounts','portal_users','letter_templates','module_management','backup_export','portal_editor','profile','reports','documents','weekly_reports'];
+                const alwaysVisible = ['dashboard','properties','owners','payments','products_services','property_services','dues_matrix','settings','users','audit_log','delinquency_history','guard_accounts','portal_users','letter_templates','module_management','backup_export','portal_editor','feature_roadmap','lookup_manager','profile','reports','documents','weekly_reports'];
                 const allModules = [
                     // Main
                     { path: 'dashboard', title: 'Dashboard', icon: 'house-door', keywords: 'dashboard home overview summary', group: 'Main' },
@@ -17445,7 +17492,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 let widgets = [];
 
                 // Maintenance widget - for roles that can see maintenance
-                if (this.hasAccess('maintenance') && (w.maintenance.open > 0 || w.maintenance.in_progress > 0)) {
+                if (this.hasAccess('maintenance') && this.isModuleEnabled('maintenance') && (w.maintenance.open > 0 || w.maintenance.in_progress > 0)) {
                     widgets.push(`
                         <div class="col-md-6 col-lg-3">
                             <a href="#/maintenance" class="text-decoration-none">
@@ -17462,7 +17509,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 }
 
                 // Upcoming bookings
-                if (this.hasAccess('bookings') && w.upcoming_bookings > 0) {
+                if (this.hasAccess('bookings') && this.isModuleEnabled('bookings') && w.upcoming_bookings > 0) {
                     widgets.push(`
                         <div class="col-md-6 col-lg-3">
                             <a href="#/bookings" class="text-decoration-none">
@@ -17479,7 +17526,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 }
 
                 // Pending fines
-                if (this.hasAccess('violations') && w.pending_fines.count > 0) {
+                if (this.hasAccess('violations') && this.isModuleEnabled('violations') && w.pending_fines.count > 0) {
                     widgets.push(`
                         <div class="col-md-6 col-lg-3">
                             <a href="#/violations" class="text-decoration-none">
@@ -17513,7 +17560,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 }
 
                 // Unresolved violations
-                if (this.hasAccess('violations') && w.unresolved_violations > 0) {
+                if (this.hasAccess('violations') && this.isModuleEnabled('violations') && w.unresolved_violations > 0) {
                     widgets.push(`
                         <div class="col-md-6 col-lg-3">
                             <a href="#/violations" class="text-decoration-none">
@@ -17563,7 +17610,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             <div class="modal-content">
                                 <div class="modal-header">
                                     <h5 class="modal-title">${title}</h5>
-                                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                                 </div>
                                 <div class="modal-body">${body}</div>
                                 ${footer ? `<div class="modal-footer">${footer}</div>` : ''}
@@ -18037,7 +18084,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     <div class="card-header">Existing Arrears</div>
                     <div class="table-responsive">
                         <table class="table table-hover mb-0">
-                            <thead><tr><th>Period</th><th class="text-end">Amount</th><th>Status</th><th>Actions</th></tr></thead>
+                            <thead><tr><th scope="col">Period</th><th scope="col" class="text-end">Amount</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
                             <tbody>${arrearsRows}</tbody>
                         </table>
                     </div>
@@ -18505,6 +18552,238 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             },
 
             // ---------------------------------------------------------------
+            // SOA TEMPLATES
+            // ---------------------------------------------------------------
+            _soaTplLoaded: false,
+            _soaTplData: [],
+
+            async loadSoaTemplates() {
+                const container = document.getElementById('soa-tpl-container');
+                if (!container) return;
+                container.innerHTML = '<div class="text-center p-5 text-muted"><div class="spinner-border mb-2" role="status"><span class="visually-hidden">Loading templates\u2026</span></div><p class="mb-0">Loading SOA templates\u2026</p></div>';
+                try {
+                    const result = await this.api('get_soa_templates', {}, 'GET', false);
+                    if (!result?.data) {
+                        container.innerHTML = '<div class="alert alert-danger"><i class="bi bi-exclamation-triangle me-2"></i>Failed to load SOA templates. Please try again.</div>';
+                        return;
+                    }
+                    this._soaTplData = result.data;
+                    this._soaTplLoaded = true;
+                    this.renderSoaTemplatesUI();
+                } catch (e) {
+                    container.innerHTML = `<div class="alert alert-danger"><i class="bi bi-exclamation-triangle me-2"></i>${this.sanitizeHTML(e.message)}</div>`;
+                }
+            },
+
+            renderSoaTemplatesUI() {
+                const container = document.getElementById('soa-tpl-container');
+                if (!container) return;
+                const canEdit = this.hasAccess('settings_edit');
+                const templates = this._soaTplData;
+
+                const tabs = [
+                    { key: 'default', label: 'Default', icon: 'file-earmark-text', desc: 'Used for all SOAs unless overridden by a standing-specific template.' },
+                    { key: 'delinquent', label: 'Delinquent Override', icon: 'exclamation-triangle', desc: 'Used instead of Default when the property is delinquent.' },
+                    { key: 'on_terms', label: 'On Terms Override', icon: 'calendar-check', desc: 'Used instead of Default when the property is on payment terms.' },
+                ];
+
+                const getTemplate = (key) => templates.find(t => t.standing_type === key) || null;
+
+                const buildFormFields = (tab, tpl) => {
+                    const isOverride = tab.key !== 'default';
+                    const hasData = !!tpl;
+                    const pn1 = this.sanitizeHTML(tpl?.payment_note_line1 ?? '');
+                    const pn2 = this.sanitizeHTML(tpl?.payment_note_line2 ?? '');
+
+                    let reminderRows = '';
+                    for (let i = 1; i <= 6; i++) {
+                        const val = this.sanitizeHTML(tpl?.[`reminder_${i}`] ?? '');
+                        reminderRows += `
+                            <div class="col-12">
+                                <label class="form-label small fw-semibold" for="soa-tpl-${tab.key}-r${i}">Reminder ${i}</label>
+                                <textarea class="form-control form-control-sm soa-tpl-field" id="soa-tpl-${tab.key}-r${i}" data-field="reminder_${i}" rows="2" maxlength="500" ${!canEdit ? 'disabled' : ''} placeholder="${i === 1 ? 'e.g. This statement includes payments made until [payment_cutoff_date].' : 'Leave blank to omit this reminder.'}">${val}</textarea>
+                                <div class="d-flex justify-content-between"><small class="text-muted">${i === 1 ? 'Use <code>[payment_cutoff_date]</code> as a placeholder.' : ''}</small><small class="text-muted soa-tpl-charcount" data-max="500">${val.length}/500</small></div>
+                            </div>`;
+                    }
+
+                    const overrideNotice = isOverride && !hasData ? `
+                        <div class="alert alert-info d-flex align-items-start gap-2 mb-3" role="alert">
+                            <i class="bi bi-info-circle-fill fs-5 mt-1" aria-hidden="true"></i>
+                            <div>
+                                <strong>No override configured.</strong> Properties with this standing currently use the Default template.
+                                ${canEdit ? 'Fill in the fields below and save to create an override.' : ''}
+                            </div>
+                        </div>` : '';
+
+                    return `
+                        ${overrideNotice}
+                        <fieldset ${!canEdit ? 'disabled' : ''}>
+                            <div class="card mb-3">
+                                <div class="card-header py-2"><strong><i class="bi bi-chat-square-text me-1"></i> Payment Note</strong>
+                                    <small class="text-muted ms-2">Displayed above the reminders section on the SOA PDF (max 80 chars each).</small>
+                                </div>
+                                <div class="card-body">
+                                    <div class="row g-3">
+                                        <div class="col-md-6">
+                                            <label class="form-label small fw-semibold" for="soa-tpl-${tab.key}-pn1">Line 1</label>
+                                            <input type="text" class="form-control form-control-sm soa-tpl-field" id="soa-tpl-${tab.key}-pn1" data-field="payment_note_line1" value="${pn1}" maxlength="80" ${!canEdit ? 'disabled' : ''}>
+                                            <small class="text-muted soa-tpl-charcount" data-max="80">${pn1.length}/80</small>
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label class="form-label small fw-semibold" for="soa-tpl-${tab.key}-pn2">Line 2</label>
+                                            <input type="text" class="form-control form-control-sm soa-tpl-field" id="soa-tpl-${tab.key}-pn2" data-field="payment_note_line2" value="${pn2}" maxlength="80" ${!canEdit ? 'disabled' : ''}>
+                                            <small class="text-muted soa-tpl-charcount" data-max="80">${pn2.length}/80</small>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="card mb-3">
+                                <div class="card-header py-2"><strong><i class="bi bi-list-ol me-1"></i> Reminders</strong>
+                                    <small class="text-muted ms-2">Numbered items shown under "Important Reminder:" (blank items are skipped).</small>
+                                </div>
+                                <div class="card-body">
+                                    <div class="row g-3">${reminderRows}</div>
+                                </div>
+                            </div>
+                        </fieldset>
+                        ${canEdit ? `
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            <button class="btn btn-primary btn-sm soa-tpl-save-btn" data-standing="${tab.key}">
+                                <i class="bi bi-check-lg me-1"></i>Save ${tab.label}
+                            </button>
+                            <button class="btn btn-outline-secondary btn-sm soa-tpl-preview-btn" data-standing="${tab.key}">
+                                <i class="bi bi-eye me-1"></i>Preview PDF
+                            </button>
+                            ${isOverride && hasData ? `<button class="btn btn-outline-danger btn-sm soa-tpl-delete-btn" data-standing="${tab.key}"><i class="bi bi-trash me-1"></i>Remove Override</button>` : ''}
+                            <span class="text-muted small soa-tpl-save-status" data-standing="${tab.key}"></span>
+                        </div>` : ''}`;
+                };
+
+                const tabNavItems = tabs.map((tab, i) => `
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link ${i === 0 ? 'active' : ''}" id="soa-tpl-tab-${tab.key}" data-bs-toggle="pill" data-bs-target="#soa-tpl-pane-${tab.key}" type="button" role="tab" aria-controls="soa-tpl-pane-${tab.key}" aria-selected="${i === 0}">
+                            <i class="bi bi-${tab.icon} me-1"></i>${tab.label}
+                            ${tab.key !== 'default' && getTemplate(tab.key) ? '<span class="badge bg-success ms-1" title="Override active">Active</span>' : ''}
+                        </button>
+                    </li>`).join('');
+
+                const tabPanes = tabs.map((tab, i) => `
+                    <div class="tab-pane fade ${i === 0 ? 'show active' : ''}" id="soa-tpl-pane-${tab.key}" role="tabpanel" aria-labelledby="soa-tpl-tab-${tab.key}">
+                        <p class="text-muted small mb-3"><i class="bi bi-info-circle me-1"></i>${tab.desc}</p>
+                        ${buildFormFields(tab, getTemplate(tab.key))}
+                    </div>`).join('');
+
+                container.innerHTML = `
+                    <ul class="nav nav-pills mb-3" id="soaTplTabs" role="tablist">${tabNavItems}</ul>
+                    <div class="tab-content" id="soaTplTabContent">${tabPanes}</div>`;
+
+                // Wire character counters
+                container.querySelectorAll('.soa-tpl-field').forEach(field => {
+                    field.addEventListener('input', () => {
+                        const counter = field.closest('.col-12, .col-md-6')?.querySelector('.soa-tpl-charcount');
+                        if (counter) {
+                            const max = parseInt(counter.dataset.max) || 500;
+                            const len = field.value.length;
+                            counter.textContent = `${len}/${max}`;
+                            counter.classList.toggle('text-danger', len >= max);
+                        }
+                    });
+                });
+
+                // Wire save buttons
+                container.querySelectorAll('.soa-tpl-save-btn').forEach(btn => {
+                    btn.addEventListener('click', () => this.saveSoaTemplate(btn.dataset.standing));
+                });
+
+                // Wire preview buttons
+                container.querySelectorAll('.soa-tpl-preview-btn').forEach(btn => {
+                    btn.addEventListener('click', () => this.previewSoaTemplate(btn.dataset.standing));
+                });
+
+                // Wire delete buttons
+                container.querySelectorAll('.soa-tpl-delete-btn').forEach(btn => {
+                    btn.addEventListener('click', () => this.deleteSoaTemplate(btn.dataset.standing));
+                });
+            },
+
+            _collectSoaTplFields(standing) {
+                const payload = { standing_type: standing };
+                const fields = ['payment_note_line1', 'payment_note_line2', 'reminder_1', 'reminder_2', 'reminder_3', 'reminder_4', 'reminder_5', 'reminder_6'];
+                for (const f of fields) {
+                    const el = document.querySelector(`#soa-tpl-pane-${standing} [data-field="${f}"]`);
+                    payload[f] = el ? el.value.trim() : '';
+                }
+                return payload;
+            },
+
+            async saveSoaTemplate(standing) {
+                const btn = document.querySelector(`.soa-tpl-save-btn[data-standing="${standing}"]`);
+                const status = document.querySelector(`.soa-tpl-save-status[data-standing="${standing}"]`);
+                if (!btn) return;
+                const payload = this._collectSoaTplFields(standing);
+
+                btn.disabled = true;
+                btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving\u2026';
+                try {
+                    const result = await this.api('save_soa_template', payload);
+                    if (result?.status === 'success') {
+                        if (status) { status.textContent = '\u2714 Saved'; status.className = 'text-success small soa-tpl-save-status'; setTimeout(() => status.textContent = '', 3000); }
+                        this.showToast('SOA template saved.', 'success');
+                        // Refresh data to update override badges
+                        this._soaTplLoaded = false;
+                        await this.loadSoaTemplates();
+                    }
+                } catch (e) {
+                    if (status) { status.textContent = '\u2716 ' + e.message; status.className = 'text-danger small soa-tpl-save-status'; }
+                    this.showToast('Failed to save template: ' + e.message, 'danger');
+                } finally {
+                    btn.disabled = false;
+                    const label = standing === 'default' ? 'Default' : standing === 'delinquent' ? 'Delinquent Override' : 'On Terms Override';
+                    btn.innerHTML = `<i class="bi bi-check-lg me-1"></i>Save ${label}`;
+                }
+            },
+
+            async previewSoaTemplate(standing) {
+                const btn = document.querySelector(`.soa-tpl-preview-btn[data-standing="${standing}"]`);
+                if (!btn) return;
+                const payload = this._collectSoaTplFields(standing);
+
+                btn.disabled = true;
+                btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Generating\u2026';
+                try {
+                    const response = await this.api('preview_soa_template', payload, 'POST', false);
+                    if (response instanceof Response) {
+                        const blob = await response.blob();
+                        const url = URL.createObjectURL(blob);
+                        window.open(url, '_blank', 'noopener');
+                        setTimeout(() => URL.revokeObjectURL(url), 60000);
+                    }
+                } catch (e) {
+                    this.showToast('Preview failed: ' + e.message, 'danger');
+                } finally {
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="bi bi-eye me-1"></i>Preview PDF';
+                }
+            },
+
+            async deleteSoaTemplate(standing) {
+                if (standing === 'default') return;
+                const label = standing === 'delinquent' ? 'Delinquent' : 'On Terms';
+                if (!confirm(`Remove the ${label} override? Properties with this standing will use the Default template instead.`)) return;
+
+                try {
+                    const result = await this.api('delete_soa_template', { standing_type: standing });
+                    if (result?.status === 'success') {
+                        this.showToast(`${label} override removed.`, 'success');
+                        this._soaTplLoaded = false;
+                        await this.loadSoaTemplates();
+                    }
+                } catch (e) {
+                    this.showToast('Delete failed: ' + e.message, 'danger');
+                }
+            },
+
+            // ---------------------------------------------------------------
             // REFERENCE DATA
             // ---------------------------------------------------------------
             _refDataLoaded: false,
@@ -18594,7 +18873,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                             <p class="small mb-2"><i class="bi bi-link-45deg me-1 text-info"></i><strong>Used in:</strong> ${item.meta.bound || 'N/A'}</p>
                                             <div class="table-responsive">
                                                 <table class="table table-sm table-hover mb-0 small">
-                                                    <thead><tr><th>Key</th><th>Label</th><th>Color</th><th>Active</th><th>Default</th><th width="80"></th></tr></thead>
+                                                    <thead><tr><th scope="col">Key</th><th scope="col">Label</th><th scope="col">Color</th><th scope="col">Active</th><th scope="col">Default</th><th scope="col" width="80"></th></tr></thead>
                                                     <tbody>${item.values.map(v => `<tr class="${v.is_active == 0 ? 'text-decoration-line-through opacity-50' : ''}">
                                                         <td><code class="small">${this.sanitizeHTML(v.lookup_key)}</code></td>
                                                         <td>${this.sanitizeHTML(v.label)}</td>
@@ -18809,7 +19088,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 <div class="modal-content">
                                     <div class="modal-header">
                                         <h5 class="modal-title">Bulk Send SOAs</h5>
-                                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                                     </div>
                                     <div class="modal-body">
                                         <p>You can add an optional message to the body of the email. The Statement of Account will be attached automatically.</p>
@@ -19309,7 +19588,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 const currentYear = new Date().getFullYear();
                 const st = this.duesMatrixState;
 
-                container.innerHTML = this.createPageHeader('Monthly Dues Matrix', [`<a href="resources/billing-payments-guide.html#dues-matrix" target="_blank" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>`], 'Year-at-a-glance view of arrears and payment status per property') +
+                container.innerHTML = this.createPageHeader('Monthly Dues Matrix', [`<a href="resources/billing-payments-guide.html#dues-matrix" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>`], 'Year-at-a-glance view of arrears and payment status per property') +
                 `<div class="card mb-3">
                     <div class="card-bd p-3">
                         <div class="row g-2 align-items-end">
@@ -19526,13 +19805,13 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 <table class="table table-sm table-bordered mb-0" style="font-size:0.78rem;white-space:nowrap">
                 <thead class="table-light" style="position:sticky;top:0;z-index:2">
                     <tr>
-                        <th style="position:sticky;left:0;z-index:3;background:#f8f9fa;min-width:60px">#</th>
-                        <th style="position:sticky;left:40px;z-index:3;background:#f8f9fa;min-width:80px">Block/Lot</th>
-                        <th style="position:sticky;left:130px;z-index:3;background:#f8f9fa;min-width:150px">Owner</th>
-                        ${months.map(m => `<th class="text-center" style="min-width:72px">${m} ${year}</th>`).join('')}
-                        <th class="text-end" style="min-width:90px">Charged</th>
-                        <th class="text-end" style="min-width:90px">Paid</th>
-                        <th class="text-end" style="min-width:90px">Balance</th>
+                        <th scope="col" style="position:sticky;left:0;z-index:3;background:#f8f9fa;min-width:60px">#</th>
+                        <th scope="col" style="position:sticky;left:40px;z-index:3;background:#f8f9fa;min-width:80px">Block/Lot</th>
+                        <th scope="col" style="position:sticky;left:130px;z-index:3;background:#f8f9fa;min-width:150px">Owner</th>
+                        ${months.map(m => `<th scope="col" class="text-center" style="min-width:72px">${m} ${year}</th>`).join('')}
+                        <th scope="col" class="text-end" style="min-width:90px">Charged</th>
+                        <th scope="col" class="text-end" style="min-width:90px">Paid</th>
+                        <th scope="col" class="text-end" style="min-width:90px">Balance</th>
                     </tr>
                 </thead>
                 <tbody>`;
@@ -19641,7 +19920,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 if (!this.hasAccess('settings')) return this.renderAccessDenied(container);
 
                 container.innerHTML = this.createPageHeader('Products & Services Catalog', [
-                    `<a href="resources/billing-payments-guide.html#products" target="_blank" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>`,
+                    `<a href="resources/billing-payments-guide.html#products" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>`,
                     ...(this.hasAccess('settings_edit') ? [{ label: 'Add Product/Service', icon: 'plus-circle', class: 'ps-add-btn' }] : [])
                 ]) + `<div class="card"><div class="card-bd" id="ps-table-wrap"><div class="text-center py-4"><div class="spinner-border text-primary"></div></div></div></div>`;
 
@@ -19672,7 +19951,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 <div class="table-responsive">
                     <table class="table table-hover table-sm align-middle mb-0">
                         <thead><tr>
-                            <th>Code</th><th>Name</th><th>Category</th><th>Pricing</th><th>Amount</th><th>Recurring</th><th>Status</th>${canEdit||canDelete ? '<th class="text-end">Actions</th>' : ''}
+                            <th scope="col">Code</th><th scope="col">Name</th><th scope="col">Category</th><th scope="col">Pricing</th><th scope="col">Amount</th><th scope="col">Recurring</th><th scope="col">Status</th>${canEdit||canDelete ? '<th scope="col" class="text-end">Actions</th>' : ''}
                         </tr></thead>
                         <tbody>${data.map(p => `<tr data-id="${p.id}">
                             <td><code>${this.sanitizeHTML(p.code)}</code></td>
@@ -19690,13 +19969,34 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 </div>`;
             },
 
-            _showPSModal(id) {
+            async _showPSModal(id) {
                 const item = id ? this.productsServicesState.allData.find(p => p.id == id) : null;
                 const title = item ? 'Edit Product/Service' : 'Add Product/Service';
 
+                // Fetch COA accounts for GL dropdown
+                let coaOptions = '<option value="">— None —</option>';
+                try {
+                    const coaRes = await this.api('get_chart_of_accounts');
+                    const accounts = (coaRes?.data || []).filter(a => !parseInt(a.is_header));
+                    const groups = {};
+                    accounts.forEach(a => {
+                        const t = (a.account_type || 'other').charAt(0).toUpperCase() + (a.account_type || 'other').slice(1);
+                        if (!groups[t]) groups[t] = [];
+                        groups[t].push(a);
+                    });
+                    for (const [group, accts] of Object.entries(groups)) {
+                        coaOptions += `<optgroup label="${group}">`;
+                        accts.forEach(a => {
+                            const sel = item?.gl_account === a.code ? 'selected' : '';
+                            coaOptions += `<option value="${a.code}" ${sel}>${a.code} – ${this.sanitizeHTML(a.name)}</option>`;
+                        });
+                        coaOptions += `</optgroup>`;
+                    }
+                } catch (e) { /* COA not available — text fallback handled below */ }
+
                 const modalHtml = `
                 <div class="modal fade" id="ps-modal" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content">
-                    <div class="modal-header"><h5 class="modal-title">${title}</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                    <div class="modal-header"><h5 class="modal-title">${title}</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
                     <form id="ps-form">
                         <div class="modal-body">
                             <input type="hidden" name="id" value="${item?.id||''}">
@@ -19746,18 +20046,15 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     </select>
                                 </div>
                                 <div class="col-md-3">
-                                    <div class="form-check mt-4">
-                                        <input class="form-check-input" type="checkbox" name="tax_inclusive" id="ps-tax" value="1" ${item?.tax_inclusive!=='0'?'checked':''}>
-                                        <label class="form-check-label" for="ps-tax">Tax Inclusive</label>
-                                    </div>
-                                </div>
-                                <div class="col-md-3">
                                     <label class="form-label">Sort Order</label>
                                     <input type="number" class="form-control" name="sort_order" value="${item?.sort_order||0}" min="0">
                                 </div>
                                 <div class="col-md-6">
                                     <label class="form-label">GL Account</label>
-                                    <input type="text" class="form-control" name="gl_account" value="${this.sanitizeHTML(item?.gl_account||'')}" placeholder="Optional accounting code" maxlength="50">
+                                    <select class="form-select" name="gl_account">
+                                        ${coaOptions}
+                                    </select>
+                                    <small class="text-muted">COA account for journal entry posting</small>
                                 </div>
                             </div>
                         </div>
@@ -19785,7 +20082,6 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     e.preventDefault();
                     const fd = Object.fromEntries(new FormData(e.target).entries());
                     fd.is_recurring = document.getElementById('ps-recurring').checked ? 1 : 0;
-                    fd.tax_inclusive = document.getElementById('ps-tax').checked ? 1 : 0;
                     const result = await this.api('save_product_service', fd, 'POST');
                     if (result) {
                         modal.hide();
@@ -19828,7 +20124,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 const enableDiscounts = this.settings?.enable_discounts === '1';
 
                 container.innerHTML = this.createPageHeader('Discount Rules', [
-                    `<a href="resources/billing-payments-guide.html#discounts" target="_blank" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>`,
+                    `<a href="resources/billing-payments-guide.html#discounts" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>`,
                     ...(this.hasAccess('settings_edit') ? [{ label: 'Add Discount Rule', icon: 'plus-circle', class: 'dr-add-btn' }] : [])
                 ]) + `
                 ${!enableDiscounts ? `<div class="alert alert-warning d-flex align-items-center mb-3"><i class="bi bi-exclamation-triangle me-2"></i> Discounts are currently <strong class="ms-1">disabled</strong>. Enable them in <a href="#/settings" class="ms-1">Settings</a> to allow discount application during payments.</div>` : ''}
@@ -19861,7 +20157,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 <div class="table-responsive">
                     <table class="table table-hover table-sm align-middle mb-0">
                         <thead><tr>
-                            <th>Name</th><th>Type</th><th>Discount</th><th>Applies To</th><th>Validity</th><th>Approval</th><th>Status</th>${canEdit||canDelete?'<th class="text-end">Actions</th>':''}
+                            <th scope="col">Name</th><th scope="col">Type</th><th scope="col">Discount</th><th scope="col">Applies To</th><th scope="col">Validity</th><th scope="col">Approval</th><th scope="col">Status</th>${canEdit||canDelete?'<th scope="col" class="text-end">Actions</th>':''}
                         </tr></thead>
                         <tbody>${data.map(d => {
                             const discountDisplay = d.calculation_method==='percentage' ? `${parseFloat(d.discount_value)}%` : this.formatCurrency(d.discount_value);
@@ -19896,7 +20192,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
                 const modalHtml = `
                 <div class="modal fade" id="dr-modal" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content">
-                    <div class="modal-header"><h5 class="modal-title">${title}</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                    <div class="modal-header"><h5 class="modal-title">${title}</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
                     <form id="dr-form">
                         <div class="modal-body">
                             <input type="hidden" name="id" value="${item?.id||''}">
@@ -20042,7 +20338,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     <div class="modal-content">
                       <div class="modal-header py-2">
                         <h5 class="modal-title"><i class="bi bi-upc-scan me-2"></i>Scan Document</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                       </div>
                       <div class="modal-body p-0">
                         <!-- Option selector -->
@@ -20440,7 +20736,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         <div class="d-flex justify-content-between align-items-center mb-3">
                             <h5 class="mb-0"><i class="bi bi-journal-bookmark me-2"></i>Chart of Accounts</h5>
                             <div>
-                                <a href="resources/accounting-guide.html#coa" target="_blank" class="btn btn-sm btn-outline-info me-1" title="View Guide"><i class="bi bi-question-circle"></i></a>
+                                <a href="resources/accounting-guide.html#coa" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info me-1" title="View Guide"><i class="bi bi-question-circle"></i></a>
                                 ${canEdit ? `<button class="btn btn-sm btn-primary" onclick="App._editCOAAccount(0)"><i class="bi bi-plus-lg me-1"></i>Add Account</button>` : ''}
                             </div>
                         </div>
@@ -20477,11 +20773,11 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     <table class="table table-sm table-hover mb-0">
                                         <thead class="table-light sticky-top">
                                             <tr>
-                                                <th class="py-1" style="width:140px">Code</th>
-                                                <th class="py-1">Account Name</th>
-                                                <th class="py-1" style="width:90px">Type</th>
-                                                <th class="py-1 text-end" style="width:130px">Balance</th>
-                                                <th class="py-1 text-center" style="width:80px">Actions</th>
+                                                <th scope="col" class="py-1" style="width:140px">Code</th>
+                                                <th scope="col" class="py-1">Account Name</th>
+                                                <th scope="col" class="py-1" style="width:90px">Type</th>
+                                                <th scope="col" class="py-1 text-end" style="width:130px">Balance</th>
+                                                <th scope="col" class="py-1 text-center" style="width:80px">Actions</th>
                                             </tr>
                                         </thead>
                                         <tbody>${tableRows || '<tr><td colspan="5" class="text-center text-muted py-3">No accounts found</td></tr>'}</tbody>
@@ -20537,7 +20833,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             <div class="modal-content">
                                 <div class="modal-header py-2">
                                     <h6 class="modal-title"><i class="bi bi-journal-bookmark me-1"></i>${isNew ? 'Add' : 'Edit'} Account</h6>
-                                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                                 </div>
                                 <div class="modal-body p-3">
                                     <form id="coaForm">
@@ -20873,7 +21169,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     <div class="p-3">
                         <div class="d-flex justify-content-between align-items-center mb-3">
                             <h5 class="mb-0"><i class="bi bi-pencil-square me-2"></i>Journal Entries</h5>
-                            <a href="resources/accounting-guide.html#journal" target="_blank" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
+                            <a href="resources/accounting-guide.html#journal" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
                         </div>
                         <div class="alert alert-light border py-2 px-3 mb-3 d-flex align-items-start gap-2" style="font-size:0.82rem">
                             <i class="bi bi-info-circle text-primary mt-1"></i>
@@ -20886,13 +21182,13 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 <table class="table table-sm table-hover mb-0">
                                     <thead class="table-light sticky-top">
                                         <tr>
-                                            <th style="width:110px">Entry #</th>
-                                            <th style="width:100px">Date</th>
-                                            <th>Description</th>
-                                            <th style="width:100px">Reference</th>
-                                            <th style="width:110px" class="text-end">Amount</th>
-                                            <th style="width:140px">Status</th>
-                                            <th style="width:130px">Actions</th>
+                                            <th scope="col" style="width:110px">Entry #</th>
+                                            <th scope="col" style="width:100px">Date</th>
+                                            <th scope="col">Description</th>
+                                            <th scope="col" style="width:100px">Reference</th>
+                                            <th scope="col" style="width:110px" class="text-end">Amount</th>
+                                            <th scope="col" style="width:140px">Status</th>
+                                            <th scope="col" style="width:130px">Actions</th>
                                         </tr>
                                     </thead>
                                     <tbody>${rows}</tbody>
@@ -20974,7 +21270,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 <div class="modal-content">
                                     <div class="modal-header py-2">
                                         <h6 class="modal-title"><i class="bi bi-pencil-square me-1"></i>${sanitizeHTML(e.entry_no)}</h6>
-                                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                                     </div>
                                     <div class="modal-body p-3">
                                         <div class="row g-2 mb-3">
@@ -20988,7 +21284,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                         ${e.reversing_entry ? `<div class="mb-3 alert alert-warning py-1 px-2 small">Reversed by <strong>${sanitizeHTML(e.reversing_entry.entry_no)}</strong></div>` : ''}
                                         <table class="table table-sm table-bordered mb-0">
                                             <thead class="table-light">
-                                                <tr><th>Account</th><th>Memo</th><th class="text-end" style="width:120px">Debit</th><th class="text-end" style="width:120px">Credit</th></tr>
+                                                <tr><th scope="col">Account</th><th scope="col">Memo</th><th scope="col" class="text-end" style="width:120px">Debit</th><th scope="col" class="text-end" style="width:120px">Credit</th></tr>
                                             </thead>
                                             <tbody>
                                                 ${linesHtml}
@@ -21077,7 +21373,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             <div class="modal-content">
                                 <div class="modal-header py-2">
                                     <h6 class="modal-title"><i class="bi bi-pencil-square me-1"></i>${isEdit ? 'Edit' : 'New'} Journal Entry ${isEdit ? '— ' + sanitizeHTML(entry.entry_no) : ''}</h6>
-                                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                                 </div>
                                 <div class="modal-body p-3">
                                     ${isDescOnly ? `<div class="alert alert-warning py-2 px-3 mb-3 small"><i class="bi bi-shield-lock me-1"></i><strong>Superadmin override:</strong> Only description, notes, and reference can be modified for posted entries. Amounts and accounts are locked.</div>` : ''}
@@ -21120,11 +21416,11 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                             <table class="table table-sm table-bordered mb-0" id="jeLinesTable">
                                                 <thead class="table-light">
                                                     <tr>
-                                                        <th>Account</th>
-                                                        <th>Memo</th>
-                                                        <th class="text-end" style="width:130px">Debit</th>
-                                                        <th class="text-end" style="width:130px">Credit</th>
-                                                        <th style="width:40px"></th>
+                                                        <th scope="col">Account</th>
+                                                        <th scope="col">Memo</th>
+                                                        <th scope="col" class="text-end" style="width:130px">Debit</th>
+                                                        <th scope="col" class="text-end" style="width:130px">Credit</th>
+                                                        <th scope="col" style="width:40px"></th>
                                                     </tr>
                                                 </thead>
                                                 <tbody id="jeLinesBody">${linesHtml}</tbody>
@@ -21423,7 +21719,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     container.innerHTML = `
                         <div class="alert alert-light border py-2 px-3 mb-3 d-flex align-items-start gap-2" style="font-size:0.82rem">
                             <i class="bi bi-info-circle text-primary mt-1"></i>
-                            <div><strong>Fund Transfers</strong> move money between accounts (e.g., Operating → Reserve Fund). Each transfer auto-creates a posted journal entry: <strong>DR</strong> target account / <strong>CR</strong> source account. <a href="resources/accounting-guide.html#transfers" target="_blank" class="text-decoration-none">View full guide <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem"></i></a></div>
+                            <div><strong>Fund Transfers</strong> move money between accounts (e.g., Operating → Reserve Fund). Each transfer auto-creates a posted journal entry: <strong>DR</strong> target account / <strong>CR</strong> source account. <a href="resources/accounting-guide.html#transfers" target="_blank" rel="noopener" class="text-decoration-none">View full guide <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem"></i></a></div>
                         </div>
                         <div class="card shadow-sm border-0 mb-3">
                             <div class="card-header py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -21453,15 +21749,15 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     <table class="table table-sm table-hover mb-0">
                                         <thead class="table-light sticky-top">
                                             <tr>
-                                                <th role="button" class="ft-sort" data-col="entry_date">Date${sortIcon('entry_date')}</th>
-                                                <th role="button" class="ft-sort" data-col="entry_no">Entry #${sortIcon('entry_no')}</th>
-                                                <th role="button" class="ft-sort" data-col="from_name">From${sortIcon('from_name')}</th>
-                                                <th role="button" class="ft-sort" data-col="to_name">To${sortIcon('to_name')}</th>
-                                                <th role="button" class="ft-sort text-end" data-col="amount">Amount${sortIcon('amount')}</th>
-                                                <th>Description</th>
-                                                <th>Reference</th>
-                                                <th>Status</th>
-                                                <th>By</th>
+                                                <th scope="col" role="button" class="ft-sort" data-col="entry_date">Date${sortIcon('entry_date')}</th>
+                                                <th scope="col" role="button" class="ft-sort" data-col="entry_no">Entry #${sortIcon('entry_no')}</th>
+                                                <th scope="col" role="button" class="ft-sort" data-col="from_name">From${sortIcon('from_name')}</th>
+                                                <th scope="col" role="button" class="ft-sort" data-col="to_name">To${sortIcon('to_name')}</th>
+                                                <th scope="col" role="button" class="ft-sort text-end" data-col="amount">Amount${sortIcon('amount')}</th>
+                                                <th scope="col">Description</th>
+                                                <th scope="col">Reference</th>
+                                                <th scope="col">Status</th>
+                                                <th scope="col">By</th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -21572,7 +21868,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             <div class="modal-content">
                                 <div class="modal-header py-2">
                                     <h6 class="modal-title"><i class="bi bi-arrow-left-right me-1"></i>New Fund Transfer</h6>
-                                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                                 </div>
                                 <div class="modal-body p-3">
                                     <form id="fundTransferForm">
@@ -21748,7 +22044,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     container.innerHTML = `
                         <div class="alert alert-light border py-2 px-3 mb-3 d-flex align-items-start gap-2" style="font-size:0.82rem">
                             <i class="bi bi-info-circle text-primary mt-1"></i>
-                            <div>The <strong>General Ledger</strong> shows every posted transaction. Switch between <strong>All Transactions</strong> (browse everything), <strong>Account Ledger</strong> (single account with running balance), and <strong>Trial Balance</strong> (all accounts summary — debits must equal credits). <a href="resources/accounting-guide.html#ledger" target="_blank" class="text-decoration-none">View full guide <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem"></i></a></div>
+                            <div>The <strong>General Ledger</strong> shows every posted transaction. Switch between <strong>All Transactions</strong> (browse everything), <strong>Account Ledger</strong> (single account with running balance), and <strong>Trial Balance</strong> (all accounts summary — debits must equal credits). <a href="resources/accounting-guide.html#ledger" target="_blank" rel="noopener" class="text-decoration-none">View full guide <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem"></i></a></div>
                         </div>
                         <div class="card shadow-sm border-0 mb-3">
                             <div class="card-header py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -21834,13 +22130,13 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     <table class="table table-sm table-hover mb-0" style="font-size:0.85rem">
                                         <thead class="table-light sticky-top">
                                             <tr>
-                                                <th>Date</th>
-                                                <th>Entry #</th>
-                                                <th>Account</th>
-                                                <th>Description</th>
-                                                <th>Type</th>
-                                                <th class="text-end">Debit</th>
-                                                <th class="text-end">Credit</th>
+                                                <th scope="col">Date</th>
+                                                <th scope="col">Entry #</th>
+                                                <th scope="col">Account</th>
+                                                <th scope="col">Description</th>
+                                                <th scope="col">Type</th>
+                                                <th scope="col" class="text-end">Debit</th>
+                                                <th scope="col" class="text-end">Credit</th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -22041,13 +22337,13 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     <table class="table table-sm table-hover mb-0" style="font-size:0.85rem">
                                         <thead class="table-light sticky-top">
                                             <tr>
-                                                <th>Date</th>
-                                                <th>Entry #</th>
-                                                <th>Description</th>
-                                                <th>Type</th>
-                                                <th class="text-end">Debit</th>
-                                                <th class="text-end">Credit</th>
-                                                <th class="text-end">Balance</th>
+                                                <th scope="col">Date</th>
+                                                <th scope="col">Entry #</th>
+                                                <th scope="col">Description</th>
+                                                <th scope="col">Type</th>
+                                                <th scope="col" class="text-end">Debit</th>
+                                                <th scope="col" class="text-end">Credit</th>
+                                                <th scope="col" class="text-end">Balance</th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -22187,11 +22483,11 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     <table class="table table-sm table-hover mb-0" style="font-size:0.85rem">
                                         <thead class="table-light">
                                             <tr>
-                                                <th>Code</th>
-                                                <th>Account Name</th>
-                                                <th>Type</th>
-                                                <th class="text-end">Debit</th>
-                                                <th class="text-end">Credit</th>
+                                                <th scope="col">Code</th>
+                                                <th scope="col">Account Name</th>
+                                                <th scope="col">Type</th>
+                                                <th scope="col" class="text-end">Debit</th>
+                                                <th scope="col" class="text-end">Credit</th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -22340,7 +22636,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     container.innerHTML = `
                         <div class="alert alert-light border py-2 px-3 mb-3 d-flex align-items-start gap-2" style="font-size:0.82rem">
                             <i class="bi bi-info-circle text-primary mt-1"></i>
-                            <div><strong>Financial Reports</strong> provide a comprehensive view of the HOA's financial health. Use the tabs to switch between 8 report types. All data is pulled from <strong>posted journal entries</strong>, ensuring accuracy. <a href="resources/accounting-guide.html#reports" target="_blank" class="text-decoration-none">View full guide <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem"></i></a></div>
+                            <div><strong>Financial Reports</strong> provide a comprehensive view of the HOA's financial health. Use the tabs to switch between 8 report types. All data is pulled from <strong>posted journal entries</strong>, ensuring accuracy. <a href="resources/accounting-guide.html#reports" target="_blank" rel="noopener" class="text-decoration-none">View full guide <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem"></i></a></div>
                         </div>
                         <div class="card shadow-sm border-0 mb-3">
                             <div class="card-header py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -22630,10 +22926,10 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     <table class="table table-sm table-striped table-hover mb-0">
                                         <thead class="table-light">
                                             <tr>
-                                                <th>Block/Lot</th><th>Owner</th>
-                                                <th class="text-end">Current</th><th class="text-end">31-60</th>
-                                                <th class="text-end">61-90</th><th class="text-end">91-120</th>
-                                                <th class="text-end">120+</th><th class="text-end">Total</th>
+                                                <th scope="col">Block/Lot</th><th scope="col">Owner</th>
+                                                <th scope="col" class="text-end">Current</th><th scope="col" class="text-end">31-60</th>
+                                                <th scope="col" class="text-end">61-90</th><th scope="col" class="text-end">91-120</th>
+                                                <th scope="col" class="text-end">120+</th><th scope="col" class="text-end">Total</th>
                                             </tr>
                                         </thead>
                                         <tbody>
@@ -22752,7 +23048,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                         <div class="table-responsive">
                                             <table class="table table-sm table-striped table-hover mb-0">
                                                 <thead class="table-light">
-                                                    <tr><th>Date</th><th>Category</th><th class="text-end">Amount</th><th class="text-center">#</th></tr>
+                                                    <tr><th scope="col">Date</th><th scope="col">Category</th><th scope="col" class="text-end">Amount</th><th scope="col" class="text-center">#</th></tr>
                                                 </thead>
                                                 <tbody>
                                                     ${detailRows || '<tr><td colspan="4" class="text-center text-muted py-3">No expenses found.</td></tr>'}
@@ -22769,7 +23065,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                         <h6 class="text-muted mb-2">By Category</h6>
                                         <div class="table-responsive">
                                             <table class="table table-sm table-bordered mb-0">
-                                                <thead class="table-light"><tr><th>Category</th><th class="text-end">Amount</th><th class="text-end">%</th></tr></thead>
+                                                <thead class="table-light"><tr><th scope="col">Category</th><th scope="col" class="text-end">Amount</th><th scope="col" class="text-end">%</th></tr></thead>
                                                 <tbody>${catRows || '<tr><td colspan="3" class="text-center text-muted">—</td></tr>'}</tbody>
                                             </table>
                                         </div>
@@ -22848,7 +23144,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             <div class="card-header bg-transparent"><h6 class="mb-0">Detailed Variance Analysis</h6></div>
                             <div class="card-body p-0">
                                 <table class="table table-sm table-hover mb-0" id="audit-budget-table">
-                                    <thead class="table-light"><tr><th>Category</th><th class="text-end">Budget</th><th class="text-end">Actual</th><th class="text-end">Variance</th><th class="text-end">Variance %</th><th>Txns</th><th>Status</th></tr></thead>
+                                    <thead class="table-light"><tr><th scope="col">Category</th><th scope="col" class="text-end">Budget</th><th scope="col" class="text-end">Actual</th><th scope="col" class="text-end">Variance</th><th scope="col" class="text-end">Variance %</th><th scope="col">Txns</th><th scope="col">Status</th></tr></thead>
                                     <tbody>
                                         ${d.budget_items.map(item => {
                                             const va = parseFloat(item.variance_amount);
@@ -22867,7 +23163,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         <div class="card border-0 shadow-sm">
                             <div class="card-header bg-warning bg-opacity-25"><h6 class="mb-0"><i class="bi bi-exclamation-triangle me-2"></i>Unbudgeted Expenses</h6></div>
                             <div class="card-body p-0">
-                                <table class="table table-sm mb-0"><thead class="table-light"><tr><th>Category</th><th class="text-end">Total</th><th class="text-end">Transactions</th></tr></thead>
+                                <table class="table table-sm mb-0"><thead class="table-light"><tr><th scope="col">Category</th><th scope="col" class="text-end">Total</th><th scope="col" class="text-end">Transactions</th></tr></thead>
                                 <tbody>${d.unbudgeted_expenses.map(u => `<tr><td>${this._beautifyLabel(u.category)}</td><td class="text-end text-danger fw-bold">₱${this._formatNum(u.total)}</td><td class="text-end">${u.count}</td></tr>`).join('')}</tbody></table>
                             </div>
                         </div>` : ''}
@@ -22944,7 +23240,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             <div class="card-body p-0">
                                 <div class="table-responsive">
                                     <table class="table table-sm table-hover mb-0">
-                                        <thead class="table-light"><tr><th>Date</th><th>Reconciled By</th><th class="text-end">Recorded Total</th><th class="text-end">Physical Count</th><th class="text-end">Variance</th><th class="text-center">Payments</th><th>Notes</th></tr></thead>
+                                        <thead class="table-light"><tr><th scope="col">Date</th><th scope="col">Reconciled By</th><th scope="col" class="text-end">Recorded Total</th><th scope="col" class="text-end">Physical Count</th><th scope="col" class="text-end">Variance</th><th scope="col" class="text-center">Payments</th><th scope="col">Notes</th></tr></thead>
                                         <tbody>
                                             ${d.reconciliations.length === 0 ? '<tr><td colspan="7" class="text-center text-muted p-4">No reconciliation records found</td></tr>' : ''}
                                             ${d.reconciliations.map(r => {
@@ -22996,7 +23292,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 ${reports.length === 0 ? '<div class="text-center text-muted p-5"><i class="bi bi-journal-x" style="font-size:3rem;opacity:0.3"></i><p class="mt-2">No saved audit reports yet. Create your first one!</p></div>' : ''}
                                 <div class="table-responsive">
                                     <table class="table table-hover mb-0 ${reports.length === 0 ? 'd-none' : ''}">
-                                        <thead class="table-light"><tr><th>Title</th><th>Type</th><th>Period</th><th>Status</th><th>Created By</th><th>Date</th><th>Actions</th></tr></thead>
+                                        <thead class="table-light"><tr><th scope="col">Title</th><th scope="col">Type</th><th scope="col">Period</th><th scope="col">Status</th><th scope="col">Created By</th><th scope="col">Date</th><th scope="col">Actions</th></tr></thead>
                                         <tbody>
                                             ${reports.map(r => {
                                                 const statusBadge = r.status === 'finalized' ? 'success' : r.status === 'draft' ? 'warning' : 'secondary';
@@ -23222,7 +23518,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     body += `<div class="row g-2 mb-2"><div class="col-md-6"><div class="card bg-success bg-opacity-10 border-0 p-2"><small class="text-muted">Total Collections</small><br><strong class="text-success">₱${this._formatNum(col.grand_total)}</strong></div></div><div class="col-md-6"><div class="card bg-primary bg-opacity-10 border-0 p-2"><small class="text-muted">Transactions</small><br><strong class="text-primary">${col.total_transactions}</strong></div></div></div>`;
                     if (col.collections?.length) {
                         const displayRows = col.collections.slice(0, 50);
-                        body += `<div class="table-responsive" style="max-height:300px;overflow:auto"><table class="table table-sm table-hover mb-2"><thead class="table-light sticky-top"><tr><th>Date</th><th>OR #</th><th>Property</th><th>Owner</th><th>Type</th><th class="text-end">Amount</th></tr></thead><tbody>${displayRows.map(c => `<tr><td class="small">${c.payment_date}</td><td class="small"><code>${sanitizeHTML(c.or_number || 'N/A')}</code></td><td class="small">Blk ${c.block} Lot ${c.lot}</td><td class="small">${sanitizeHTML(c.owner_name || 'N/A')}</td><td class="small">${this._beautifyLabel(c.payment_type)}</td><td class="text-end small fw-bold">₱${this._formatNum(c.amount)}</td></tr>`).join('')}</tbody><tfoot class="table-light"><tr><td colspan="5" class="fw-bold text-end">Grand Total:</td><td class="text-end fw-bold text-success">₱${this._formatNum(col.grand_total)}</td></tr></tfoot></table></div>`;
+                        body += `<div class="table-responsive" style="max-height:300px;overflow:auto"><table class="table table-sm table-hover mb-2"><thead class="table-light sticky-top"><tr><th scope="col">Date</th><th scope="col">OR #</th><th scope="col">Property</th><th scope="col">Owner</th><th scope="col">Type</th><th scope="col" class="text-end">Amount</th></tr></thead><tbody>${displayRows.map(c => `<tr><td class="small">${c.payment_date}</td><td class="small"><code>${sanitizeHTML(c.or_number || 'N/A')}</code></td><td class="small">Blk ${c.block} Lot ${c.lot}</td><td class="small">${sanitizeHTML(c.owner_name || 'N/A')}</td><td class="small">${this._beautifyLabel(c.payment_type)}</td><td class="text-end small fw-bold">₱${this._formatNum(c.amount)}</td></tr>`).join('')}</tbody><tfoot class="table-light"><tr><td colspan="5" class="fw-bold text-end">Grand Total:</td><td class="text-end fw-bold text-success">₱${this._formatNum(col.grand_total)}</td></tr></tfoot></table></div>`;
                         if (col.collections.length > 50) body += `<small class="text-muted">Showing 50 of ${col.collections.length} records.</small>`;
                     }
                 }
@@ -23233,7 +23529,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     body += `<hr><h6><i class="bi bi-receipt me-2 text-danger"></i>Expense Analysis</h6>`;
                     body += `<div class="row g-2 mb-2"><div class="col-md-4"><div class="card bg-danger bg-opacity-10 border-0 p-2"><small class="text-muted">Total Expenses</small><br><strong class="text-danger">₱${this._formatNum(exp.grand_total)}</strong></div></div><div class="col-md-4"><div class="card bg-primary bg-opacity-10 border-0 p-2"><small class="text-muted">Categories</small><br><strong class="text-primary">${exp.categories?.length || 0}</strong></div></div><div class="col-md-4"><div class="card bg-info bg-opacity-10 border-0 p-2"><small class="text-muted">Transactions</small><br><strong class="text-info">${exp.total_transactions}</strong></div></div></div>`;
                     if (exp.categories?.length) {
-                        body += `<table class="table table-sm mb-2"><thead class="table-light"><tr><th>Category</th><th class="text-end">Amount</th><th class="text-end">Txns</th><th class="text-end">% of Total</th></tr></thead><tbody>${exp.categories.map(c => { const pct = exp.grand_total > 0 ? ((parseFloat(c.total) / exp.grand_total) * 100).toFixed(1) : 0; return `<tr><td>${this._beautifyLabel(c.category)}</td><td class="text-end">₱${this._formatNum(c.total)}</td><td class="text-end">${c.count}</td><td class="text-end">${pct}%</td></tr>`; }).join('')}</tbody></table>`;
+                        body += `<table class="table table-sm mb-2"><thead class="table-light"><tr><th scope="col">Category</th><th scope="col" class="text-end">Amount</th><th scope="col" class="text-end">Txns</th><th scope="col" class="text-end">% of Total</th></tr></thead><tbody>${exp.categories.map(c => { const pct = exp.grand_total > 0 ? ((parseFloat(c.total) / exp.grand_total) * 100).toFixed(1) : 0; return `<tr><td>${this._beautifyLabel(c.category)}</td><td class="text-end">₱${this._formatNum(c.total)}</td><td class="text-end">${c.count}</td><td class="text-end">${pct}%</td></tr>`; }).join('')}</tbody></table>`;
                     }
                 }
 
@@ -23243,7 +23539,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     body += `<hr><h6><i class="bi bi-clipboard-data me-2 text-primary"></i>Budget Variance Analysis</h6>`;
                     body += `<div class="row g-2 mb-2"><div class="col-md-3"><div class="card bg-primary bg-opacity-10 border-0 p-2"><small class="text-muted">Total Budget</small><br><strong class="text-primary">₱${this._formatNum(bud.total_budgeted)}</strong></div></div><div class="col-md-3"><div class="card bg-danger bg-opacity-10 border-0 p-2"><small class="text-muted">Total Actual</small><br><strong class="text-danger">₱${this._formatNum(bud.total_actual)}</strong></div></div><div class="col-md-3"><div class="card ${bud.total_variance > 0 ? 'bg-danger' : 'bg-success'} bg-opacity-10 border-0 p-2"><small class="text-muted">Variance</small><br><strong class="${bud.total_variance > 0 ? 'text-danger' : 'text-success'}">₱${this._formatNum(bud.total_variance)}</strong></div></div><div class="col-md-3"><div class="card bg-warning bg-opacity-10 border-0 p-2"><small class="text-muted">Unbudgeted</small><br><strong class="text-warning">₱${this._formatNum(bud.total_unbudgeted)}</strong></div></div></div>`;
                     if (bud.budget_items?.length) {
-                        body += `<table class="table table-sm mb-2"><thead class="table-light"><tr><th>Category</th><th class="text-end">Budget</th><th class="text-end">Actual</th><th class="text-end">Variance</th><th>Status</th></tr></thead><tbody>${bud.budget_items.map(i => { const va = parseFloat(i.variance_amount); const badge = va > 0 ? '<span class="badge bg-danger">Over</span>' : va < 0 ? '<span class="badge bg-success">Under</span>' : '<span class="badge bg-secondary">On Track</span>'; return `<tr><td>${this._beautifyLabel(i.category)}</td><td class="text-end">₱${this._formatNum(i.budgeted_amount)}</td><td class="text-end">₱${this._formatNum(i.actual_amount)}</td><td class="text-end fw-bold ${va > 0 ? 'text-danger' : 'text-success'}">₱${this._formatNum(va)}</td><td>${badge}</td></tr>`; }).join('')}</tbody></table>`;
+                        body += `<table class="table table-sm mb-2"><thead class="table-light"><tr><th scope="col">Category</th><th scope="col" class="text-end">Budget</th><th scope="col" class="text-end">Actual</th><th scope="col" class="text-end">Variance</th><th scope="col">Status</th></tr></thead><tbody>${bud.budget_items.map(i => { const va = parseFloat(i.variance_amount); const badge = va > 0 ? '<span class="badge bg-danger">Over</span>' : va < 0 ? '<span class="badge bg-success">Under</span>' : '<span class="badge bg-secondary">On Track</span>'; return `<tr><td>${this._beautifyLabel(i.category)}</td><td class="text-end">₱${this._formatNum(i.budgeted_amount)}</td><td class="text-end">₱${this._formatNum(i.actual_amount)}</td><td class="text-end fw-bold ${va > 0 ? 'text-danger' : 'text-success'}">₱${this._formatNum(va)}</td><td>${badge}</td></tr>`; }).join('')}</tbody></table>`;
                     }
                 }
 
@@ -23253,11 +23549,11 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     body += `<hr><h6><i class="bi bi-exclamation-triangle me-2 text-danger"></i>Delinquency Analysis</h6>`;
                     body += `<div class="row g-2 mb-2"><div class="col-md-4"><div class="card bg-danger bg-opacity-10 border-0 p-2"><small class="text-muted">Delinquent Properties</small><br><strong class="text-danger">${del.total_delinquent_properties}</strong></div></div><div class="col-md-4"><div class="card bg-warning bg-opacity-10 border-0 p-2"><small class="text-muted">Total Arrears</small><br><strong class="text-warning">₱${this._formatNum(del.total_arrears_amount)}</strong></div></div><div class="col-md-4"><div class="card bg-info bg-opacity-10 border-0 p-2"><small class="text-muted">Avg Arrears / Property</small><br><strong class="text-info">₱${del.total_delinquent_properties > 0 ? this._formatNum(del.total_arrears_amount / del.total_delinquent_properties) : '0.00'}</strong></div></div></div>`;
                     if (del.aging_distribution) {
-                        body += `<h6 class="mt-2 small fw-bold">Aging Distribution</h6><table class="table table-sm mb-2"><thead class="table-light"><tr><th>Aging Bucket</th><th class="text-end">Properties</th></tr></thead><tbody>${Object.entries(del.aging_distribution).map(([bucket, count]) => { const color = bucket.includes('12+') ? 'danger' : bucket.includes('7-12') ? 'warning' : bucket.includes('4-6') ? 'info' : 'success'; return `<tr><td><span class="badge bg-${color}">${bucket}</span></td><td class="text-end fw-bold">${count}</td></tr>`; }).join('')}</tbody></table>`;
+                        body += `<h6 class="mt-2 small fw-bold">Aging Distribution</h6><table class="table table-sm mb-2"><thead class="table-light"><tr><th scope="col">Aging Bucket</th><th scope="col" class="text-end">Properties</th></tr></thead><tbody>${Object.entries(del.aging_distribution).map(([bucket, count]) => { const color = bucket.includes('12+') ? 'danger' : bucket.includes('7-12') ? 'warning' : bucket.includes('4-6') ? 'info' : 'success'; return `<tr><td><span class="badge bg-${color}">${bucket}</span></td><td class="text-end fw-bold">${count}</td></tr>`; }).join('')}</tbody></table>`;
                     }
                     if (del.delinquents?.length) {
                         const displayDel = del.delinquents.slice(0, 30);
-                        body += `<div class="table-responsive" style="max-height:250px;overflow:auto"><table class="table table-sm table-hover mb-2"><thead class="table-light sticky-top"><tr><th>Property</th><th>Owner</th><th class="text-end">Unpaid Months</th><th class="text-end">Total Arrears</th><th>Oldest Unpaid</th></tr></thead><tbody>${displayDel.map(d => `<tr><td class="small">Blk ${d.block} Lot ${d.lot}</td><td class="small">${sanitizeHTML(d.owner_name)}</td><td class="text-end"><span class="badge ${parseInt(d.unpaid_months) >= 6 ? 'bg-danger' : 'bg-warning text-dark'}">${d.unpaid_months}</span></td><td class="text-end small fw-bold text-danger">₱${this._formatNum(d.total_arrears)}</td><td class="small">${d.oldest_unpaid || 'N/A'}</td></tr>`).join('')}</tbody></table></div>`;
+                        body += `<div class="table-responsive" style="max-height:250px;overflow:auto"><table class="table table-sm table-hover mb-2"><thead class="table-light sticky-top"><tr><th scope="col">Property</th><th scope="col">Owner</th><th scope="col" class="text-end">Unpaid Months</th><th scope="col" class="text-end">Total Arrears</th><th scope="col">Oldest Unpaid</th></tr></thead><tbody>${displayDel.map(d => `<tr><td class="small">Blk ${d.block} Lot ${d.lot}</td><td class="small">${sanitizeHTML(d.owner_name)}</td><td class="text-end"><span class="badge ${parseInt(d.unpaid_months) >= 6 ? 'bg-danger' : 'bg-warning text-dark'}">${d.unpaid_months}</span></td><td class="text-end small fw-bold text-danger">₱${this._formatNum(d.total_arrears)}</td><td class="small">${d.oldest_unpaid || 'N/A'}</td></tr>`).join('')}</tbody></table></div>`;
                         if (del.delinquents.length > 30) body += `<small class="text-muted">Showing 30 of ${del.delinquents.length} properties.</small>`;
                     }
                 }
@@ -23268,7 +23564,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     body += `<hr><h6><i class="bi bi-check2-square me-2 text-success"></i>Reconciliation</h6>`;
                     body += `<div class="row g-2 mb-2"><div class="col-md-6"><div class="card bg-success bg-opacity-10 border-0 p-2"><small class="text-muted">Total Reconciliations</small><br><strong class="text-success">${rec.total_reconciliations}</strong></div></div><div class="col-md-6"><div class="card ${rec.total_variance > 0.01 ? 'bg-danger' : 'bg-success'} bg-opacity-10 border-0 p-2"><small class="text-muted">Total Variance</small><br><strong class="${rec.total_variance > 0.01 ? 'text-danger' : 'text-success'}">₱${this._formatNum(rec.total_variance)}</strong></div></div></div>`;
                     if (rec.reconciliations?.length) {
-                        body += `<table class="table table-sm mb-2"><thead class="table-light"><tr><th>Date</th><th>By</th><th class="text-end">Recorded</th><th class="text-end">Physical</th><th class="text-end">Variance</th></tr></thead><tbody>${rec.reconciliations.map(r => `<tr><td class="small">${r.reconciliation_date?.split(' ')[0] || 'N/A'}</td><td class="small">${sanitizeHTML(r.reconciled_by)}</td><td class="text-end small">₱${this._formatNum(r.recorded_total)}</td><td class="text-end small">₱${this._formatNum(r.physical_count)}</td><td class="text-end small ${parseFloat(r.variance) > 0.01 ? 'text-danger fw-bold' : 'text-success'}">₱${this._formatNum(r.variance)}</td></tr>`).join('')}</tbody></table>`;
+                        body += `<table class="table table-sm mb-2"><thead class="table-light"><tr><th scope="col">Date</th><th scope="col">By</th><th scope="col" class="text-end">Recorded</th><th scope="col" class="text-end">Physical</th><th scope="col" class="text-end">Variance</th></tr></thead><tbody>${rec.reconciliations.map(r => `<tr><td class="small">${r.reconciliation_date?.split(' ')[0] || 'N/A'}</td><td class="small">${sanitizeHTML(r.reconciled_by)}</td><td class="text-end small">₱${this._formatNum(r.recorded_total)}</td><td class="text-end small">₱${this._formatNum(r.physical_count)}</td><td class="text-end small ${parseFloat(r.variance) > 0.01 ? 'text-danger fw-bold' : 'text-success'}">₱${this._formatNum(r.variance)}</td></tr>`).join('')}</tbody></table>`;
                     }
                 }
 
@@ -23278,11 +23574,11 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     body += `<hr><h6><i class="bi bi-shield-check me-2 text-info"></i>Bond Refunds & Forfeitures</h6>`;
                     body += `<div class="row g-2 mb-2"><div class="col-md-3"><div class="card bg-info bg-opacity-10 border-0 p-2"><small class="text-muted">Bonds Collected</small><br><strong class="text-info">₱${this._formatNum(bond.bonds_collected_period)}</strong></div></div><div class="col-md-3"><div class="card bg-warning bg-opacity-10 border-0 p-2"><small class="text-muted">Total Refunded</small><br><strong class="text-warning">₱${this._formatNum(bond.total_refunded)}</strong></div></div><div class="col-md-3"><div class="card bg-danger bg-opacity-10 border-0 p-2"><small class="text-muted">Total Forfeited</small><br><strong class="text-danger">₱${this._formatNum(bond.total_forfeited)}</strong></div></div><div class="col-md-3"><div class="card bg-primary bg-opacity-10 border-0 p-2"><small class="text-muted">Bonds Held</small><br><strong class="text-primary">₱${this._formatNum(bond.bonds_held)}</strong></div></div></div>`;
                     if (bond.type_breakdown?.length) {
-                        body += `<h6 class="mt-2 small fw-bold">Breakdown by Bond Type</h6><table class="table table-sm mb-2"><thead class="table-light"><tr><th>Bond Type</th><th class="text-end">Refunded</th><th class="text-end">Forfeited</th><th class="text-end">Transactions</th></tr></thead><tbody>${bond.type_breakdown.map(t => `<tr><td>${this._beautifyLabel(t.bond_type)}</td><td class="text-end">₱${this._formatNum(t.refunded)}</td><td class="text-end">₱${this._formatNum(t.forfeited)}</td><td class="text-end">${t.transactions}</td></tr>`).join('')}</tbody></table>`;
+                        body += `<h6 class="mt-2 small fw-bold">Breakdown by Bond Type</h6><table class="table table-sm mb-2"><thead class="table-light"><tr><th scope="col">Bond Type</th><th scope="col" class="text-end">Refunded</th><th scope="col" class="text-end">Forfeited</th><th scope="col" class="text-end">Transactions</th></tr></thead><tbody>${bond.type_breakdown.map(t => `<tr><td>${this._beautifyLabel(t.bond_type)}</td><td class="text-end">₱${this._formatNum(t.refunded)}</td><td class="text-end">₱${this._formatNum(t.forfeited)}</td><td class="text-end">${t.transactions}</td></tr>`).join('')}</tbody></table>`;
                     }
                     if (bond.refunds?.length) {
                         const displayRows = bond.refunds.slice(0, 50);
-                        body += `<div class="table-responsive" style="max-height:300px;overflow:auto"><table class="table table-sm table-hover mb-2"><thead class="table-light sticky-top"><tr><th>Date</th><th>Property</th><th>Owner</th><th>Bond Type</th><th>Bond Paid</th><th>Disposition</th><th class="text-end">Amount</th></tr></thead><tbody>${displayRows.map(r => { const dispBadge = r.disposition === 'forfeiture' ? '<span class="badge bg-danger">Forfeited</span>' : '<span class="badge bg-success">Refunded</span>'; return `<tr><td class="small">${r.refund_date}</td><td class="small">Blk ${r.block} Lot ${r.lot}</td><td class="small">${sanitizeHTML(r.owner_name || 'N/A')}</td><td class="small">${this._beautifyLabel(r.bond_type)}</td><td class="text-end small">₱${this._formatNum(r.bond_paid)}</td><td>${dispBadge}</td><td class="text-end small fw-bold">₱${this._formatNum(r.refund_amount)}</td></tr>`; }).join('')}</tbody><tfoot class="table-light"><tr><td colspan="6" class="fw-bold text-end">Total Outflow:</td><td class="text-end fw-bold text-warning">₱${this._formatNum(bond.total_refunded + bond.total_forfeited)}</td></tr></tfoot></table></div>`;
+                        body += `<div class="table-responsive" style="max-height:300px;overflow:auto"><table class="table table-sm table-hover mb-2"><thead class="table-light sticky-top"><tr><th scope="col">Date</th><th scope="col">Property</th><th scope="col">Owner</th><th scope="col">Bond Type</th><th scope="col">Bond Paid</th><th scope="col">Disposition</th><th scope="col" class="text-end">Amount</th></tr></thead><tbody>${displayRows.map(r => { const dispBadge = r.disposition === 'forfeiture' ? '<span class="badge bg-danger">Forfeited</span>' : '<span class="badge bg-success">Refunded</span>'; return `<tr><td class="small">${r.refund_date}</td><td class="small">Blk ${r.block} Lot ${r.lot}</td><td class="small">${sanitizeHTML(r.owner_name || 'N/A')}</td><td class="small">${this._beautifyLabel(r.bond_type)}</td><td class="text-end small">₱${this._formatNum(r.bond_paid)}</td><td>${dispBadge}</td><td class="text-end small fw-bold">₱${this._formatNum(r.refund_amount)}</td></tr>`; }).join('')}</tbody><tfoot class="table-light"><tr><td colspan="6" class="fw-bold text-end">Total Outflow:</td><td class="text-end fw-bold text-warning">₱${this._formatNum(bond.total_refunded + bond.total_forfeited)}</td></tr></tfoot></table></div>`;
                         if (bond.refunds.length > 50) body += `<small class="text-muted">Showing 50 of ${bond.refunds.length} records.</small>`;
                     }
                 }
@@ -23296,7 +23592,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 if (r.recommendations) body += `<h6><i class="bi bi-lightbulb me-2"></i>Recommendations</h6><div class="bg-light p-3 rounded mb-3">${sanitizeHTML(r.recommendations).replace(/\n/g,'<br>')}</div>`;
 
                 if (findings.length > 0) {
-                    body += `<h6><i class="bi bi-flag me-2"></i>Audit Findings (${findings.length})</h6><table class="table table-sm mb-3"><thead><tr><th>Severity</th><th>Title</th><th>Impact</th><th>Status</th></tr></thead><tbody>${findings.map(f => { const sColor = App.getLookupBadgeColor('audit_finding_severity', f.severity); return `<tr><td><span class="badge bg-${sColor}">${f.severity}</span></td><td>${sanitizeHTML(f.title)}</td><td>${f.amount_impact ? '₱' + this._formatNum(f.amount_impact) : '-'}</td><td>${f.status}</td></tr>`; }).join('')}</tbody></table>`;
+                    body += `<h6><i class="bi bi-flag me-2"></i>Audit Findings (${findings.length})</h6><table class="table table-sm mb-3"><thead><tr><th scope="col">Severity</th><th scope="col">Title</th><th scope="col">Impact</th><th scope="col">Status</th></tr></thead><tbody>${findings.map(f => { const sColor = App.getLookupBadgeColor('audit_finding_severity', f.severity); return `<tr><td><span class="badge bg-${sColor}">${f.severity}</span></td><td>${sanitizeHTML(f.title)}</td><td>${f.amount_impact ? '₱' + this._formatNum(f.amount_impact) : '-'}</td><td>${f.status}</td></tr>`; }).join('')}</tbody></table>`;
                 }
                 if (notes.length > 0) {
                     body += `<h6><i class="bi bi-sticky me-2"></i>Notes</h6>${notes.map(n => `<div class="bg-light p-2 rounded mb-1"><small class="text-muted">${n.author_name} - ${n.created_at}</small><br>${sanitizeHTML(n.note_text)}</div>`).join('')}`;
@@ -23438,7 +23734,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 html += `<h1>${title}</h1><p>Generated: ${new Date().toLocaleString()}</p><p>Fiscal Year: ${this.auditState.year}</p>`;
                 if (type === 'budget' && data.budget_items) {
                     html += `<div class="summary-box"><strong>Total Budget:</strong> ₱${this._formatNum(data.total_budgeted)} | <strong>Total Actual:</strong> ₱${this._formatNum(data.total_actual)} | <strong>Variance:</strong> ₱${this._formatNum(data.total_variance)}</div>`;
-                    html += `<h2>Budget vs Actual</h2><table><tr><th>Category</th><th class="text-right">Budget</th><th class="text-right">Actual</th><th class="text-right">Variance</th><th class="text-right">Variance %</th></tr>`;
+                    html += `<h2>Budget vs Actual</h2><table><tr><th scope="col">Category</th><th scope="col" class="text-right">Budget</th><th scope="col" class="text-right">Actual</th><th scope="col" class="text-right">Variance</th><th scope="col" class="text-right">Variance %</th></tr>`;
                     data.budget_items.forEach(i => { html += `<tr><td>${this._beautifyLabel(i.category)}</td><td class="text-right">${parseFloat(i.budgeted_amount).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${parseFloat(i.actual_amount).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${parseFloat(i.variance_amount).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${i.variance_pct}%</td></tr>`; });
                     html += `</table>`;
                 }
@@ -23454,12 +23750,12 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 html += `<p><strong>Type:</strong> ${App.getLookupLabel('audit_report_type', report.report_type) || report.report_type} | <strong>Year:</strong> ${report.fiscal_year} | <strong>Status:</strong> ${report.status}</p>`;
                 html += `<p><strong>Period:</strong> ${report.period_start || 'N/A'} to ${report.period_end || 'N/A'}</p><p><strong>Generated:</strong> ${new Date().toLocaleString()}</p>`;
                 if (Object.keys(summary).length > 0) { html += `<h2>Executive Summary</h2><div class="summary-box">`; for (const [k, v] of Object.entries(summary)) { html += `<p><strong>${k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}:</strong> ${this._formatSummaryValue(k, v)}</p>`; } html += `</div>`; }
-                if (detail.collections) { const col = detail.collections; html += `<h2>Collections Analysis</h2><div class="summary-box"><strong>Total:</strong> ₱${this._formatNum(col.grand_total)} | <strong>Txns:</strong> ${col.total_transactions}</div>`; if (col.collections?.length) { html += `<table><tr><th>Date</th><th>OR #</th><th>Property</th><th>Owner</th><th>Type</th><th class="text-right">Amount</th></tr>`; col.collections.forEach(c => { html += `<tr><td>${c.payment_date}</td><td>${c.or_number||'N/A'}</td><td>Blk ${c.block} Lot ${c.lot}</td><td>${c.owner_name||''}</td><td>${this._beautifyLabel(c.payment_type)}</td><td class="text-right">${parseFloat(c.amount).toLocaleString('en',{minimumFractionDigits:2})}</td></tr>`; }); html += `</table>`; } }
-                if (detail.expenses) { const exp = detail.expenses; html += `<h2>Expense Analysis</h2><div class="summary-box"><strong>Total:</strong> ₱${this._formatNum(exp.grand_total)}</div>`; if (exp.categories?.length) { html += `<table><tr><th>Category</th><th class="text-right">Total</th><th class="text-right">Txns</th></tr>`; exp.categories.forEach(c => { html += `<tr><td>${this._beautifyLabel(c.category)}</td><td class="text-right">${parseFloat(c.total).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${c.count}</td></tr>`; }); html += `</table>`; } }
-                if (detail.budget) { const bud = detail.budget; html += `<h2>Budget Variance</h2><div class="summary-box"><strong>Budget:</strong> ₱${this._formatNum(bud.total_budgeted)} | <strong>Actual:</strong> ₱${this._formatNum(bud.total_actual)} | <strong>Variance:</strong> ₱${this._formatNum(bud.total_variance)}</div>`; if (bud.budget_items?.length) { html += `<table><tr><th>Category</th><th class="text-right">Budget</th><th class="text-right">Actual</th><th class="text-right">Variance</th><th class="text-right">%</th></tr>`; bud.budget_items.forEach(i => { html += `<tr><td>${this._beautifyLabel(i.category)}</td><td class="text-right">${parseFloat(i.budgeted_amount).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${parseFloat(i.actual_amount).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${parseFloat(i.variance_amount).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${i.variance_pct}%</td></tr>`; }); html += `</table>`; } }
-                if (detail.delinquency) { const del = detail.delinquency; html += `<h2>Delinquency</h2><div class="summary-box"><strong>Properties:</strong> ${del.total_delinquent_properties} | <strong>Arrears:</strong> ₱${this._formatNum(del.total_arrears_amount)}</div>`; if (del.delinquents?.length) { html += `<table><tr><th>Property</th><th>Owner</th><th class="text-right">Months</th><th class="text-right">Arrears</th></tr>`; del.delinquents.forEach(d => { html += `<tr><td>Blk ${d.block} Lot ${d.lot}</td><td>${d.owner_name||''}</td><td class="text-right">${d.unpaid_months}</td><td class="text-right">₱${parseFloat(d.total_arrears).toLocaleString('en',{minimumFractionDigits:2})}</td></tr>`; }); html += `</table>`; } }
-                if (detail.reconciliation) { const rec = detail.reconciliation; html += `<h2>Reconciliation</h2><div class="summary-box"><strong>Total:</strong> ${rec.total_reconciliations} | <strong>Variance:</strong> ₱${this._formatNum(rec.total_variance)}</div>`; if (rec.reconciliations?.length) { html += `<table><tr><th>Date</th><th>By</th><th class="text-right">Recorded</th><th class="text-right">Physical</th><th class="text-right">Variance</th></tr>`; rec.reconciliations.forEach(r => { html += `<tr><td>${r.reconciliation_date?.split(' ')[0]||'N/A'}</td><td>${r.reconciled_by||''}</td><td class="text-right">${parseFloat(r.recorded_total).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${parseFloat(r.physical_count).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${parseFloat(r.variance).toLocaleString('en',{minimumFractionDigits:2})}</td></tr>`; }); html += `</table>`; } }
-                if (detail.bond_refunds) { const bond = detail.bond_refunds; html += `<h2>Bond Refunds</h2><div class="summary-box"><strong>Refunded:</strong> ₱${this._formatNum(bond.total_refunded)} | <strong>Forfeited:</strong> ₱${this._formatNum(bond.total_forfeited)}</div>`; if (bond.refunds?.length) { html += `<table><tr><th>Date</th><th>Property</th><th>Owner</th><th>Type</th><th class="text-right">Amount</th><th>Disposition</th></tr>`; bond.refunds.forEach(r => { html += `<tr><td>${r.refund_date}</td><td>Blk ${r.block} Lot ${r.lot}</td><td>${r.owner_name||''}</td><td>${this._beautifyLabel(r.bond_type)}</td><td class="text-right">${parseFloat(r.refund_amount).toLocaleString('en',{minimumFractionDigits:2})}</td><td>${r.disposition === 'forfeiture' ? 'Forfeited' : 'Refunded'}</td></tr>`; }); html += `</table>`; } }
+                if (detail.collections) { const col = detail.collections; html += `<h2>Collections Analysis</h2><div class="summary-box"><strong>Total:</strong> ₱${this._formatNum(col.grand_total)} | <strong>Txns:</strong> ${col.total_transactions}</div>`; if (col.collections?.length) { html += `<table><tr><th scope="col">Date</th><th scope="col">OR #</th><th scope="col">Property</th><th scope="col">Owner</th><th scope="col">Type</th><th scope="col" class="text-right">Amount</th></tr>`; col.collections.forEach(c => { html += `<tr><td>${c.payment_date}</td><td>${c.or_number||'N/A'}</td><td>Blk ${c.block} Lot ${c.lot}</td><td>${c.owner_name||''}</td><td>${this._beautifyLabel(c.payment_type)}</td><td class="text-right">${parseFloat(c.amount).toLocaleString('en',{minimumFractionDigits:2})}</td></tr>`; }); html += `</table>`; } }
+                if (detail.expenses) { const exp = detail.expenses; html += `<h2>Expense Analysis</h2><div class="summary-box"><strong>Total:</strong> ₱${this._formatNum(exp.grand_total)}</div>`; if (exp.categories?.length) { html += `<table><tr><th scope="col">Category</th><th scope="col" class="text-right">Total</th><th scope="col" class="text-right">Txns</th></tr>`; exp.categories.forEach(c => { html += `<tr><td>${this._beautifyLabel(c.category)}</td><td class="text-right">${parseFloat(c.total).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${c.count}</td></tr>`; }); html += `</table>`; } }
+                if (detail.budget) { const bud = detail.budget; html += `<h2>Budget Variance</h2><div class="summary-box"><strong>Budget:</strong> ₱${this._formatNum(bud.total_budgeted)} | <strong>Actual:</strong> ₱${this._formatNum(bud.total_actual)} | <strong>Variance:</strong> ₱${this._formatNum(bud.total_variance)}</div>`; if (bud.budget_items?.length) { html += `<table><tr><th scope="col">Category</th><th scope="col" class="text-right">Budget</th><th scope="col" class="text-right">Actual</th><th scope="col" class="text-right">Variance</th><th scope="col" class="text-right">%</th></tr>`; bud.budget_items.forEach(i => { html += `<tr><td>${this._beautifyLabel(i.category)}</td><td class="text-right">${parseFloat(i.budgeted_amount).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${parseFloat(i.actual_amount).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${parseFloat(i.variance_amount).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${i.variance_pct}%</td></tr>`; }); html += `</table>`; } }
+                if (detail.delinquency) { const del = detail.delinquency; html += `<h2>Delinquency</h2><div class="summary-box"><strong>Properties:</strong> ${del.total_delinquent_properties} | <strong>Arrears:</strong> ₱${this._formatNum(del.total_arrears_amount)}</div>`; if (del.delinquents?.length) { html += `<table><tr><th scope="col">Property</th><th scope="col">Owner</th><th scope="col" class="text-right">Months</th><th scope="col" class="text-right">Arrears</th></tr>`; del.delinquents.forEach(d => { html += `<tr><td>Blk ${d.block} Lot ${d.lot}</td><td>${d.owner_name||''}</td><td class="text-right">${d.unpaid_months}</td><td class="text-right">₱${parseFloat(d.total_arrears).toLocaleString('en',{minimumFractionDigits:2})}</td></tr>`; }); html += `</table>`; } }
+                if (detail.reconciliation) { const rec = detail.reconciliation; html += `<h2>Reconciliation</h2><div class="summary-box"><strong>Total:</strong> ${rec.total_reconciliations} | <strong>Variance:</strong> ₱${this._formatNum(rec.total_variance)}</div>`; if (rec.reconciliations?.length) { html += `<table><tr><th scope="col">Date</th><th scope="col">By</th><th scope="col" class="text-right">Recorded</th><th scope="col" class="text-right">Physical</th><th scope="col" class="text-right">Variance</th></tr>`; rec.reconciliations.forEach(r => { html += `<tr><td>${r.reconciliation_date?.split(' ')[0]||'N/A'}</td><td>${r.reconciled_by||''}</td><td class="text-right">${parseFloat(r.recorded_total).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${parseFloat(r.physical_count).toLocaleString('en',{minimumFractionDigits:2})}</td><td class="text-right">${parseFloat(r.variance).toLocaleString('en',{minimumFractionDigits:2})}</td></tr>`; }); html += `</table>`; } }
+                if (detail.bond_refunds) { const bond = detail.bond_refunds; html += `<h2>Bond Refunds</h2><div class="summary-box"><strong>Refunded:</strong> ₱${this._formatNum(bond.total_refunded)} | <strong>Forfeited:</strong> ₱${this._formatNum(bond.total_forfeited)}</div>`; if (bond.refunds?.length) { html += `<table><tr><th scope="col">Date</th><th scope="col">Property</th><th scope="col">Owner</th><th scope="col">Type</th><th scope="col" class="text-right">Amount</th><th scope="col">Disposition</th></tr>`; bond.refunds.forEach(r => { html += `<tr><td>${r.refund_date}</td><td>Blk ${r.block} Lot ${r.lot}</td><td>${r.owner_name||''}</td><td>${this._beautifyLabel(r.bond_type)}</td><td class="text-right">${parseFloat(r.refund_amount).toLocaleString('en',{minimumFractionDigits:2})}</td><td>${r.disposition === 'forfeiture' ? 'Forfeited' : 'Refunded'}</td></tr>`; }); html += `</table>`; } }
                 if (report.findings) html += `<h2>Findings</h2><p>${report.findings.replace(/\n/g, '<br>')}</p>`;
                 if (report.recommendations) html += `<h2>Recommendations</h2><p>${report.recommendations.replace(/\n/g, '<br>')}</p>`;
                 html += `<br><br><p>_________________________&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;_________________________</p><p>Prepared by&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Reviewed by</p>`;
