@@ -148,7 +148,7 @@ function handle_save_module_config(PDO $pdo, array $data, int $user_id, string $
         'module_guard_accounts_enabled', 'module_portal_users_enabled',
         'module_letter_templates_enabled', 'module_module_management_enabled',
         'module_backup_export_enabled', 'module_portal_editor_enabled',
-        'module_lookup_manager_enabled', 'module_feature_roadmap_enabled',
+        'module_feature_roadmap_enabled',
     ];
 
     $updated = 0;

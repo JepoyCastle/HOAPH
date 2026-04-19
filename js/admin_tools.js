@@ -23,7 +23,6 @@ const MODULES = [
     { key: 'module_management', label: 'Module Management', group: 'Core', core: true },
     { key: 'backup_export', label: 'Backup & Export', group: 'Core', core: true },
     { key: 'portal_editor', label: 'Portal Editor', group: 'Core', core: true },
-    { key: 'lookup_manager', label: 'Lookup Manager', group: 'Core', core: true },
     { key: 'feature_roadmap', label: 'Feature Roadmap', group: 'Core', core: true },
     // Toggleable modules
     { key: 'payment_proofs', label: 'Payment Proofs', group: 'Financials' },
@@ -853,7 +852,6 @@ App.buildSidebarLinks = async function() {
             { path: 'dhsud_reports', icon: 'file-earmark-bar-graph', text: 'DHSUD Reports' }
         ],
         'Administration': [
-            { path: 'lookup_manager', icon: 'ui-checks-grid', text: 'Lookup Manager' },
             { path: 'guard_accounts', icon: 'shield-lock', text: 'Guard Portal' },
             { path: 'portal_users', icon: 'people', text: 'Portal Users' },
             { path: 'letter_templates', icon: 'envelope-paper', text: 'Letter Templates' },
@@ -863,20 +861,28 @@ App.buildSidebarLinks = async function() {
             { path: 'feature_roadmap', icon: 'map', text: 'Feature Roadmap' }
         ]
     };
-    const alwaysVisible = ['dashboard','properties','owners','payments','products_services','dues_matrix','settings','users','audit_log','delinquency_history','guard_accounts','portal_users','letter_templates','module_management','backup_export','portal_editor','feature_roadmap','lookup_manager','profile','reports','documents','weekly_reports'];
+    const alwaysVisible = ['dashboard','properties','owners','payments','products_services','dues_matrix','settings','users','audit_log','delinquency_history','guard_accounts','portal_users','letter_templates','module_management','backup_export','portal_editor','feature_roadmap','profile','reports','documents','weekly_reports'];
 
     const professionalOnlyModules = [
-        'chart_of_accounts', 'journal_entries', 'fund_transfers',
-        'transaction_history', 'financial_reports',
-        'guard_accounts', 'concerns', 'expenses', 'budget',
-        'violations', 'construction_permits', 'refunds',
-        'inventory', 'rentals', 'bookings', 'maintenance',
-        'stickers', 'property_transfer', 'letter_templates',
+        'guard_accounts', 'concerns', 'expenses',
+        'violations', 'stickers', 'letter_templates',
         'delinquency_history', 'audit_log',
-        'gate_passes', 'facilities', 'dhsud_reports',
+        'gate_passes', 'financial_reports',
+        'portal_users', 'portal_editor', 'fines',
+        'collection-tracking',
+    ];
+    const enterpriseOnlyModules = [
+        'chart_of_accounts', 'journal_entries', 'fund_transfers',
+        'transaction_history', 'budget_variance',
+        'reconciliation', 'audit_reports', 'budget',
+        'construction_permits', 'refunds', 'bonds',
+        'inventory', 'rentals', 'bookings', 'maintenance',
+        'property_transfer', 'facilities', 'dhsud_reports',
+        'audit_center',
     ];
     const currentPlan = this.settings?.saas_plan || 'professional';
-    const isStarterPlan = currentPlan === 'standard';
+    const planOrder = { standard: 0, professional: 1, enterprise: 2, trial: 2 };
+    const currentPlanLevel = planOrder[currentPlan] ?? 1;
 
     let html = '';
     for (const groupName in navGroups) {
@@ -891,9 +897,13 @@ App.buildSidebarLinks = async function() {
             })
             .map(link => {
                 const badge = link.path === 'communications' ? '<span class="badge bg-danger rounded-pill ms-auto comms-sidebar-badge d-none">0</span>' : '';
-                const isLocked = isStarterPlan && professionalOnlyModules.includes(link.path);
-                if (isLocked) {
+                const isProLocked = currentPlanLevel < 1 && (professionalOnlyModules.includes(link.path) || enterpriseOnlyModules.includes(link.path));
+                const isEntLocked = currentPlanLevel < 2 && enterpriseOnlyModules.includes(link.path);
+                if (isProLocked) {
                     return `<li class="nav-item"><a class="nav-link d-flex align-items-center text-muted plan-locked-link" href="#/${link.path}" data-locked="true" title="Upgrade to Professional plan to unlock"><i class="bi bi-${link.icon}"></i> ${link.text}<span class="badge bg-warning text-dark ms-auto" style="font-size:0.6rem">PRO</span></a></li>`;
+                }
+                if (isEntLocked) {
+                    return `<li class="nav-item"><a class="nav-link d-flex align-items-center text-muted plan-locked-link" href="#/${link.path}" data-locked="true" title="Upgrade to Enterprise plan to unlock"><i class="bi bi-${link.icon}"></i> ${link.text}<span class="badge bg-dark ms-auto" style="font-size:0.6rem">ENT</span></a></li>`;
                 }
                 return `<li class="nav-item"><a class="nav-link d-flex align-items-center" href="#/${link.path}"><i class="bi bi-${link.icon}"></i> ${link.text}${badge}</a></li>`;
             }).join('');
