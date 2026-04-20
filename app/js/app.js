@@ -380,19 +380,21 @@
             // Module flag check — returns false if the module is explicitly disabled
             // Always-visible modules (dashboard, settings, users, etc.) are never disabled
             isModuleEnabled(modulePath) {
-                const alwaysOn = ['dashboard','properties','owners','payments',
-                    'products_services','dues_matrix','weekly_reports',
-                    'delinquency_history','guard_accounts','portal_users',
-                    'letter_templates','module_management','backup_export',
-                    'portal_editor','feature_roadmap',
+                const alwaysOn = [
                     // Non-toggleable system routes
+                    'dashboard','properties','owners','payments','products_services','dues_matrix',
                     'settings','users','audit_log','profile','reports','documents',
-                    'setup_wizard','property','property-arrears','tenants',
-                    'discount_rules','budget_variance','reconciliation','audit_reports'];
+                    'module_management','setup_wizard','property','property-arrears',
+                    'budget_variance','reconciliation','audit_reports'];
                 if (alwaysOn.includes(modulePath)) return true;
                 // pos routes through payments
                 const flagKey = modulePath === 'pos' ? 'module_payments_enabled' : 'module_' + modulePath + '_enabled';
-                return this.settings?.[flagKey] !== '0';
+                if (this.settings?.[flagKey] !== '1') return false;
+                // Check parent dependency
+                const deps = { journal_entries: 'chart_of_accounts', fund_transfers: 'chart_of_accounts', transaction_history: 'chart_of_accounts', financial_reports: 'chart_of_accounts' };
+                const parentKey = deps[modulePath];
+                if (parentKey && this.settings?.['module_' + parentKey + '_enabled'] !== '1') return false;
+                return true;
             },
 
             renderModuleDisabled(container, modulePath) {
@@ -603,6 +605,13 @@
                 const hash = window.location.hash.replace('#/', '');
                 const [path, id] = hash.split('/');
                 const mainContent = document.querySelector('main');
+
+                // Retired routes should redirect before any plan/module gating or page render.
+                const retiredRoutes = new Set(['lookup_manager', 'property_services']);
+                if (retiredRoutes.has(path)) {
+                    window.location.hash = '/dashboard';
+                    return;
+                }
                 
                 // @ts-ignore
                 if (path !== 'reports') { this.reportState = { data: [], reportType: '', filterText: '', sortBy: '', sortDir: 'asc', visibleColumns: [], allColumns: {}, columnLayout: 1 }; }
@@ -806,7 +815,6 @@
                     case 'refunds': await this.renderRefundsPage(mainContent); break;
                     case 'invoices': await this.renderInvoicesPage(mainContent); break;
                     case 'products_services': await this.renderProductsServicesPage(mainContent); break;
-                    case 'property_services': await this.renderPropertyServicesPage(mainContent); break;
                     case 'discount_rules': await this.renderDiscountRulesPage(mainContent); break;
                     case 'dues_matrix': await this.renderDuesMatrixPage(mainContent); break;
                     case 'profile': await this.renderProfilePage(mainContent); break;
@@ -963,7 +971,7 @@
 
                 let sidebarHtml = '';
                 // Paths that should never be hidden by module toggles
-                const alwaysVisible = ['dashboard','properties','owners','payments','products_services','dues_matrix','settings','users','audit_log','delinquency_history','guard_accounts','portal_users','letter_templates','module_management','backup_export','portal_editor','feature_roadmap','profile','reports','documents','weekly_reports'];
+                const alwaysVisible = ['dashboard','properties','owners','payments','products_services','dues_matrix','settings','users','audit_log','module_management','profile','reports','documents'];
 
                 // ── Plan-based feature gating ──────────────────────────────────
                 // Modules that require Professional plan (or higher/trial).
@@ -990,13 +998,24 @@
                 const planOrder = { standard: 0, professional: 1, enterprise: 2, trial: 2 };
                 const currentPlanLevel = planOrder[currentPlan] ?? 1;
 
+                // Module dependency map — child modules require their parent to be enabled
+                const moduleDependencies = {
+                    journal_entries: 'chart_of_accounts',
+                    fund_transfers: 'chart_of_accounts',
+                    transaction_history: 'chart_of_accounts',
+                    financial_reports: 'chart_of_accounts',
+                };
+
                 for (const groupName in navGroups) {
                     const links = navGroups[groupName]
                         .filter(link => {
                             // Module Management is priority: if disabled, hide for everyone
                             if (!alwaysVisible.includes(link.path)) {
                                 const flag = this.settings?.['module_' + link.path + '_enabled'];
-                                if (flag === '0') return false;
+                                if (flag !== '1') return false;
+                                // Check parent dependency
+                                const parentKey = moduleDependencies[link.path];
+                                if (parentKey && this.settings?.['module_' + parentKey + '_enabled'] !== '1') return false;
                             }
                             // Sidebar visibility uses role template (not custom_permissions)
                             if (!this.hasRoleAccess(link.path)) return false;
@@ -1007,10 +1026,10 @@
                             const isProLocked = currentPlanLevel < 1 && (professionalOnlyModules.includes(link.path) || enterpriseOnlyModules.includes(link.path));
                             const isEntLocked = currentPlanLevel < 2 && enterpriseOnlyModules.includes(link.path);
                             if (isProLocked) {
-                                return `<li class="nav-item"><a class="nav-link d-flex align-items-center text-muted plan-locked-link" href="#/${link.path}" data-locked="true" title="Upgrade to Professional plan to unlock"><i class="bi bi-${link.icon}"></i> ${link.text}<span class="badge bg-warning text-dark ms-auto" style="font-size:0.6rem">PRO</span></a></li>`;
+                                return `<li class="nav-item"><a class="nav-link d-flex align-items-center plan-locked-link" href="#/${link.path}" data-locked="true" title="Upgrade to Professional plan to unlock" style="color:var(--sidebar-text);opacity:0.4"><i class="bi bi-${link.icon}"></i> ${link.text}<span class="badge bg-warning text-dark ms-auto" style="font-size:0.6rem">PRO</span></a></li>`;
                             }
                             if (isEntLocked) {
-                                return `<li class="nav-item"><a class="nav-link d-flex align-items-center text-muted plan-locked-link" href="#/${link.path}" data-locked="true" title="Upgrade to Enterprise plan to unlock"><i class="bi bi-${link.icon}"></i> ${link.text}<span class="badge bg-dark ms-auto" style="font-size:0.6rem">ENT</span></a></li>`;
+                                return `<li class="nav-item"><a class="nav-link d-flex align-items-center plan-locked-link" href="#/${link.path}" data-locked="true" title="Upgrade to Enterprise plan to unlock" style="color:var(--sidebar-text);opacity:0.4"><i class="bi bi-${link.icon}"></i> ${link.text}<span class="badge bg-dark ms-auto" style="font-size:0.6rem">ENT</span></a></li>`;
                             }
                             return `<li class="nav-item"><a class="nav-link d-flex align-items-center" href="#/${link.path}"><i class="bi bi-${link.icon}"></i> ${link.text}${badge}</a></li>`;
                         })
@@ -3204,9 +3223,10 @@
 				if (payload.car_sticker_type) {
 					const stickerRadio = document.querySelector(`input[name="car_sticker_type"][value="${payload.car_sticker_type}"]`);
 					if (stickerRadio) {
-						const stickerLabel = payload.car_sticker_type === '4wheel' ? '4-Wheel Vehicle Sticker' : '2/3-Wheel Vehicle Sticker';
+						const stickerLabelEl = stickerRadio.closest('label')?.querySelector('strong');
+						const stickerLabel = stickerLabelEl ? stickerLabelEl.textContent + ' Sticker' : (payload.car_sticker_type === '4wheel' ? '4-Wheel Vehicle Sticker' : '2/3-Wheel Vehicle Sticker');
 						// @ts-ignore
-						breakdownHtml += `<tr><td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>${stickerLabel}</td><td class="text-end">${this.formatCurrency(stickerRadio.dataset.cost)}</td></tr>`;
+						breakdownHtml += `<tr><td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>${this.sanitizeHTML(stickerLabel)}</td><td class="text-end">${this.formatCurrency(stickerRadio.dataset.cost)}</td></tr>`;
 					}
 				}
 				if (payload.service_product_id) {
@@ -3431,7 +3451,16 @@
 							}
 						} else if (payload.car_sticker_type) {
 							this.showNotification('Car sticker payment recorded!', 'success');
-							setTimeout(() => this.showCarStickerRegistrationModal(payload.property_id, payload.car_sticker_type), 500);
+							// Only show registration modal if stickers module is available (Professional+)
+							const plan = this.settings?.saas_plan || 'professional';
+							const planLvl = ({ standard: 0, professional: 1, enterprise: 2, trial: 2 })[plan] ?? 1;
+							if (planLvl >= 1) {
+								setTimeout(() => this.showCarStickerRegistrationModal(payload.property_id, payload.car_sticker_type), 500);
+							} else if (result.payment_id) {
+								setTimeout(() => this.showPaymentReceiptModal(result.payment_id, false, true), 600);
+							} else {
+								this.router();
+							}
 						} else if (result.bond_payment_id && result.dues_payment_id) {
 							// Both bond AND dues were paid \u2014 show bond receipt first, then dues
 							setTimeout(() => {
@@ -3552,7 +3581,8 @@
 			},
 
 			showCarStickerRegistrationModal(propertyId, stickerType) {
-				const vehicleLabel = stickerType === '4wheel' ? '4-Wheel Vehicle' : '2/3-Wheel Vehicle';
+				const stickerRadio = document.querySelector(`input[name="car_sticker_type"][value="${stickerType}"]`);
+				const vehicleLabel = stickerRadio?.closest('label')?.querySelector('strong')?.textContent || (stickerType === '4wheel' ? '4-Wheel Vehicle' : '2/3-Wheel Vehicle');
 				const currentYear = new Date().getFullYear();
 				const modalId = 'car-sticker-register-modal';
 
@@ -4334,11 +4364,12 @@
 							</tr>`;
 						}).join('');
 						termsPane.innerHTML = `
-							${canManageTerms ? `<div class="mb-2 text-end"><button class="btn btn-sm btn-primary" id="prov-add-term-btn"><i class="bi bi-plus-circle me-1"></i>Add Payment Term</button></div>` : ''}
+							${canManageTerms && terms.length === 0 ? `<div class="mb-2 text-end"><button class="btn btn-sm btn-primary" id="prov-add-term-btn"><i class="bi bi-plus-circle me-1"></i>Add Payment Term</button></div>` : ''}
 							${terms.length ? `<div class="table-responsive" style="max-height:250px;overflow-y:auto"><table class="table table-sm table-hover mb-0">
 								<thead><tr><th scope="col">Status</th><th scope="col">Type</th><th scope="col">Start</th><th scope="col">End</th><th scope="col" class="text-end">Amount/Period</th><th scope="col" class="text-end" style="width:90px">Actions</th></tr></thead>
 								<tbody>${termRows}</tbody></table></div>`
-							: '<div class="text-center text-muted py-3"><i class="bi bi-calendar-x fs-4 d-block mb-1"></i>No payment terms configured.</div>'}`;
+							: '<div class="text-center text-muted py-3"><i class="bi bi-calendar-x fs-4 d-block mb-1"></i>No payment terms configured.</div>'}
+							<div id="prov-term-reminder-history"></div>`;
 						// Wire add/edit/delete
 						termsPane.querySelector('#prov-add-term-btn')?.addEventListener('click', () => { this._showPaymentTermModal(propId, null); });
 						// @ts-ignore
@@ -4349,6 +4380,31 @@
 							const res = await this.api('delete_payment_term', { id: btn.dataset.termId });
 							if (res?.status === 'success') { this.showToast('Payment term deleted', 'success'); this.showPropertyOverviewModal(propId); }
 						}));
+
+						// Render reminder history below the terms table
+						if (terms.length) {
+							const histBox = termsPane.querySelector('#prov-term-reminder-history');
+							if (histBox) {
+								histBox.innerHTML = '<div class="text-center py-2"><span class="spinner-border spinner-border-sm text-muted"></span></div>';
+								const rRes = await this.api('get_payment_term_reminders', { property_id: propId }, 'GET', false);
+								if (!document.getElementById('property-overview-modal')) return;
+								const reminders = rRes?.data || [];
+								if (reminders.length) {
+									const typeLabel = { term_created: '<span class="badge bg-info">Created</span>', payment_due: '<span class="badge bg-warning text-dark">Due Reminder</span>' };
+									const rRows = reminders.map(r => `<tr>
+										<td>${r.sent_at ? new Date(r.sent_at).toLocaleDateString('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '\u2014'}</td>
+										<td>${typeLabel[r.reminder_type] || this.sanitizeHTML(r.reminder_type)}</td>
+										<td>${r.due_date || '\u2014'}</td>
+									</tr>`).join('');
+									histBox.innerHTML = `<div class="mt-3"><h6 class="text-muted small fw-bold mb-2"><i class="bi bi-envelope-check me-1"></i>Email Reminder History</h6>
+										<div class="table-responsive" style="max-height:150px;overflow-y:auto"><table class="table table-sm table-hover mb-0">
+										<thead><tr><th scope="col">Sent</th><th scope="col">Type</th><th scope="col">Due Date</th></tr></thead>
+										<tbody>${rRows}</tbody></table></div></div>`;
+								} else {
+									histBox.innerHTML = '<div class="mt-2 text-muted small"><i class="bi bi-envelope me-1"></i>No email reminders sent yet.</div>';
+								}
+							}
+						}
 					}
 
 					// Render tenant info
@@ -4486,7 +4542,7 @@
 					payload.type = 'save_payment_term';
 					const res = await this.api('save_payment_term', payload);
 					if (res?.status === 'success') {
-						this.showToast(isEdit ? 'Payment term updated' : 'Payment term added', 'success');
+						this.showToast(isEdit ? 'Payment term updated' : 'Payment term added. Email notification sent to homeowner.', 'success');
 						bootstrap.Modal.getInstance(document.getElementById('payment-term-modal'))?.hide();
 						this.showPropertyOverviewModal(propertyId);
 					}
@@ -7331,6 +7387,44 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 </div>
                             </div>
 
+                            <!-- Payment Term Reminders -->
+                            <div class="col-12">
+                                <div class="card border-success">
+                                    <div class="card-header bg-success bg-opacity-10"><strong><i class="bi bi-calendar-check me-1"></i> Payment Term Reminders</strong></div>
+                                    <div class="card-body">
+                                        <p class="text-muted small mb-3">Homeowners on payment arrangements receive an email when a term is created and ahead of each periodic payment due date.</p>
+                                        <div class="row g-3">
+                                            <div class="col-lg-4">
+                                                <div class="card h-100 border-0 bg-light">
+                                                    <div class="card-body py-3">
+                                                        <label class="form-label fw-bold mb-2"><i class="bi bi-bell text-success me-1"></i>Remind Days Before Due</label>
+                                                        <input type="number" class="form-control" id="payment_term_reminder_days" value="${this.settings.payment_term_reminder_days || '7'}" min="1" max="30">
+                                                        <p class="text-muted small mt-1 mb-0">How many days before each payment due date to send the reminder email. Default: 7 days.</p>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div class="col-lg-8">
+                                                <div class="card h-100 border-0 bg-light">
+                                                    <div class="card-body py-3 d-flex flex-column justify-content-center">
+                                                        <p class="small mb-2"><i class="bi bi-info-circle text-primary me-1"></i><strong>How it works:</strong></p>
+                                                        <ul class="small mb-2 ps-3">
+                                                            <li>When a payment term is <strong>created</strong>, the homeowner receives an immediate email with the arrangement details.</li>
+                                                            <li>Before each periodic payment (Quarterly, Semi-Annual, Annual, or Custom interval), a <strong>reminder email</strong> is sent within the configured look-ahead window.</li>
+                                                            <li>Each reminder is sent only once per due date to avoid duplicates.</li>
+                                                        </ul>
+                                                        <div class="d-flex align-items-center gap-2">
+                                                            <button class="btn btn-success btn-sm" id="check-term-reminders-btn"><i class="bi bi-send me-1"></i>Check & Send Due Reminders Now</button>
+                                                            <button class="btn btn-outline-success btn-sm" id="save-term-reminder-settings-btn"><i class="bi bi-check-lg me-1"></i>Save</button>
+                                                            <span class="text-muted small" id="term-reminder-status"></span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
                             <!-- Recurring Invoice Auto-Generation -->
                             <div class="col-12">
                                 <div class="card border-info">
@@ -8678,8 +8772,8 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             <tbody>`;
 
                     bondTypes.forEach(bt => {
-                        const statusBadge = Number(bt.active) === 1 
-                            ? '<span class="badge bg-success">Active</span>' 
+                        const statusBadge = Number(bt.active) === 1
+                            ? '<span class="badge bg-success">Active</span>'
                             : '<span class="badge bg-secondary">Inactive</span>';
                         
                         tableHTML += `
@@ -15857,12 +15951,26 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     </div>`;
 }
             },
+
+            _csHardcodedFallback() {
+                return `<label class="btn btn-outline-warning btn-sm w-100 text-start mb-1 d-flex justify-content-between align-items-center active">
+                    <input type="radio" name="car_sticker_type" value="4wheel" data-cost="200" class="btn-check" checked>
+                    <span><i class="bi bi-truck me-2"></i><strong>4-Wheel Vehicle</strong><br><small class="text-muted">Cars, SUVs, vans, trucks</small></span>
+                    <span class="badge bg-warning bg-opacity-25 text-warning">${this.formatCurrency(200)}</span>
+                </label>
+                <label class="btn btn-outline-warning btn-sm w-100 text-start mb-1 d-flex justify-content-between align-items-center">
+                    <input type="radio" name="car_sticker_type" value="2wheel" data-cost="150" class="btn-check">
+                    <span><i class="bi bi-bicycle me-2"></i><strong>2/3-Wheel Vehicle</strong><br><small class="text-muted">E-bikes, trikes, motorcycles</small></span>
+                    <span class="badge bg-warning bg-opacity-25 text-warning">${this.formatCurrency(150)}</span>
+                </label>`;
+            },
             
             updateTotalAndPayField() {
                 if (this.isUpdatingPayment) return; // Prevent recursive loops
                 this.isUpdatingPayment = true;
 
                 let totalDue = 0;
+                const breakdownItems = [];
                 const payDuesCheckbox = document.getElementById('pay-dues-checkbox');
                 const advanceMonthsInput = document.getElementById('advance-months');
                 const membershipCheckbox = document.getElementById('pay-membership-checkbox');
@@ -15870,36 +15978,76 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
                 // @ts-ignore
                 if (payDuesCheckbox && (payDuesCheckbox.type === 'hidden' ? payDuesCheckbox.value === '1' : payDuesCheckbox.checked)) {
+                    let duesSubtotal = 0;
                     // @ts-ignore
-                    document.querySelectorAll('.soa-item').forEach(item => { totalDue += parseFloat(item.dataset.amount); });
+                    document.querySelectorAll('.soa-item').forEach(item => { duesSubtotal += parseFloat(item.dataset.amount); });
+                    if (duesSubtotal > 0) {
+                        const count = document.querySelectorAll('.soa-item').length;
+                        breakdownItems.push({ label: `Unpaid Dues (${count})`, amount: duesSubtotal });
+                    }
+                    totalDue += duesSubtotal;
                     if (advanceMonthsInput) {
                         // @ts-ignore
                         const months = parseFloat(advanceMonthsInput.value) || 0;
                         const monthlyDue = parseFloat(advanceMonthsInput.dataset.monthlyDue) || 0;
-                        totalDue += months * monthlyDue;
+                        const advanceTotal = months * monthlyDue;
+                        if (advanceTotal > 0) {
+                            breakdownItems.push({ label: `Advance Dues (${months} mo)`, amount: advanceTotal });
+                        }
+                        totalDue += advanceTotal;
                     }
                 }
                 
                 // @ts-ignore
                 if (membershipCheckbox && membershipCheckbox.checked) {
-                    totalDue += parseFloat(membershipCheckbox.dataset.cost);
+                    const mfAmount = parseFloat(membershipCheckbox.dataset.cost);
+                    totalDue += mfAmount;
+                    breakdownItems.push({ label: 'Membership Fee', amount: mfAmount });
                 }
                 
                 if (selectedBond) {
                     // @ts-ignore
-                    totalDue += parseFloat(selectedBond.dataset.cost);
+                    const bondAmount = parseFloat(selectedBond.dataset.cost);
+                    totalDue += bondAmount;
+                    // @ts-ignore
+                    const bondLabel = selectedBond.closest('label')?.querySelector('strong')?.textContent || 'Construction Bond';
+                    breakdownItems.push({ label: bondLabel, amount: bondAmount });
                 }
 
                 const selectedSticker = document.querySelector('input[name="car_sticker_type"]:checked');
                 if (selectedSticker) {
                     // @ts-ignore
-                    totalDue += parseFloat(selectedSticker.dataset.cost);
+                    const stickerAmount = parseFloat(selectedSticker.dataset.cost);
+                    totalDue += stickerAmount;
+                    // @ts-ignore
+                    const stickerLabel = selectedSticker.closest('label')?.querySelector('strong')?.textContent || 'Car Sticker';
+                    breakdownItems.push({ label: stickerLabel, amount: stickerAmount });
                 }
 
                 const servicePrice = document.getElementById('pos-service-price');
                 if (servicePrice) {
                     // @ts-ignore
-                    totalDue += parseFloat(servicePrice.value) || 0;
+                    const svcAmount = parseFloat(servicePrice.value) || 0;
+                    totalDue += svcAmount;
+                    const svcName = document.querySelector('#pos-form p.small strong')?.textContent || 'Service';
+                    breakdownItems.push({ label: svcName, amount: svcAmount });
+                }
+
+                // Render breakdown
+                const breakdownEl = document.getElementById('payment-breakdown');
+                if (breakdownEl) {
+                    if (breakdownItems.length > 1) {
+                        breakdownEl.innerHTML = `
+                            <div class="border rounded-3 overflow-hidden">
+                                <table class="table table-sm mb-0" style="font-size:0.82rem">
+                                    <tbody>
+                                        ${breakdownItems.map(item => `<tr><td class="ps-3 py-1" style="color:var(--text-secondary)">${this.sanitizeHTML(item.label)}</td><td class="pe-3 py-1 text-end fw-semibold" style="white-space:nowrap">${this.formatCurrency(item.amount)}</td></tr>`).join('')}
+                                    </tbody>
+                                </table>
+                            </div>`;
+                    } else {
+                        breakdownEl.innerHTML = '';
+                    }
                 }
 
                 const totalDueEl = document.getElementById('total-due');
@@ -16110,6 +16258,10 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
 				// Transaction type buttons \u2014 Step 2 with collapsible wrapper
 				let txBtns = '';
+				// Plan-level gating for POS transaction types
+				const _posPlan = this.settings?.saas_plan || 'professional';
+				const _posPlanLevel = ({ standard: 0, professional: 1, enterprise: 2, trial: 2 })[_posPlan] ?? 1;
+
 				if (is_new_owner_scenario) {
 					txBtns += `<button type="button" class="btn btn-outline-primary btn-sm w-100 text-start mb-1 pos-tx-btn" data-type="new_owner">
 						<i class="bi bi-person-plus me-2"></i><strong>New Homeowner</strong><br><small class="text-muted">Membership + advance dues</small>
@@ -16120,15 +16272,11 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 						<i class="bi bi-calendar-check me-2"></i><strong>Association Dues</strong> <span class="badge ms-1" style="background:var(--brand-primary);color:var(--brand-on-primary);font-size:0.6rem">OR</span><br><small class="text-muted">Settle balance or pay in advance</small>
 					</button>`;
 				}
-				if (!bond_status.has_exterior) {
+				if (!bond_status.has_exterior && _posPlanLevel >= 2) {
 					txBtns += `<button type="button" class="btn btn-outline-secondary btn-sm w-100 text-start mb-1 pos-tx-btn" data-type="bond">
 						<i class="bi bi-shield-check me-2"></i><strong>Construction Bond</strong> <span class="badge ms-1" style="background:var(--bg-subtle);color:var(--text-primary);border:1px solid var(--border-default);font-size:0.6rem">AR</span><br><small class="text-muted">Interior or exterior bond</small>
 					</button>`;
 				}
-				txBtns += `<button type="button" class="btn btn-outline-secondary btn-sm w-100 text-start mb-1 pos-tx-btn" data-type="car_sticker">
-					<i class="bi bi-car-front-fill me-2"></i><strong>Car Sticker</strong> <span class="badge ms-1" style="background:var(--brand-primary);color:var(--brand-on-primary);font-size:0.6rem">OR</span><br><small class="text-muted">Vehicle sticker fee (4-wheel / 2-3 wheel)</small>
-				</button>`;
-
 				// Other Services from catalog
 				if (!this.propertyServicesState.catalog.length) {
 					const catRes = await this.api('get_products_services', {}, 'GET');
@@ -16369,25 +16517,52 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 							</div>`;
 						break;
 					}
-					case 'car_sticker':
-						formHTML += `
-							<p class="small text-muted mb-2"><i class="bi bi-car-front-fill me-1"></i>Select vehicle type:</p>
-							<label class="btn btn-outline-warning btn-sm w-100 text-start mb-1 d-flex justify-content-between align-items-center active">
-								<input type="radio" name="car_sticker_type" value="4wheel" data-cost="200" class="btn-check" checked>
-								<span><i class="bi bi-truck me-2"></i><strong>4-Wheel Vehicle</strong><br><small class="text-muted">Cars, SUVs, vans, trucks</small></span>
-								<span class="badge bg-warning bg-opacity-25 text-warning">${this.formatCurrency(200)}</span>
-							</label>
-							<label class="btn btn-outline-warning btn-sm w-100 text-start mb-1 d-flex justify-content-between align-items-center">
-								<input type="radio" name="car_sticker_type" value="2wheel" data-cost="150" class="btn-check">
-								<span><i class="bi bi-bicycle me-2"></i><strong>2/3-Wheel Vehicle</strong><br><small class="text-muted">E-bikes, trikes, motorcycles</small></span>
-								<span class="badge bg-warning bg-opacity-25 text-warning">${this.formatCurrency(150)}</span>
-							</label>`;
+					case 'car_sticker': {
+						let stickerHTML = '<p class="small text-muted mb-2"><i class="bi bi-car-front-fill me-1"></i>Select vehicle type:</p>';
+						try {
+							// Ensure products catalog is loaded
+							if (!(this.productsServicesState.allData || []).length) {
+								const pRes = await this.api('get_products_services', {}, 'GET', false);
+								if (pRes) this.productsServicesState.allData = pRes.data || [];
+							}
+							const csProduct = (this.productsServicesState.allData || []).find(p => p.code === 'CAR_STICKER');
+							if (csProduct) {
+								const pvRes = await this.api('get_product_variants', { product_id: csProduct.id }, 'POST', false);
+								const variants = (pvRes?.data || []).filter(v => v.status === 'active');
+								if (variants.length) {
+									const icons = { '4WHEEL': 'bi-truck', '2WHEEL': 'bi-bicycle', '3WHEEL': 'bi-bicycle' };
+									let isFirst = true;
+									variants.forEach(v => {
+										const suffix = v.code.replace('CAR_STICKER_', '');
+										const icon = icons[suffix] || 'bi-car-front-fill';
+										const val = suffix.toLowerCase();
+										stickerHTML += `<label class="btn btn-outline-warning btn-sm w-100 text-start mb-1 d-flex justify-content-between align-items-center${isFirst ? ' active' : ''}">
+											<input type="radio" name="car_sticker_type" value="${val}" data-cost="${parseFloat(v.unit_amount)}" class="btn-check"${isFirst ? ' checked' : ''}>
+											<span><i class="bi ${icon} me-2"></i><strong>${this.sanitizeHTML(v.name)}</strong><br><small class="text-muted">${this.sanitizeHTML(v.description || '')}</small></span>
+											<span class="badge bg-warning bg-opacity-25 text-warning">${this.formatCurrency(v.unit_amount)}</span>
+										</label>`;
+										isFirst = false;
+									});
+								} else {
+									stickerHTML += this._csHardcodedFallback();
+								}
+							} else {
+								stickerHTML += this._csHardcodedFallback();
+							}
+						} catch (e) {
+							stickerHTML += this._csHardcodedFallback();
+						}
+						formHTML += stickerHTML;
 						break;
+					}
 				}
 
 				formHTML += `
 					<!-- -- Payment entry footer -- -->
 					<div class="mt-3 rounded-3 p-3 border bg-body-tertiary">
+
+						<!-- Payment breakdown -->
+						<div id="payment-breakdown" class="mb-2" style="font-size:0.82rem"></div>
 
 						<!-- Total due display -->
 						<div class="text-center mb-3 rounded-3 py-3" style="background:var(--brand-primary)">
@@ -17167,6 +17342,56 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         });
                     }
 
+                    // Payment Term Reminder — Save setting
+                    // @ts-ignore
+                    if (e.target.id === 'save-term-reminder-settings-btn') {
+                        const btn = e.target;
+                        const status = document.getElementById('term-reminder-status');
+                        const val = document.getElementById('payment_term_reminder_days')?.value || '7';
+                        // @ts-ignore
+                        btn.disabled = true;
+                        // @ts-ignore
+                        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving...';
+                        this.api('save_billing_settings', { payment_term_reminder_days: val }, 'POST').then(result => {
+                            // @ts-ignore
+                            btn.disabled = false;
+                            // @ts-ignore
+                            btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>Save';
+                            if (result?.status === 'success') {
+                                this.settings.payment_term_reminder_days = val;
+                                if (status) { status.textContent = '\u2714 Saved'; status.className = 'text-success small'; setTimeout(() => status.textContent = '', 3000); }
+                            } else {
+                                if (status) { status.textContent = '\u2716 Failed'; status.className = 'text-danger small'; }
+                            }
+                        });
+                    }
+
+                    // Payment Term Reminder — Check & Send
+                    // @ts-ignore
+                    if (e.target.id === 'check-term-reminders-btn') {
+                        const btn = e.target;
+                        const status = document.getElementById('term-reminder-status');
+                        // @ts-ignore
+                        btn.disabled = true;
+                        // @ts-ignore
+                        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Checking...';
+                        this.api('check_payment_term_reminders', {}, 'POST').then(result => {
+                            // @ts-ignore
+                            btn.disabled = false;
+                            // @ts-ignore
+                            btn.innerHTML = '<i class="bi bi-send me-1"></i>Check & Send Due Reminders Now';
+                            if (result?.status === 'success') {
+                                const msg = `Sent: ${result.sent || 0}, Already sent: ${result.skipped || 0}`;
+                                this.showToast(msg, 'success');
+                                if (status) { status.textContent = '\u2714 ' + msg; status.className = 'text-success small'; setTimeout(() => status.textContent = '', 5000); }
+                            } else {
+                                const errMsg = result?.message || 'Failed';
+                                this.showToast(errMsg, 'danger');
+                                if (status) { status.textContent = '\u2716 ' + errMsg; status.className = 'text-danger small'; }
+                            }
+                        });
+                    }
+
                     // @ts-ignore
                     if (e.target.id === 'save-recurring-invoice-settings-btn') {
                         const btn = e.target;
@@ -17799,6 +18024,22 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
             showModal(title, contentHtml, size = 'lg') {
                 const modalContainer = document.getElementById('modal-container');
+                // Clean up any existing modal before creating a new one
+                const existingEl = document.getElementById('app-generic-modal');
+                if (existingEl) {
+                    const existing = bootstrap.Modal.getInstance(existingEl);
+                    if (existing) {
+                        // Let Bootstrap clean up its scroll/padding adjustments gracefully
+                        existing.hide();
+                        existing.dispose();
+                    }
+                }
+                this.activeModal = null;
+                // Remove any orphan backdrops and body locks left behind
+                document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
+                document.body.classList.remove('modal-open');
+                document.body.style.removeProperty('overflow');
+                document.body.style.removeProperty('padding-right');
                 modalContainer.innerHTML = `
                     <div class="modal fade" id="app-generic-modal" tabindex="-1">
                         <div class="modal-dialog modal-${size} modal-dialog-centered">
@@ -17926,7 +18167,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 const queryLower = String(query).toLowerCase();
 
                 // --- MODULES: comprehensive list from all nav groups + admin links ---
-                const alwaysVisible = ['dashboard','properties','owners','payments','products_services','dues_matrix','settings','users','audit_log','delinquency_history','guard_accounts','portal_users','letter_templates','module_management','backup_export','portal_editor','feature_roadmap','profile','reports','documents','weekly_reports'];
+                const alwaysVisible = ['dashboard','properties','owners','payments','products_services','dues_matrix','settings','users','audit_log','module_management','profile','reports','documents'];
                 const allModules = [
                     // Main
                     { path: 'dashboard', title: 'Dashboard', icon: 'house-door', keywords: 'dashboard home overview summary', group: 'Main' },
@@ -17992,7 +18233,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     
                     const isAlwaysVisible = alwaysVisible.includes(m.path);
                     const moduleFlag = this.settings?.['module_' + m.path + '_enabled'];
-                    const isDisabled = !isAlwaysVisible && moduleFlag === '0';
+                    const isDisabled = !isAlwaysVisible && moduleFlag !== '1';
                     const hasAccess = this.hasAccess(m.path);
                     
                     moduleResults.push({
@@ -21047,18 +21288,25 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         <thead><tr>
                             <th scope="col">Code</th><th scope="col">Name</th><th scope="col">Category</th><th scope="col">Pricing</th><th scope="col">Amount</th><th scope="col">Recurring</th><th scope="col">Status</th>${canEdit||canDelete ? '<th scope="col" class="text-end">Actions</th>' : ''}
                         </tr></thead>
-                        <tbody>${data.map(p => `<tr data-id="${p.id}">
+                        <tbody>${data.map(p => {
+                            const vc = parseInt(p.variants_count) || 0;
+                            const hv = String(p.has_variants) === '1';
+                            const variantBadge = hv ? `<span class="badge bg-info bg-opacity-10 text-info ms-1" style="font-size:0.65rem;cursor:pointer" onclick="App._showVariantsPanel(${p.id})" title="Manage variants"><i class="bi bi-diagram-3 me-1"></i>${vc} variant${vc !== 1 ? 's' : ''}</span>` : '';
+                            const amountCol = hv ? `<em class="text-muted">See variants</em>` : p.pricing_type === 'per_sqm' ? this.formatCurrency(p.unit_amount) + '/sqm' : p.pricing_type === 'variable' ? '<em>Variable</em>' : this.formatCurrency(p.unit_amount);
+                            return `<tr data-id="${p.id}">
                             <td><code>${this.sanitizeHTML(p.code)}</code></td>
-                            <td>${this.sanitizeHTML(p.name)}${p.description ? `<br><small class="text-muted">${this.sanitizeHTML(p.description).substring(0,60)}</small>` : ''}</td>
+                            <td>${this.sanitizeHTML(p.name)}${variantBadge}${p.description ? `<br><small class="text-muted">${this.sanitizeHTML(p.description).substring(0,60)}</small>` : ''}</td>
                             <td><span class="badge bg-secondary">${catLabels[p.category]||p.category}</span></td>
                             <td>${pricingLabels[p.pricing_type]||p.pricing_type}</td>
-                            <td>${p.pricing_type==='per_sqm' ? this.formatCurrency(p.unit_amount)+'/sqm' : p.pricing_type==='variable' ? '<em>Variable</em>' : this.formatCurrency(p.unit_amount)}</td>
+                            <td>${amountCol}</td>
                             <td>${p.is_recurring==='1'||p.is_recurring===1 ? `<span class="badge bg-info">${p.recurrence_interval||'Yes'}</span>` : '—'}</td>
                             <td><span class="badge bg-${p.status==='active'?'success':'warning'}" style="cursor:${canEdit?'pointer':'default'}" ${canEdit?`onclick="App._togglePSStatus(${p.id})"`:''}>${p.status}</span></td>
                             ${canEdit||canDelete? `<td class="text-end text-nowrap">
+                                ${hv||canEdit?`<button class="btn btn-sm btn-outline-info me-1" onclick="App._showVariantsPanel(${p.id})" title="Manage Variants"><i class="bi bi-diagram-3"></i></button>`:''}
                                 ${canEdit?`<button class="btn btn-sm btn-outline-primary me-1" onclick="App._showPSModal(${p.id})" title="Edit"><i class="bi bi-pencil"></i></button>`:''}
                                 ${canDelete?`<button class="btn btn-sm btn-outline-danger" onclick="App._deletePSItem(${p.id})" title="Delete"><i class="bi bi-trash"></i></button>`:''}
-                            </td>`:''}</tr>`).join('')}</tbody>
+                            </td>`:''}</tr>`;
+                        }).join('')}</tbody>
                     </table>
                 </div>`;
             },
@@ -21129,6 +21377,20 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 </div>
                                 <div class="col-md-3">
                                     <div class="form-check mt-4">
+                                        <input class="form-check-input" type="checkbox" name="has_variants" id="ps-has-variants" value="1" ${String(item?.has_variants)==='1'?'checked':''}>
+                                        <label class="form-check-label" for="ps-has-variants">Has Variants</label>
+                                    </div>
+                                    <small class="text-muted" style="font-size:0.7rem">Enable sub-items with different prices</small>
+                                </div>
+                                <div class="col-md-3">
+                                    <div class="form-check mt-4">
+                                        <input class="form-check-input" type="checkbox" name="requires_good_standing" id="ps-good-standing" value="1" ${String(item?.requires_good_standing)==='1'?'checked':''}>
+                                        <label class="form-check-label" for="ps-good-standing">Good Standing Only</label>
+                                    </div>
+                                    <small class="text-muted" style="font-size:0.7rem">Only homeowners with no overdue dues can purchase</small>
+                                </div>
+                                <div class="col-md-3">
+                                    <div class="form-check mt-4">
                                         <input class="form-check-input" type="checkbox" name="is_recurring" id="ps-recurring" value="1" ${item?.is_recurring==='1'||item?.is_recurring===1?'checked':''}>
                                         <label class="form-check-label" for="ps-recurring">Recurring</label>
                                     </div>
@@ -21180,6 +21442,8 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     const fd = Object.fromEntries(new FormData(e.target).entries());
                     // @ts-ignore
                     fd.is_recurring = document.getElementById('ps-recurring').checked ? 1 : 0;
+                    fd.has_variants = document.getElementById('ps-has-variants').checked ? 1 : 0;
+                    fd.requires_good_standing = document.getElementById('ps-good-standing').checked ? 1 : 0;
                     const result = await this.api('save_product_service', fd, 'POST');
                     if (result) {
                         modal.hide();
@@ -21210,6 +21474,233 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     this.showToast(result.message, 'success');
                     this.productsServicesState.allData = this.productsServicesState.allData.filter(p => p.id != id);
                     this._renderPSTable();
+                }
+            },
+
+            // ── Product Variants Panel ───────────────────────────────────
+
+            async _showVariantsPanel(productId) {
+                const product = this.productsServicesState.allData.find(p => String(p.id) === String(productId));
+                if (!product) return;
+                const canEdit = this.hasAccess('settings_edit');
+                const canDelete = this.hasAccess('settings_delete');
+
+                // List of default products that should not allow variants
+                const noVariantCodes = [
+                    'MONTHLY_DUES', 'MEMBERSHIP_FEE',
+                    'BOND_INTERIOR', 'BOND_EXTERIOR',
+                    'BOND_NR_INTERIOR', 'BOND_NR_EXTERIOR'
+                ];
+                const blockVariants = noVariantCodes.includes(product.code);
+
+                const modalHtml = `
+                    <div class="modal-body p-0">
+                        <div class="px-4 py-3 border-bottom" style="background:var(--bg-subtle)">
+                            <div class="d-flex align-items-center gap-2">
+                                <code class="fs-6">${this.sanitizeHTML(product.code)}</code>
+                                <span class="badge bg-secondary">${this.sanitizeHTML(product.category)}</span>
+                                <span class="badge bg-${product.status === 'active' ? 'success' : 'warning'}">${product.status}</span>
+                            </div>
+                            <div class="text-muted small mt-1">${this.sanitizeHTML(product.description || 'No description')}</div>
+                        </div>
+                        <div class="px-4 py-3">
+                            <div class="d-flex justify-content-between align-items-center mb-3">
+                                <h6 class="mb-0"><i class="bi bi-diagram-3 me-1"></i>Variants</h6>
+                                ${canEdit && !blockVariants ? '<button type="button" class="btn btn-sm btn-primary" id="pv-add-btn"><i class="bi bi-plus-circle me-1"></i>Add Variant</button>' : ''}
+                            </div>
+                            ${blockVariants ? '<div class="alert alert-warning py-2 small mb-2">Variants are not allowed for this product.</div>' : ''}
+                            <div id="pv-list-wrap">
+                                <div class="text-center py-3"><div class="spinner-border spinner-border-sm text-primary" role="status"><span class="visually-hidden">Loading...</span></div></div>
+                            </div>
+                        </div>
+                    </div>`;
+
+                this.showModal(`Variants — ${this.sanitizeHTML(product.name)}`, modalHtml, 'lg');
+
+                // Load variants
+                const res = await this.api('get_product_variants', { product_id: productId }, 'POST');
+                const listWrap = document.getElementById('pv-list-wrap');
+                if (!listWrap) return;
+                if (!res) { listWrap.innerHTML = '<div class="alert alert-danger py-2 small">Failed to load variants.</div>'; return; }
+
+                const variants = res.data || [];
+                this._renderVariantsList(variants, productId, product.code, canEdit && !blockVariants, canDelete);
+
+                if (!blockVariants) {
+                    document.getElementById('pv-add-btn')?.addEventListener('click', () => {
+                        this._showVariantFormModal(productId, product.code);
+                    });
+                }
+            },
+
+            _renderVariantsList(variants, productId, productCode, canEdit, canDelete) {
+                const listWrap = document.getElementById('pv-list-wrap');
+                if (!listWrap) return;
+
+                if (!variants.length) {
+                    listWrap.innerHTML = `<div class="text-center py-4">
+                        <i class="bi bi-inbox text-muted" style="font-size:2rem"></i>
+                        <div class="text-muted mt-2">No variants configured yet.</div>
+                        ${canEdit ? '<div class="text-muted small">Click <strong>Add Variant</strong> to create one.</div>' : ''}
+                    </div>`;
+                    return;
+                }
+
+                listWrap.innerHTML = `
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover align-middle mb-0">
+                            <thead><tr>
+                                <th scope="col">Code</th>
+                                <th scope="col">Name</th>
+                                <th scope="col">Amount</th>
+                                <th scope="col">Order</th>
+                                <th scope="col">Status</th>
+                                ${canEdit || canDelete ? '<th scope="col" class="text-end">Actions</th>' : ''}
+                            </tr></thead>
+                            <tbody>${variants.map(v => {
+                                const gsLabel = v.requires_good_standing === null || v.requires_good_standing === undefined
+                                    ? '' : (String(v.requires_good_standing) === '1'
+                                        ? '<span class="badge bg-info-subtle text-info ms-1" title="Restricted to good standing homeowners"><i class="bi bi-shield-check"></i></span>'
+                                        : '<span class="badge bg-secondary-subtle text-secondary ms-1" title="Open to all (overrides parent)"><i class="bi bi-unlock"></i></span>');
+                                return `<tr>
+                                <td><code class="small">${this.sanitizeHTML(v.code)}</code></td>
+                                <td>${this.sanitizeHTML(v.name)}${gsLabel}${v.description ? `<br><small class="text-muted">${this.sanitizeHTML(v.description).substring(0, 50)}</small>` : ''}</td>
+                                <td class="fw-semibold">${this.formatCurrency(v.unit_amount)}</td>
+                                <td>${v.sort_order}</td>
+                                <td><span class="badge bg-${v.status === 'active' ? 'success' : 'warning'}" style="cursor:${canEdit ? 'pointer' : 'default'}" ${canEdit ? `onclick="App._toggleVariantStatus(${v.id}, ${productId}, '${this.sanitizeHTML(productCode)}')" title="Click to toggle status"` : ''}>${v.status}${canEdit ? ' <i class="bi bi-arrow-repeat ms-1"></i>' : ''}</span></td>
+                                ${canEdit || canDelete ? `<td class="text-end text-nowrap">
+                                    ${canEdit ? `<button class="btn btn-sm btn-outline-primary me-1" onclick="App._showVariantFormModal(${productId}, '${this.sanitizeHTML(productCode)}', ${v.id})" title="Edit"><i class="bi bi-pencil"></i></button>` : ''}
+                                    ${canDelete ? `<button class="btn btn-sm btn-outline-danger" onclick="App._deleteVariant(${v.id}, ${productId}, '${this.sanitizeHTML(productCode)}')" title="Delete"><i class="bi bi-trash"></i></button>` : ''}
+                                </td>` : ''}
+                            </tr>`; }).join('')}</tbody>
+                        </table>
+                    </div>`;
+            },
+
+            async _showVariantFormModal(productId, productCode, variantId) {
+                // If editing, fetch current variant data from the list
+                let variant = null;
+                if (variantId) {
+                    const res = await this.api('get_product_variants', { product_id: productId }, 'POST');
+                    if (res) variant = (res.data || []).find(v => String(v.id) === String(variantId));
+                }
+                const title = variant ? 'Edit Variant' : 'Add Variant';
+                const codePrefix = productCode + '_';
+
+                const formHtml = `
+                    <div class="modal-body">
+                        <form id="pv-form">
+                            <input type="hidden" name="id" value="${variant?.id || ''}">
+                            <input type="hidden" name="product_id" value="${productId}">
+                            <div class="row g-3">
+                                <div class="col-md-7">
+                                    <label class="form-label">Code <span class="text-danger">*</span></label>
+                                    <div class="input-group">
+                                        <span class="input-group-text small">${this.sanitizeHTML(codePrefix)}</span>
+                                        <input type="text" class="form-control text-uppercase" name="code_suffix" id="pv-code-suffix" value="${variant ? this.sanitizeHTML(variant.code.replace(codePrefix, '')) : ''}" required maxlength="${50 - codePrefix.length}" placeholder="e.g. 4WHEEL" aria-label="Variant code suffix">
+                                    </div>
+                                    <small class="text-muted">Full code: <code id="pv-code-preview">${variant ? this.sanitizeHTML(variant.code) : codePrefix}</code></small>
+                                </div>
+                                <div class="col-md-5">
+                                    <label class="form-label">Name <span class="text-danger">*</span></label>
+                                    <input type="text" class="form-control" name="name" value="${this.sanitizeHTML(variant?.name || '')}" required maxlength="150" placeholder="e.g. 4-Wheel Vehicle">
+                                </div>
+                                <div class="col-12">
+                                    <label class="form-label">Description</label>
+                                    <input type="text" class="form-control" name="description" value="${this.sanitizeHTML(variant?.description || '')}" maxlength="255" placeholder="Optional description">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Unit Amount (₱) <span class="text-danger">*</span></label>
+                                    <input type="number" class="form-control" name="unit_amount" value="${variant?.unit_amount || '0.00'}" step="0.01" min="0" required>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">Sort Order</label>
+                                    <input type="number" class="form-control" name="sort_order" value="${variant?.sort_order || 0}" min="0">
+                                </div>
+                                <div class="col-12">
+                                    <label class="form-label">Good Standing Requirement</label>
+                                    <select class="form-select" name="requires_good_standing" id="pv-good-standing">
+                                        <option value="inherit"${variant?.requires_good_standing === null || variant?.requires_good_standing === undefined ? ' selected' : ''}>Follow parent product setting</option>
+                                        <option value="1"${String(variant?.requires_good_standing) === '1' ? ' selected' : ''}>Restricted — good standing homeowners only</option>
+                                        <option value="0"${variant !== null && String(variant?.requires_good_standing) === '0' ? ' selected' : ''}>Open to all — anyone can purchase</option>
+                                    </select>
+                                    <small class="text-muted">Choose whether this variant follows the parent product's restriction, or has its own rule</small>
+                                </div>
+                            </div>
+                        </form>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" id="pv-form-cancel">Cancel</button>
+                        <button type="button" class="btn btn-primary" id="pv-form-save"><i class="bi bi-check-lg me-1"></i>Save Variant</button>
+                    </div>`;
+
+                this.showModal(title, formHtml, 'md');
+
+                // Live code preview
+                const suffixInput = document.getElementById('pv-code-suffix');
+                const preview = document.getElementById('pv-code-preview');
+                suffixInput?.addEventListener('input', () => {
+                    const val = (suffixInput.value || '').toUpperCase().replace(/[^A-Z0-9_]/g, '');
+                    suffixInput.value = val;
+                    if (preview) preview.textContent = codePrefix + val;
+                });
+
+                document.getElementById('pv-form-cancel')?.addEventListener('click', () => {
+                    this.hideModal();
+                    this._showVariantsPanel(productId);
+                });
+
+                document.getElementById('pv-form-save')?.addEventListener('click', async () => {
+                    const form = document.getElementById('pv-form');
+                    if (!form) return;
+                    const fd = Object.fromEntries(new FormData(form).entries());
+
+                    // Build full code from prefix + suffix
+                    const suffix = (fd.code_suffix || '').toString().toUpperCase().replace(/[^A-Z0-9_]/g, '');
+                    if (!suffix || !fd.name) {
+                        if (!suffix) suffixInput?.classList.add('is-invalid');
+                        if (!fd.name) form.querySelector('[name="name"]')?.classList.add('is-invalid');
+                        return;
+                    }
+                    fd.code = codePrefix + suffix;
+                    delete fd.code_suffix;
+
+                    const saveBtn = document.getElementById('pv-form-save');
+                    saveBtn.disabled = true;
+                    saveBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving...';
+
+                    const result = await this.api('save_product_variant', fd, 'POST');
+                    if (result) {
+                        this.showToast(result.message, 'success');
+                        this.hideModal();
+                        // Refresh parent products list to update variants_count
+                        const fresh = await this.api('get_products_services', {}, 'GET');
+                        if (fresh) { this.productsServicesState.allData = fresh.data || []; this._renderPSTable(); }
+                        this._showVariantsPanel(productId);
+                    } else {
+                        saveBtn.disabled = false;
+                        saveBtn.innerHTML = '<i class="bi bi-check-lg me-1"></i>Save Variant';
+                    }
+                });
+            },
+
+            async _toggleVariantStatus(variantId, productId, productCode) {
+                const result = await this.api('toggle_product_variant_status', { id: variantId, product_id: productId }, 'POST');
+                if (result) {
+                    this.showToast(result.message, 'success');
+                    this._showVariantsPanel(productId);
+                }
+            },
+
+            async _deleteVariant(variantId, productId, productCode) {
+                if (!confirm('Delete this variant? This cannot be undone.')) return;
+                const result = await this.api('delete_product_variant', { id: variantId, product_id: productId }, 'POST');
+                if (result) {
+                    this.showToast(result.message, 'success');
+                    // Refresh parent products list to update variants_count
+                    const fresh = await this.api('get_products_services', {}, 'GET');
+                    if (fresh) { this.productsServicesState.allData = fresh.data || []; this._renderPSTable(); }
+                    this._showVariantsPanel(productId);
                 }
             },
 
