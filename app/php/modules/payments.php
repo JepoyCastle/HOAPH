@@ -1045,6 +1045,30 @@ function handle_delete_payment(PDO $pdo, array $data, int $user_id, string $role
 
     $pdo->beginTransaction();
     try {
+        // H8: reverse this payment's invoice applications and recompute the
+        // affected invoices, then drop the links. invoice_payments has no FK on
+        // payment_id, so without this the rows orphan and the invoice stays
+        // "paid" after its payment is deleted.
+        $ipStmt = $pdo->prepare("SELECT invoice_id, amount_applied FROM invoice_payments WHERE payment_id = ?");
+        $ipStmt->execute([$id]);
+        foreach ($ipStmt->fetchAll(PDO::FETCH_ASSOC) as $ap) {
+            $invId = (int)$ap['invoice_id'];
+            $iv = $pdo->prepare("SELECT total_amount, amount_paid, status FROM invoices WHERE id = ?");
+            $iv->execute([$invId]);
+            $inv = $iv->fetch(PDO::FETCH_ASSOC);
+            if (!$inv || in_array($inv['status'], ['void', 'cancelled'], true)) {
+                continue;
+            }
+            $total   = (float)$inv['total_amount'];
+            $newPaid = round(max(0, (float)$inv['amount_paid'] - (float)$ap['amount_applied']), 2);
+            $newBal  = round($total - $newPaid, 2);
+            $newStat = ($newPaid <= 0) ? 'sent' : (($newPaid >= $total) ? 'paid' : 'partial');
+            $pdo->prepare(
+                "UPDATE invoices SET amount_paid = ?, balance_due = ?, status = ? WHERE id = ?"
+            )->execute([$newPaid, $newBal, $newStat, $invId]);
+        }
+        $pdo->prepare("DELETE FROM invoice_payments WHERE payment_id = ?")->execute([$id]);
+
         $pdo->prepare("DELETE FROM payments WHERE id = ?")->execute([$id]);
         log_action($pdo, $user_id, 'PAYMENT_DELETE', "Deleted payment ID: {$id}");
 

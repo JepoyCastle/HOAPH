@@ -464,18 +464,39 @@ function handle_apply_payment_to_invoice(PDO $pdo, array $data, int $user_id, st
         return ['status' => 'error', 'message' => "Cannot apply payment to a {$invoice['status']} invoice."];
     }
 
-    $pay_check = $pdo->prepare("SELECT id FROM payments WHERE id = ?");
+    $pay_check = $pdo->prepare("SELECT amount FROM payments WHERE id = ?");
     $pay_check->execute([$payment_id]);
-    if (!$pay_check->fetchColumn()) {
+    $paymentAmount = $pay_check->fetchColumn();
+    if ($paymentAmount === false) {
         http_response_code(404);
         return ['status' => 'error', 'message' => 'Payment not found.'];
     }
+    $paymentAmount = (float)$paymentAmount;
 
     $dup_check = $pdo->prepare("SELECT id FROM invoice_payments WHERE invoice_id = ? AND payment_id = ?");
     $dup_check->execute([$invoice_id, $payment_id]);
     if ($dup_check->fetchColumn()) {
         http_response_code(409);
         return ['status' => 'error', 'message' => 'This payment is already linked to this invoice.'];
+    }
+
+    // H6: never apply more than the invoice's remaining balance OR the payment's
+    // still-unallocated amount. Prevents over-application (amount_paid > total) and
+    // double-crediting one payment across multiple invoices.
+    $invoiceRemaining = round((float)$invoice['total_amount'] - (float)$invoice['amount_paid'], 2);
+    $allocStmt = $pdo->prepare("SELECT COALESCE(SUM(amount_applied), 0) FROM invoice_payments WHERE payment_id = ?");
+    $allocStmt->execute([$payment_id]);
+    $paymentRemaining = round($paymentAmount - (float)$allocStmt->fetchColumn(), 2);
+    $maxApplicable = min($invoiceRemaining, $paymentRemaining);
+    if ($maxApplicable <= 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Nothing to apply — the invoice is already settled or this payment is fully allocated.'];
+    }
+    if ($amount_applied > $maxApplicable + 0.001) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Amount exceeds the applicable maximum of PHP '
+            . number_format($maxApplicable, 2) . ' (invoice balance PHP ' . number_format($invoiceRemaining, 2)
+            . ', unallocated payment PHP ' . number_format($paymentRemaining, 2) . ').'];
     }
 
     $pdo->beginTransaction();

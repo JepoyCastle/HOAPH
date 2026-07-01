@@ -32,6 +32,8 @@ Note (Phase 2 re-validation): **session fixation was already fixed** in live cod
 
 🔴 **Incidental discovery (fixed):** the resident portal (`*.hoaph.site/portal/`) was returning HTTP 500 on **every** request in production due to `portal_api.php` requiring `/calculations.php` (the file had moved to `/modules/calculations.php`). Fixed as part of Phase 2B.
 
+**Phase 3A (financial integrity) — deployed:** H6 `handle_apply_payment_to_invoice` now caps `amount_applied` to `min(invoice balance, unallocated payment)` (blocks over-application + double-crediting; validated on live data — ₱99M rejected). H8 `handle_delete_payment` now reverses `invoice_payments` and recomputes affected invoices (was orphaning rows + leaving stale "paid" invoices). Rollback: `.bak.20260701040323`.
+
 **Verify yourself:** at a **tenant** subdomain (e.g. `demo.hoaph.site`), log in as non-admin (POS still works, user-mgmt/delete denied) and as admin (cannot promote to superadmin). `admin.hoaph.site` is IP-locked to `136.158.78.0/24` (pre-existing control).
 
 ## ⛔ NOT patched — needs a dedicated pass
