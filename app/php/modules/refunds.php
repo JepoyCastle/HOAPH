@@ -238,6 +238,14 @@ function handle_process_refund(PDO $pdo, array $data, int $user_id, string $role
     $alreadyRefunded->execute([$paymentId]);
     $totalRefunded = (string)$alreadyRefunded->fetchColumn();
 
+    // H7: forfeitures also draw down the same bond and MUST reduce the refundable
+    // balance — otherwise forfeited funds get paid out a second time as a refund.
+    $forfeitStmt = $pdo->prepare(
+        "SELECT COALESCE(SUM(refund_amount), 0) FROM refunds WHERE payment_id = ? AND type = 'forfeiture'"
+    );
+    $forfeitStmt->execute([$paymentId]);
+    $totalForfeited = (string)$forfeitStmt->fetchColumn();
+
     $paid      = (string)$payment['amount'];
     $nonRefFee = '0.00';
 
@@ -254,7 +262,7 @@ function handle_process_refund(PDO $pdo, array $data, int $user_id, string $role
         $nonRefFee = (string)$nonRefFeeResult;
     }
 
-    $maxRefundable = bcsub(bcsub($paid, $nonRefFee, 2), $totalRefunded, 2);
+    $maxRefundable = bcsub(bcsub(bcsub($paid, $nonRefFee, 2), $totalRefunded, 2), $totalForfeited, 2);
     if (bccomp((string)$amount, $maxRefundable, 2) > 0) {
         http_response_code(400);
         return [

@@ -34,6 +34,12 @@ Note (Phase 2 re-validation): **session fixation was already fixed** in live cod
 
 **Phase 3A (financial integrity) — deployed:** H6 `handle_apply_payment_to_invoice` now caps `amount_applied` to `min(invoice balance, unallocated payment)` (blocks over-application + double-crediting; validated on live data — ₱99M rejected). H8 `handle_delete_payment` now reverses `invoice_payments` and recomputes affected invoices (was orphaning rows + leaving stale "paid" invoices). Rollback: `.bak.20260701040323`.
 
+**Phase 3B (booking concurrency) — deployed:** H9 — both admin (`bookings.php`) and portal (`portal_api.php submit_booking`) wrap the availability check + insert in a per-amenity MySQL named lock (`GET_LOCK`), closing the TOCTOU double-booking race. Rollback: `.bak.20260701040724`.
+
+**Phase 3C (bond refunds) — deployed:** H7 — `handle_process_refund` now subtracts prior **forfeitures** (as well as prior refunds and the non-refundable fee) from the max refundable, preventing forfeited bond funds from being paid out a second time. Rollback: `.bak.20260701040927`.
+
+✅ **Phase 3 complete** — all four High financial findings (H6/H7/H8/H9) fixed + deployed.
+
 **Verify yourself:** at a **tenant** subdomain (e.g. `demo.hoaph.site`), log in as non-admin (POS still works, user-mgmt/delete denied) and as admin (cannot promote to superadmin). `admin.hoaph.site` is IP-locked to `136.158.78.0/24` (pre-existing control).
 
 ## ⛔ NOT patched — needs a dedicated pass
