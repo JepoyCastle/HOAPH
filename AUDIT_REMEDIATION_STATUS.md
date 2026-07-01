@@ -44,6 +44,12 @@ Note (Phase 2 re-validation): **session fixation was already fixed** in live cod
 
 ⚠️ **Phase 5B (N+1 reports, H13/H14) — deferred:** delinquency standing-history and A/R-aging run per-row queries. Now substantially mitigated by the new indexes; a set-based rewrite risks altering financial-report output and needs careful before/after validation — recommended as a lower-priority follow-up rather than a rushed live change.
 
+**Phase 4 (Stored XSS) — deployed:** H11 fixed — resident-submitted booking `title`/`remarks` were rendered raw in the STAFF app (`app.js` ~19714/19739) → resident→staff stored XSS; now escaped via the app's existing `sanitizeHTML()`. Also sanitized vehicle plate + refund/payment notes (defense-in-depth). Deploy gate: deployed `app.js` md5 == locally `node --check`-validated file (byte-identical), app.js + index serve 200. The app already uses `sanitizeHTML()` broadly.
+
+⚠️ **Phase 4 remaining:** announcement **rich-HTML** display (`app.js` ~4689) renders admin-authored TinyMCE HTML raw — proper fix needs a DOMPurify sanitize (add the library); deferred (admin-authored, lower risk). A full sweep of the 450 `innerHTML` sinks is a larger follow-up; the resident-controlled High is fixed.
+
+⚠️ **VERIFY IN BROWSER:** the `app.js` change can't be browser-tested from here — please confirm the staff app loads and booking details render correctly on a tenant (e.g. `demo.hoaph.site`).
+
 **Verify yourself:** at a **tenant** subdomain (e.g. `demo.hoaph.site`), log in as non-admin (POS still works, user-mgmt/delete denied) and as admin (cannot promote to superadmin). `admin.hoaph.site` is IP-locked to `136.158.78.0/24` (pre-existing control).
 
 ## ⛔ NOT patched — needs a dedicated pass

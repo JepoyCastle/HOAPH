@@ -4823,7 +4823,7 @@
 							<div class="modal-header bg-success bg-opacity-10 border-0">
 								<div>
 									<h5 class="modal-title mb-0"><i class="bi bi-car-front me-2"></i>Sticker #${this.sanitizeHTML(String(s.sticker_number || ''))}</h5>
-									<small class="text-muted">${s.plate_number || 'No plate'}</small>
+									<small class="text-muted">${App.sanitizeHTML(s.plate_number || 'No plate')}</small>
 								</div>
 								<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 							</div>
@@ -6839,7 +6839,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                         ${this.getLookupLabel('bond_disposition', r.type)}
                                     </span>
                                 </td>
-                                <td><small>${r.notes || '-'}</small></td>
+                                <td><small>${App.sanitizeHTML(r.notes || '-')}</small></td>
                                 <td><small>${r.processed_by_username || 'System'}</small></td>
                             </tr>
                         `).join('');
@@ -8122,7 +8122,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     ${this.getLookupLabel('bond_disposition', r.type)}
                                 </span>
                             </td>
-                            <td><small>${r.notes || '-'}</small></td>
+                            <td><small>${App.sanitizeHTML(r.notes || '-')}</small></td>
                             <td><small>${r.processed_by_username || 'System'}</small></td>
                         </tr>
                     `).join('') || `<tr><td colspan="8" class="text-center p-4">No refunds match your filters.</td></tr>`;
@@ -19711,7 +19711,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     ${booking.title ? `
                                     <div class="mb-3">
                                         <h6 class="text-muted mb-2">Event Title</h6>
-                                        <p class="mb-0">${booking.title}</p>
+                                        <p class="mb-0">${App.sanitizeHTML(booking.title)}</p>
                                     </div>
                                     ` : ''}
                                     
@@ -19736,7 +19736,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     ${booking.remarks ? `
                                     <div class="mb-3">
                                         <h6 class="text-muted mb-2">Remarks/Notes</h6>
-                                        <div class="alert alert-light mb-0">${booking.remarks.replace(/\n/g, '<br>')}</div>
+                                        <div class="alert alert-light mb-0">${App.sanitizeHTML(booking.remarks).replace(/\n/g, '<br>')}</div>
                                     </div>
                                     ` : ''}
                                     
