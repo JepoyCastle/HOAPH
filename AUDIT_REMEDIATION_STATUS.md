@@ -26,7 +26,11 @@ Deploy method: SCP + atomic swap (backup → replace preserving perms → HTTPS 
 | `hoaph.site` — SaaS/marketing (`/var/www/hoaph`) | **Phase 0** `.htaccess` (created; none existed) | root 200, `config.php` 403, `.htaccess` 403 |
 | `*.hoaph.site` — tenant app | **Phase 2A**: HSTS header; `tenant_resolver` fail-closed (503 on registry outage); OTP throttle+lockout+constant-time (2FA brute-force fix) | get_settings 200, root 200, bad-login 401, HSTS header present. Rollback: `.bak.20260701032642` |
 
+| `*.hoaph.site` — tenant app | **Phase 2B**: 🚑 restored the DOWN resident portal (`portal_api.php` required `calculations.php` at wrong path → fatal on every request); H4 fix (`new_features.php` concern fns); `display_errors=0`+`log_errors` (H5); hardened portal/guard session cookies HttpOnly/SameSite/Secure (H2 mitigation); HSTS+Referrer-Policy | api 200, **portal login now 401 (was 500 site-wide)**, guard 401. Rollback: `.bak.20260701034205` |
+
 Note (Phase 2 re-validation): **session fixation was already fixed** in live code (`complete_login` calls `session_regenerate_id(true)`) — dropped from scope.
+
+🔴 **Incidental discovery (fixed):** the resident portal (`*.hoaph.site/portal/`) was returning HTTP 500 on **every** request in production due to `portal_api.php` requiring `/calculations.php` (the file had moved to `/modules/calculations.php`). Fixed as part of Phase 2B.
 
 **Verify yourself:** at a **tenant** subdomain (e.g. `demo.hoaph.site`), log in as non-admin (POS still works, user-mgmt/delete denied) and as admin (cannot promote to superadmin). `admin.hoaph.site` is IP-locked to `136.158.78.0/24` (pre-existing control).
 

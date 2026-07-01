@@ -12,18 +12,32 @@
 declare(strict_types=1);
 date_default_timezone_set('Asia/Manila');
 
+// H5: never leak errors/stack traces to clients; log them server-side instead.
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+error_reporting(E_ALL);
+
 // ── Security headers ───────────────────────────────────────────────────────
 header('Content-Type: application/json; charset=utf-8');
 header('X-Frame-Options: SAMEORIGIN');
 header('X-Content-Type-Options: nosniff');
 header('X-XSS-Protection: 1; mode=block');
+header('Referrer-Policy: no-referrer');
 header('Cache-Control: no-store, no-cache, must-revalidate');
+if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
+    header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
+}
 
 // Read raw body BEFORE session_start() — some PHP-FPM configs consume php://input after sessions
 $rawBody = file_get_contents('php://input') ?: '';
 
 // Use a separate session namespace from the admin system
 session_name('portal_session');
+session_set_cookie_params([
+    'httponly' => true,
+    'samesite' => 'Lax',
+    'secure'   => (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off'),
+]);
 session_start();
 
 // ── CORS: same-origin only ─────────────────────────────────────────────────
@@ -106,7 +120,7 @@ if (file_exists(__DIR__ . '/../tcpdf/tcpdf.php')) {
     if (file_exists(__DIR__ . '/../tcpdf/config/tcpdf_config.php')) require_once __DIR__ . '/../tcpdf/config/tcpdf_config.php';
     require_once __DIR__ . '/../tcpdf/tcpdf.php';
 }
-require_once __DIR__ . '/calculations.php';
+require_once __DIR__ . '/modules/calculations.php';
 require_once __DIR__ . '/pdf_generators.php';
 // H3: audit hash chain helper (provides audit_chain_insert).
 require_once __DIR__ . '/audit_chain.php';
