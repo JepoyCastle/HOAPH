@@ -75,7 +75,7 @@ App._facilityRenderList = function(container, facilities) {
                         <div class="card-body">
                             <div class="d-flex justify-content-between align-items-start mb-2">
                                 <h6 class="card-title mb-0">${this.sanitizeHTML(f.name)}</h6>
-                                <span class="badge ${f.is_active == 1 ? 'bg-success' : 'bg-secondary'}">${f.is_active == 1 ? 'Active' : 'Inactive'}</span>
+                                <span class="badge ${Number(f.is_active) === 1 ? 'bg-success' : 'bg-secondary'}">${Number(f.is_active) === 1 ? 'Active' : 'Inactive'}</span>
                             </div>
                             ${f.description ? `<p class="text-muted small mb-2">${this.sanitizeHTML(f.description)}</p>` : ''}
                             <div class="row g-1 mb-2 small">
@@ -101,7 +101,7 @@ App._facilityRenderList = function(container, facilities) {
 
     contentEl.querySelectorAll('.fac-edit-btn').forEach(btn => {
         btn.addEventListener('click', () => {
-            const fac = facilities.find(f => f.id == btn.dataset.id);
+            const fac = facilities.find(f => String(f.id) === String(btn.dataset.id));
             if (fac) this._facilityShowFormModal(fac);
         });
     });
@@ -178,7 +178,7 @@ App._facilityShowFormModal = function(existing) {
                                     <label for="fac-active" class="form-label">Status</label>
                                     <select id="fac-active" name="is_active" class="form-select">
                                         <option value="1" ${f.is_active != 0 ? 'selected' : ''}>Active</option>
-                                        <option value="0" ${f.is_active == 0 ? 'selected' : ''}>Inactive</option>
+                                        <option value="0" ${Number(f.is_active) === 0 ? 'selected' : ''}>Inactive</option>
                                     </select>
                                 </div>
                                 <div class="col-12">
@@ -320,7 +320,7 @@ App._facilityShowAvailabilityModal = async function() {
                                 <label for="fac-avail-id" class="form-label">Facility</label>
                                 <select id="fac-avail-id" class="form-select" aria-label="Select facility">
                                     <option value="">All Facilities</option>
-                                    ${facilities.filter(f => f.is_active == 1).map(f => `<option value="${f.id}">${this.sanitizeHTML(f.name)}</option>`).join('')}
+                                    ${facilities.filter(f => Number(f.is_active) === 1).map(f => `<option value="${f.id}">${this.sanitizeHTML(f.name)}</option>`).join('')}
                                 </select>
                             </div>
                             <div class="col-md-6">

@@ -1,0 +1,13 @@
+{
+  "name": "La Belle HOA Management",
+  "short_name": "HOA App",
+  "description": "Tenant operations console for the La Belle HOA SaaS.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#0d6efd",
+  "background_color": "#f8f9fa",
+  "lang": "en",
+  "icons": []
+}

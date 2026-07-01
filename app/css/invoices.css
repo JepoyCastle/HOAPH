@@ -1,0 +1,297 @@
+/**
+ * HOA Management System — Invoices Module Overlay
+ *
+ * Visual-only adaptation for App.renderInvoicesPage. Mirrors the design
+ * language established by dashboard.css, payments.css, and shell.css.
+ *
+ * Strict rules:
+ *   - Token-driven only.
+ *   - Wrapper class .inv-shell is the ONLY new DOM hook required.
+ *   - All existing IDs (#btn-create-invoice, #invoice-summary-cards,
+ *     #inv-search, #inv-filter-status, #inv-filter-source, #inv-filter-month,
+ *     #inv-filter-year, #inv-clear-filters, #invoices-table,
+ *     #invoices-tbody, .inv-view-btn, .inv-edit-btn, .inv-send-btn,
+ *     .inv-delete-btn, .inv-void-btn, .inv-view-link, .inv-desktop-row,
+ *     .inv-mobile-row) and event wiring preserved untouched.
+ *   - Dark mode comes for free via [data-theme="dark"] semantic tokens.
+ *
+ * Loaded after style.css, shell.css, and module_guide.css.
+ */
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   LOCAL TOKENS
+═══════════════════════════════════════════════════════════════════════════ */
+.inv-shell {
+    --inv-radius-lg: 16px;
+    --inv-radius-md: 12px;
+    --inv-radius-sm: 10px;
+    --inv-radius-pill: 999px;
+    --inv-ease: cubic-bezier(0.4, 0, 0.2, 1);
+    --inv-transition: 0.2s var(--inv-ease);
+    --inv-font: "Figtree", "Inter", -apple-system, BlinkMacSystemFont,
+                "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+    font-family: var(--inv-font);
+    color: var(--text-primary);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PAGE HEADER
+═══════════════════════════════════════════════════════════════════════════ */
+.inv-shell .inv-page-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: var(--inv-radius-lg);
+    box-shadow: var(--shadow-xs);
+    padding: 18px 22px;
+    margin-bottom: 16px;
+    transition: box-shadow var(--inv-transition);
+}
+.inv-shell .inv-page-header:hover { box-shadow: var(--shadow-sm); }
+
+.inv-shell .inv-page-header h1 {
+    font-size: 1.45rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+    margin: 0;
+}
+.inv-shell .inv-page-header h1 i { color: var(--brand-primary); }
+
+.inv-shell .inv-page-header .btn {
+    border-radius: var(--inv-radius-sm);
+    font-weight: 600;
+    transition: background var(--inv-transition),
+                border-color var(--inv-transition),
+                color var(--inv-transition),
+                transform var(--inv-transition),
+                box-shadow var(--inv-transition);
+}
+.inv-shell .inv-page-header .btn:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-xs);
+}
+.inv-shell .inv-page-header .btn:focus-visible {
+    outline: none;
+    box-shadow: var(--shadow-focus);
+}
+
+/* Create Invoice CTA — brand-green pill */
+.inv-shell .inv-page-header #btn-create-invoice {
+    background: var(--brand-primary);
+    border-color: var(--brand-primary);
+    color: var(--brand-on-primary);
+    border-radius: var(--inv-radius-pill);
+    padding: 7px 18px;
+    font-size: 0.85rem;
+    box-shadow: var(--shadow-xs);
+}
+.inv-shell .inv-page-header #btn-create-invoice:hover {
+    background: var(--brand-primary-hover);
+    border-color: var(--brand-primary-hover);
+    box-shadow: var(--shadow-sm);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   STATUS SUMMARY STRIP
+═══════════════════════════════════════════════════════════════════════════ */
+.inv-shell #invoice-summary-cards .card {
+    background: var(--bg-surface) !important;
+    border: 1px solid var(--border-default) !important;
+    border-radius: var(--inv-radius-md) !important;
+    box-shadow: var(--shadow-xs) !important;
+    transition: transform var(--inv-transition),
+                box-shadow var(--inv-transition),
+                border-color var(--inv-transition);
+}
+.inv-shell #invoice-summary-cards .card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md) !important;
+    border-color: var(--brand-primary-border) !important;
+}
+.inv-shell #invoice-summary-cards .small.text-muted {
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 600;
+    color: var(--text-secondary) !important;
+}
+.inv-shell #invoice-summary-cards .fw-bold {
+    font-size: 1.05rem;
+    letter-spacing: -0.015em;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   FILTER BAR
+═══════════════════════════════════════════════════════════════════════════ */
+.inv-shell .inv-filter-card {
+    background: var(--bg-surface) !important;
+    border: 1px solid var(--border-default) !important;
+    border-radius: var(--inv-radius-md) !important;
+    box-shadow: var(--shadow-xs) !important;
+}
+.inv-shell .inv-filter-card .form-control,
+.inv-shell .inv-filter-card .form-select {
+    border-radius: var(--inv-radius-sm);
+    border-color: var(--border-default);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: 0.82rem;
+    transition: border-color var(--inv-transition),
+                box-shadow var(--inv-transition);
+}
+.inv-shell .inv-filter-card .form-control:focus,
+.inv-shell .inv-filter-card .form-select:focus {
+    border-color: var(--brand-primary);
+    box-shadow: var(--shadow-focus);
+    outline: none;
+}
+.inv-shell .inv-filter-card #inv-clear-filters {
+    border-radius: var(--inv-radius-sm);
+    transition: background var(--inv-transition),
+                border-color var(--inv-transition);
+}
+.inv-shell .inv-filter-card #inv-clear-filters:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   INVOICE TABLE CARD
+═══════════════════════════════════════════════════════════════════════════ */
+.inv-shell #invoices-table {
+    background: var(--bg-surface) !important;
+    border: 1px solid var(--border-default) !important;
+    border-radius: var(--inv-radius-md) !important;
+    box-shadow: var(--shadow-xs) !important;
+    overflow: hidden;
+}
+
+.inv-shell #invoices-table .table {
+    color: var(--text-primary);
+    margin-bottom: 0;
+}
+.inv-shell #invoices-table thead.table-light th,
+.inv-shell #invoices-table thead th {
+    background: var(--bg-sunken) !important;
+    border-bottom: 1px solid var(--border-default) !important;
+    border-color: var(--border-default);
+    color: var(--text-secondary);
+    font-weight: 700;
+    font-size: 0.7rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 11px 12px;
+    white-space: nowrap;
+}
+.inv-shell #invoices-table tbody td {
+    border-color: var(--border-default);
+    padding: 11px 12px;
+    font-size: 0.85rem;
+    vertical-align: middle;
+}
+.inv-shell #invoices-table tbody tr {
+    transition: background var(--inv-transition);
+}
+.inv-shell #invoices-table tbody tr.inv-desktop-row:hover {
+    background: var(--bg-hover);
+}
+.inv-shell #invoices-table tbody tr:last-child td { border-bottom: none; }
+
+/* Invoice link in table */
+.inv-shell #invoices-table .inv-view-link {
+    color: var(--brand-primary);
+    text-decoration: none;
+    transition: color var(--inv-transition);
+}
+.inv-shell #invoices-table .inv-view-link:hover {
+    color: var(--brand-primary-hover);
+    text-decoration: underline;
+}
+
+/* Row action buttons */
+.inv-shell #invoices-table .btn-sm {
+    border-radius: 8px;
+    padding: 4px 8px;
+    transition: background var(--inv-transition),
+                color var(--inv-transition),
+                border-color var(--inv-transition),
+                transform var(--inv-transition);
+}
+.inv-shell #invoices-table .btn-sm:hover {
+    transform: translateY(-1px);
+}
+
+/* Custom scrollbar */
+.inv-shell #invoices-table .table-responsive {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-default) transparent;
+}
+.inv-shell #invoices-table .table-responsive::-webkit-scrollbar { width: 8px; height: 8px; }
+.inv-shell #invoices-table .table-responsive::-webkit-scrollbar-thumb {
+    background: var(--border-default);
+    border-radius: 4px;
+}
+.inv-shell #invoices-table .table-responsive::-webkit-scrollbar-thumb:hover {
+    background: var(--border-strong);
+}
+
+/* Empty state inside the card */
+.inv-shell #invoices-table .text-center.text-muted.py-4 {
+    color: var(--text-muted) !important;
+    padding: 36px 16px !important;
+}
+.inv-shell #invoices-table .text-center.text-muted.py-4 .bi {
+    color: var(--brand-primary);
+    opacity: 0.55;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   BADGES
+═══════════════════════════════════════════════════════════════════════════ */
+.inv-shell .table .badge {
+    border-radius: var(--inv-radius-pill);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    padding: 3px 9px;
+    font-size: 0.7rem;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   MOBILE CARD VIEW
+═══════════════════════════════════════════════════════════════════════════ */
+.inv-shell .inv-mobile-card {
+    border-radius: var(--inv-radius-md) !important;
+    border: 1px solid var(--border-default) !important;
+    background: var(--bg-surface) !important;
+    box-shadow: var(--shadow-xs);
+    transition: box-shadow var(--inv-transition);
+}
+.inv-shell .inv-mobile-card:hover { box-shadow: var(--shadow-sm); }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   REDUCED MOTION + PRINT
+═══════════════════════════════════════════════════════════════════════════ */
+@media (prefers-reduced-motion: reduce) {
+    .inv-shell .inv-page-header,
+    .inv-shell .inv-page-header .btn,
+    .inv-shell #invoice-summary-cards .card,
+    .inv-shell #invoices-table tbody tr,
+    .inv-shell #invoices-table .btn-sm,
+    .inv-shell #invoices-table .inv-view-link,
+    .inv-shell .inv-mobile-card {
+        transition: none !important;
+        animation: none !important;
+    }
+}
+
+@media print {
+    .inv-shell .inv-page-header .btn,
+    .inv-shell .inv-filter-card,
+    .inv-shell #invoices-table .btn { display: none !important; }
+    .inv-shell #invoices-table { box-shadow: none !important; border: 1px solid #ccc !important; }
+}

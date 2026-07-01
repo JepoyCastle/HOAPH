@@ -3,11 +3,13 @@ declare(strict_types=1);
 /**
  * SaaS API entry point — hoaph.site/php/api.php
  *
- * Routes all SaaS actions (register, login, verify_email, etc.).
+ * Routes all SaaS actions (register, login, verify_email, billing, etc.).
  * Session-based auth for protected actions; CSRF via X-CSRF-Token header.
  */
 
 // ── Security headers ────────────────────────────────────────────────────────
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
@@ -24,22 +26,29 @@ $forwarded_https = in_array($_SERVER['REMOTE_ADDR'] ?? '', $trusted_proxies, tru
     && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https';
 $is_https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || $forwarded_https;
 
-ini_set('session.use_strict_mode', '1');
-ini_set('session.use_only_cookies', '1');
-session_set_cookie_params([
-    'lifetime' => 0,
-    'path'     => '/',
-    'domain'   => '',
-    'secure'   => $is_https,
-    'httponly' => true,
-    'samesite' => 'Strict',
-]);
-session_start();
+// Webhook endpoint is sessionless — skip session for it
+$action_peek = trim($_GET['action'] ?? '');
+if ($action_peek !== 'webhook') {
+    ini_set('session.use_strict_mode', '1');
+    ini_set('session.use_only_cookies', '1');
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path'     => '/',
+        'domain'   => '',
+        'secure'   => $is_https,
+        'httponly' => true,
+        'samesite' => 'Strict',
+    ]);
+    session_start();
+}
 
 // ── Includes ─────────────────────────────────────────────────────────────────
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/modules/saas_auth.php';
 require_once __DIR__ . '/modules/saas_dashboard.php';
+require_once __DIR__ . '/modules/saas_billing.php';
+require_once __DIR__ . '/modules/saas_account.php';
+require_once __DIR__ . '/modules/saas_wizard.php';
 
 // ── Request parsing ──────────────────────────────────────────────────────────
 $method = $_SERVER['REQUEST_METHOD'];
@@ -55,12 +64,16 @@ if ($method === 'POST') {
 }
 
 // ── Public actions (no session required) ────────────────────────────────────
-$public_actions = ['register', 'login', 'verify_email', 'resend_verification'];
+$public_actions = ['register', 'login', 'verify_email', 'resend_verification', 'forgot_password', 'validate_reset_token', 'reset_password', 'webhook'];
 
-// ── Auth guard for protected actions ────────────────────────────────────────
+// -- Auth guard for protected actions ----------------------------------------
 $user_id   = 0;
 $tenant_id = 0;
 if (!in_array($action, $public_actions, true)) {
+    // Try to restore session from "Remember me" cookie before rejecting.
+    if (empty($_SESSION['saas_user_id']) && function_exists('saas_try_remember_login')) {
+        try { saas_try_remember_login(get_saas_db_connection()); } catch (\Throwable $e) {}
+    }
     if (empty($_SESSION['saas_user_id'])) {
         http_response_code(401);
         echo json_encode(['status' => 'error', 'message' => 'Not authenticated.']);
@@ -71,7 +84,11 @@ if (!in_array($action, $public_actions, true)) {
 }
 
 // ── CSRF guard for protected state-changing POST actions ─────────────────────
-$csrf_exempt = ['login', 'register', 'verify_email', 'resend_verification', 'get_dashboard'];
+$csrf_exempt = ['login', 'register', 'verify_email', 'resend_verification', 'forgot_password',
+                'validate_reset_token', 'reset_password', 'get_dashboard',
+                'get_subscription', 'get_invoices', 'get_payments', 'get_payment_methods',
+                'get_portal_status', 'get_wizard', 'get_wizard_officers',
+                'get_wizard_team', 'webhook'];
 if ($method === 'POST' && !in_array($action, $csrf_exempt, true)) {
     $token = $input['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
     if (empty($_SESSION['csrf_token']) || !hash_equals($_SESSION['csrf_token'], (string) $token)) {
@@ -81,12 +98,29 @@ if ($method === 'POST' && !in_array($action, $csrf_exempt, true)) {
     }
 }
 
+// ── Enforce POST for state-changing actions ──────────────────────────────────
+$post_only_actions = ['delete_account', 'toggle_portal', 'cancel_subscription',
+                      'change_plan', 'change_billing_cycle', 'create_checkout',
+                      'validate_card', 'request_refund', 'cancel_pending_checkout',
+                      'remove_payment_method', 'set_default_payment_method',
+                      'save_wizard', 'complete_wizard', 'skip_wizard',
+                      'save_wizard_officer', 'delete_wizard_officer',
+                      'save_wizard_team', 'delete_wizard_team',
+                      'save_wizard_properties', 'launch_hoa',
+                      'request_linked_hoa', 'apply_migration_credit'];
+if (in_array($action, $post_only_actions, true) && $method !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['status' => 'error', 'message' => 'Method not allowed.']);
+    exit;
+}
+
 // ── Route ────────────────────────────────────────────────────────────────────
 try {
     $pdo      = get_saas_db_connection();
     $response = [];
 
     switch ($action) {
+        // ── Auth ─────────────────────────────────────────────────────────────
         case 'register':
             $response = handle_saas_register($pdo, $input);
             break;
@@ -107,8 +141,166 @@ try {
             $response = handle_saas_logout();
             break;
 
+        case 'forgot_password':
+            $response = handle_saas_forgot_password($pdo, $input);
+            break;
+
+        case 'validate_reset_token':
+            $response = handle_saas_validate_reset_token($pdo, $input);
+            break;
+
+        case 'reset_password':
+            $response = handle_saas_reset_password($pdo, $input);
+            break;
+
+        // ── Dashboard ────────────────────────────────────────────────────────
         case 'get_dashboard':
             $response = handle_saas_get_dashboard($pdo, $user_id, $tenant_id);
+            break;
+
+        // ── Billing ──────────────────────────────────────────────────────────
+        case 'get_subscription':
+            $response = handle_saas_get_subscription($pdo, $tenant_id);
+            break;
+
+        case 'get_invoices':
+            $response = handle_saas_get_invoices($pdo, $tenant_id, $input);
+            break;
+
+        case 'get_payments':
+            $response = handle_saas_get_payments($pdo, $tenant_id, $input);
+            break;
+
+        case 'get_payment_methods':
+            $response = handle_saas_get_payment_methods($pdo, $tenant_id);
+            break;
+
+        case 'remove_payment_method':
+            $response = handle_saas_remove_payment_method($pdo, $tenant_id, $input);
+            break;
+
+        case 'set_default_payment_method':
+            $response = handle_saas_set_default_payment_method($pdo, $tenant_id, $input);
+            break;
+
+        case 'change_plan':
+            $response = handle_saas_change_plan($pdo, $tenant_id, $input);
+            break;
+
+        case 'apply_migration_credit':
+            $response = handle_saas_apply_migration_credit($pdo, $tenant_id, $input);
+            break;
+
+        case 'change_billing_cycle':
+            $response = handle_saas_change_billing_cycle($pdo, $tenant_id, $input);
+            break;
+
+        case 'get_linked_hoas':
+            $response = ['status' => 'success', 'data' => [
+                'linked_hoas'     => get_linked_hoas($pdo, $tenant_id),
+                'max_linked_hoas' => (function() use ($pdo, $tenant_id) {
+                    $s = $pdo->prepare('SELECT max_linked_hoas FROM saas_subscriptions WHERE tenant_id = ? ORDER BY id DESC LIMIT 1');
+                    $s->execute([$tenant_id]);
+                    $row = $s->fetch();
+                    return $row ? (int) $row['max_linked_hoas'] : 0;
+                })(),
+            ]];
+            break;
+
+        case 'request_linked_hoa':
+            $response = handle_saas_request_linked_hoa($pdo, $tenant_id, $input);
+            break;
+
+        case 'cancel_subscription':
+            $response = handle_saas_cancel_subscription($pdo, $tenant_id, $input);
+            break;
+
+        case 'create_checkout':
+            $response = handle_saas_create_checkout($pdo, $tenant_id, $input);
+            break;
+
+        case 'validate_card':
+            $response = handle_saas_validate_card($pdo, $tenant_id, $input);
+            break;
+
+        case 'cancel_pending_checkout':
+            $response = handle_saas_cancel_pending_checkout($pdo, $tenant_id);
+            break;
+
+        case 'get_refund_estimate':
+            $response = handle_saas_get_refund_estimate($pdo, $tenant_id, $input);
+            break;
+
+        case 'request_refund':
+            $response = handle_saas_request_refund($pdo, $tenant_id, $input);
+            break;
+
+        case 'webhook':
+            $response = handle_saas_webhook($pdo, $input, $raw ?? '');
+            break;
+
+        // ── Setup Wizard ──────────────────────────────────────────────────
+        case 'get_wizard':
+            $response = handle_saas_get_wizard($pdo, $tenant_id);
+            break;
+
+        case 'save_wizard':
+            $response = handle_saas_save_wizard($pdo, $tenant_id, $input);
+            break;
+
+        case 'complete_wizard':
+            $response = handle_saas_complete_wizard($pdo, $tenant_id, $input);
+            break;
+
+        case 'skip_wizard':
+            $response = handle_saas_skip_wizard($pdo, $tenant_id, $input);
+            break;
+
+        // ── Setup Wizard — Officers (Step 7) ──────────────────────────────
+        case 'get_wizard_officers':
+            $response = handle_saas_get_wizard_officers($pdo, $tenant_id);
+            break;
+
+        case 'save_wizard_officer':
+            $response = handle_saas_save_wizard_officer($pdo, $tenant_id, $input);
+            break;
+
+        case 'delete_wizard_officer':
+            $response = handle_saas_delete_wizard_officer($pdo, $tenant_id, $input);
+            break;
+
+        // ── Setup Wizard — Properties bulk import (Step 8) ────────────────
+        case 'save_wizard_properties':
+            $response = handle_saas_save_wizard_properties($pdo, $tenant_id, $input);
+            break;
+        // ── Setup Wizard — Team & Permissions (Step 8 in 10-step layout) ────
+        case 'get_wizard_team':
+            $response = handle_saas_get_wizard_team($pdo, $tenant_id);
+            break;
+
+        case 'save_wizard_team':
+            $response = handle_saas_save_wizard_team($pdo, $tenant_id, $input);
+            break;
+
+        case 'delete_wizard_team':
+            $response = handle_saas_delete_wizard_team($pdo, $tenant_id, $input);
+            break;
+        // ── Setup Wizard — Atomic Launch (Step 9 → live) ──────────────────
+        case 'launch_hoa':
+            $response = handle_saas_launch_hoa($pdo, $tenant_id, $user_id, $input);
+            break;
+
+        // ── Account Management ────────────────────────────────────────────
+        case 'delete_account':
+            $response = handle_saas_delete_account($pdo, $user_id, $tenant_id, $input);
+            break;
+
+        case 'get_portal_status':
+            $response = handle_saas_get_portal_status($pdo, $tenant_id);
+            break;
+
+        case 'toggle_portal':
+            $response = handle_saas_toggle_portal($pdo, $tenant_id, $input);
             break;
 
         default:

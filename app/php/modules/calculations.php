@@ -90,7 +90,21 @@ function get_full_property_details(PDO $pdo, int $prop_id): ?array {
     $payments = get_property_payments($pdo, $prop_id);
     $arrears  = get_property_arrears($pdo, $prop_id);
 
-    $ledger_result = build_arrears_ledger($arrears, $payments);
+    // L3 fix: fetch active (non-reversed) discount credits for this property
+    $discounts = [];
+    try {
+        $dStmt = $pdo->prepare(
+            "SELECT discount_amount, status
+             FROM discount_applications
+             WHERE property_id = ? AND status != 'reversed'"
+        );
+        $dStmt->execute([$prop_id]);
+        $discounts = $dStmt->fetchAll(\PDO::FETCH_ASSOC);
+    } catch (\Throwable $e) {
+        error_log('[build_arrears_ledger] discount fetch failed: ' . $e->getMessage());
+    }
+
+    $ledger_result = build_arrears_ledger($arrears, $payments, $discounts);
 
     return [
         'property'       => $property,
@@ -121,14 +135,17 @@ function calculate_outstanding_balance(PDO $pdo, int $property_id): string {
 /**
  * Build month-by-month arrears ledger applying payments FIFO.
  *
- * Pools all monthly_dues payments into a single credit balance, then
- * applies oldest-arrear-first. Supports partial payments and advance credit.
+ * Pools all monthly_dues payments **and active discount credits** into a
+ * single credit balance, then applies oldest-arrear-first.
+ * Supports partial payments and advance credit.
  *
- * @param list<array> $arrears   Arrear rows (id, type, month, year, amount, status, notes)
- * @param list<array> $payments  Payment rows (amount, payment_type, payment_date)
+ * @param list<array> $arrears    Arrear rows (id, type, month, year, amount, status, notes)
+ * @param list<array> $payments   Payment rows (amount, payment_type, payment_date)
+ * @param list<array> $discounts  Discount application rows (discount_amount, status).
+ *                                Only rows with status NOT 'reversed' are counted. (L3 fix)
  * @return array{ledger: list<array>, total_due: string, advance_credit: string}
  */
-function build_arrears_ledger(array $arrears, array $payments): array {
+function build_arrears_ledger(array $arrears, array $payments, array $discounts = []): array {
     // Filter out voided/cancelled/waived arrears
     $arrears = array_values(array_filter($arrears, function (array $a): bool {
         $status = strtolower(trim($a['status'] ?? ''));
@@ -156,6 +173,14 @@ function build_arrears_ledger(array $arrears, array $payments): array {
     $credit = '0.00';
     foreach ($dues_payments as $p) {
         $credit = bcadd($credit, (string)$p['amount'], 2);
+    }
+
+    // L3 fix: also pool active (non-reversed) discount credits into the balance
+    foreach ($discounts as $d) {
+        $dStatus = strtolower(trim((string)($d['status'] ?? '')));
+        if ($dStatus !== 'reversed') {
+            $credit = bcadd($credit, (string)($d['discount_amount'] ?? '0'), 2);
+        }
     }
 
     $ledger = [];
@@ -465,15 +490,26 @@ function get_revenue_account_for_payment_type(PDO $pdo, string $payment_type): ?
 /**
  * Expense COA account for a category name.
  * Looks up via expense_categories FK, falls back to 5900 (Miscellaneous Expense).
+ *
+ * Defensive: tenants where the expense_categories table does not yet exist
+ * (legacy schema) gracefully fall through to the 5900 default instead of
+ * throwing. Boy-Scout fix surfaced by maintenance autopost (M5) on demo.
  */
 function get_expense_coa_account(PDO $pdo, string $category_name): ?int {
-    $stmt = $pdo->prepare(
-        "SELECT coa_account_id FROM expense_categories WHERE name = ? LIMIT 1"
-    );
-    $stmt->execute([$category_name]);
-    $id = $stmt->fetchColumn();
-    if ($id) {
-        return (int)$id;
+    try {
+        $stmt = $pdo->prepare(
+            "SELECT coa_account_id FROM expense_categories WHERE name = ? LIMIT 1"
+        );
+        $stmt->execute([$category_name]);
+        $id = $stmt->fetchColumn();
+        if ($id) {
+            return (int)$id;
+        }
+    } catch (\PDOException $e) {
+        // 1146 = table not found — fall through to default.
+        if (!str_contains($e->getMessage(), '1146')) {
+            throw $e;
+        }
     }
     return get_coa_account_id_by_code($pdo, '5900');
 }

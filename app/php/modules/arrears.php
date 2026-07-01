@@ -108,6 +108,18 @@ function handle_mark_arrear_paid(PDO $pdo, array $data, int $user_id, string $ro
     log_action($pdo, $user_id, 'ARREAR_PAID', "Marked arrear ID: {$id} as paid.");
     gsheets_queue_sync($pdo, $user_id, 'arrears', $id, 'update');
 
+    if (class_exists('EventBus')) {
+        $row = $pdo->prepare("SELECT type FROM arrears WHERE id = ? LIMIT 1");
+        $row->execute([$id]);
+        EventBus::emit($pdo, 'arrear.status_changed', [
+            'arrear_id'  => $id,
+            'type'       => (string)($row->fetchColumn() ?: 'dues'),
+            'new_status' => 'paid',
+        ], 'arrears', 'mark_arrear_paid', $user_id);
+        try { EventBus::dispatch_pending($pdo); }
+        catch (\Throwable $e) { error_log('[EventBus] mark_arrear_paid: ' . $e->getMessage()); }
+    }
+
     return ['status' => 'success', 'message' => 'Arrear has been marked as paid.'];
 }
 
@@ -129,7 +141,108 @@ function handle_mark_arrear_unpaid(PDO $pdo, array $data, int $user_id, string $
     log_action($pdo, $user_id, 'ARREAR_UNPAID', "Marked arrear ID: {$id} as unpaid.");
     gsheets_queue_sync($pdo, $user_id, 'arrears', $id, 'update');
 
+    if (class_exists('EventBus')) {
+        $row = $pdo->prepare("SELECT type FROM arrears WHERE id = ? LIMIT 1");
+        $row->execute([$id]);
+        EventBus::emit($pdo, 'arrear.status_changed', [
+            'arrear_id'  => $id,
+            'type'       => (string)($row->fetchColumn() ?: 'dues'),
+            'new_status' => 'unpaid',
+        ], 'arrears', 'mark_arrear_unpaid', $user_id);
+        try { EventBus::dispatch_pending($pdo); }
+        catch (\Throwable $e) { error_log('[EventBus] mark_arrear_unpaid: ' . $e->getMessage()); }
+    }
+
     return ['status' => 'success', 'message' => 'Arrear status has been changed to Unpaid.'];
+}
+
+/**
+ * Void a dues arrear and cascade-void all linked penalty children.
+ *
+ * Penalty rows linked via source_arrear_id that are still 'unpaid' are
+ * set to 'voided' in the same transaction so they stop accruing.
+ *
+ * @return array{status: string, message: string}
+ */
+function handle_void_arrear(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if (!$granted) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Permission denied.'];
+    }
+
+    $id     = (int)($data['id'] ?? 0);
+    $reason = trim((string)($data['reason'] ?? ''));
+
+    if ($id <= 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Arrear ID required.'];
+    }
+
+    $stmt = $pdo->prepare("SELECT id, type, status, property_id FROM arrears WHERE id = ?");
+    $stmt->execute([$id]);
+    $arrear = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$arrear) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Arrear not found.'];
+    }
+
+    if (in_array($arrear['status'], ['voided', 'cancelled', 'waived'], true)) {
+        http_response_code(409);
+        return ['status' => 'error', 'message' => "Arrear is already '{$arrear['status']}'."];
+    }
+
+    $notes_val = $reason !== '' ? $reason : 'Voided by admin';
+
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare(
+            "UPDATE arrears
+             SET status = 'voided', notes = ?, sync_status = 0, last_synced_at = NULL
+             WHERE id = ?"
+        )->execute([$notes_val, $id]);
+
+        // Cascade: void unpaid child penalties linked to this arrear (L4 fix)
+        $cascaded = $pdo->prepare(
+            "UPDATE arrears
+             SET status = 'voided', notes = 'Voided — parent arrear voided', sync_status = 0, last_synced_at = NULL
+             WHERE source_arrear_id = ? AND status = 'unpaid'"
+        );
+        $cascaded->execute([$id]);
+        $cascade_count = $cascaded->rowCount();
+
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('handle_void_arrear failed: ' . $e->getMessage());
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Failed to void arrear.'];
+    }
+
+    $logMsg = "Voided arrear ID: {$id}" . ($reason !== '' ? " – {$reason}" : '');
+    if ($cascade_count > 0) {
+        $logMsg .= " (cascaded void to {$cascade_count} linked penalty row(s))";
+    }
+    log_action($pdo, $user_id, 'ARREAR_VOID', $logMsg);
+    gsheets_queue_sync($pdo, $user_id, 'arrears', $id, 'update');
+
+    if (class_exists('EventBus')) {
+        EventBus::emit($pdo, 'arrear.status_changed', [
+            'arrear_id'  => $id,
+            'type'       => (string)($arrear['type'] ?? 'dues'),
+            'new_status' => 'voided',
+        ], 'arrears', 'void_arrear', $user_id);
+        try { EventBus::dispatch_pending($pdo); }
+        catch (\Throwable $e) { error_log('[EventBus] void_arrear: ' . $e->getMessage()); }
+    }
+
+    return [
+        'status'  => 'success',
+        'message' => 'Arrear voided.' . ($cascade_count > 0 ? " {$cascade_count} linked penalty row(s) also voided." : ''),
+    ];
 }
 
 /**
@@ -156,6 +269,14 @@ function handle_generate_arrears_for_properties(PDO $pdo, array $data, int $user
     $propIds  = array_filter($propIds, fn(int $id) => $id > 0);
     $genMonth = (int)($data['month'] ?? 0);
     $genYear  = (int)($data['year']  ?? 0);
+
+    // If the caller didn't pass an explicit month/year, fall back to the
+    // tenant's `mod_billing_period_offset` default (prior|current|advance).
+    if ($genMonth < 1 || $genYear < 2000) {
+        $defaults = get_default_billing_period($pdo);
+        $genMonth = $defaults['month'];
+        $genYear  = $defaults['year'];
+    }
 
     if (empty($propIds) || $genMonth < 1 || $genMonth > 12 || $genYear < 2000) {
         http_response_code(400);
@@ -223,8 +344,438 @@ function handle_generate_arrears_for_properties(PDO $pdo, array $data, int $user
     );
     gsheets_queue_sync($pdo, $user_id, 'arrears', null, 'bulk');
 
+    // Auto-apply late fees to every property we touched (and to skipped ones
+    // too — they may still have stale unpaid arrears past grace).
+    $lateFeeTotal = '0.00';
+    $lateFeeCount = 0;
+    foreach ($propIds as $pid) {
+        $r = apply_late_fees_for_property($pdo, (int)$pid);
+        $lateFeeCount += $r['added'];
+        $lateFeeTotal  = bcadd($lateFeeTotal, $r['fee_total'], 2);
+    }
+
+    $msg = "Generated arrears for {$generated} properties. Skipped {$skipped} (already exist or ineligible).";
+    if ($lateFeeCount > 0) {
+        $msg .= " Auto-applied {$lateFeeCount} late fee(s) totalling PHP {$lateFeeTotal}.";
+    }
+
     return [
         'status'  => 'success',
-        'message' => "Generated arrears for {$generated} properties. Skipped {$skipped} (already exist or ineligible).",
+        'message' => $msg,
+    ];
+}
+
+/**
+ * Return the default billing coverage period for the SOA / arrears UI
+ * based on `mod_billing_period_offset`, plus a short generation history
+ * so the frontend can render a transition advisory.
+ *
+ * @return array{status:string,data:array}
+ */
+function handle_get_billing_period_default(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $defaults = get_default_billing_period($pdo);
+
+    // Last 6 distinct (month,year) coverage periods that already have arrears.
+    $stmt = $pdo->query(
+        "SELECT year, month, COUNT(*) AS cnt
+         FROM arrears
+         GROUP BY year, month
+         ORDER BY year DESC, month DESC
+         LIMIT 6"
+    );
+    $history = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $month = (int)$row['month'];
+        $year  = (int)$row['year'];
+        $history[] = [
+            'month' => $month,
+            'year'  => $year,
+            'label' => date('F Y', mktime(12, 0, 0, $month, 1, $year)),
+            'count' => (int)$row['cnt'],
+        ];
+    }
+
+    // Suggest the next missing month after the most recently generated one.
+    $next_missing = null;
+    if (!empty($history)) {
+        $latest    = $history[0];
+        $next_ts   = strtotime('+1 month', mktime(12, 0, 0, $latest['month'], 1, $latest['year']));
+        $next_missing = [
+            'month' => (int)date('n', $next_ts),
+            'year'  => (int)date('Y', $next_ts),
+            'label' => date('F Y', $next_ts),
+        ];
+    }
+
+    return [
+        'status' => 'success',
+        'data'   => [
+            'default'      => $defaults,
+            'history'      => $history,
+            'next_missing' => $next_missing,
+        ],
+    ];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LATE FEE ENGINE (#85 — wires PH-specific arrears behavior settings from #82)
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// Reads these settings (all seeded by migration 018):
+//   mod_arrears_grace_period_days   (int,    default 7)
+//   mod_arrears_late_fee_mode       (string, percentage|flat|none, default percentage)
+//   mod_arrears_late_fee_pct        (decimal,default 2.00 — % of principal per period)
+//   mod_arrears_late_fee_flat       (decimal,default 0.00 — flat PHP per period)
+//   mod_arrears_compounding         (bool,   default 0)
+//   mod_invoices_due_day            (int,    default 15 — day of month dues are due)
+//
+// Rows inserted are `type='penalty'` linked to the parent dues row via
+// `source_arrear_id`. The Payments module already pays linked penalties
+// FIFO before the parent dues row, so no payment-flow changes are needed.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Compute the per-period late-fee amount.
+ *
+ * @param numeric-string|float|int $principal Original dues amount.
+ * @return string                              Decimal string with 2 fractional digits.
+ */
+function compute_late_fee_amount($principal, string $mode, $pct, $flat): string
+{
+    if ($mode === 'none') return '0.00';
+    if ($mode === 'flat') {
+        $f = (float)$flat;
+        return number_format(max(0.0, $f), 2, '.', '');
+    }
+    // percentage
+    $p = (float)$principal;
+    $r = (float)$pct;
+    return number_format(max(0.0, $p * $r / 100.0), 2, '.', '');
+}
+
+/**
+ * Resolve the *due date* for a dues arrears row using `mod_invoices_due_day`.
+ * If the configured day exceeds the month length, the last day of the month
+ * is used (e.g. 31 in February → 28/29).
+ */
+function resolve_arrears_due_date(int $month, int $year, int $due_day): string
+{
+    $month = max(1, min(12, $month));
+    $year  = max(2000, $year);
+    $due_day = max(1, min(31, $due_day));
+    $lastDay = (int)date('t', mktime(12, 0, 0, $month, 1, $year));
+    $effective = min($due_day, $lastDay);
+    return sprintf('%04d-%02d-%02d', $year, $month, $effective);
+}
+
+/**
+ * Apply late fees to all unpaid dues arrears for a single property.
+ * Idempotent — running twice on the same day inserts no duplicates.
+ *
+ * @param  string|null $today_iso  Override "today" (YYYY-MM-DD) for tests.
+ * @return array{added:int,skipped:int,fee_total:string,property_id:int}
+ */
+function apply_late_fees_for_property(PDO $pdo, int $property_id, ?string $today_iso = null): array
+{
+    $mode = (string)(get_setting($pdo, 'mod_arrears_late_fee_mode') ?: 'percentage');
+    if ($mode === 'none') {
+        return ['added' => 0, 'skipped' => 0, 'fee_total' => '0.00', 'property_id' => $property_id];
+    }
+    $grace        = (int)   (get_setting($pdo, 'mod_arrears_grace_period_days') ?: '7');
+    $pct          =          get_setting($pdo, 'mod_arrears_late_fee_pct')      ?: '2.00';
+    $flat         =          get_setting($pdo, 'mod_arrears_late_fee_flat')     ?: '0.00';
+    $compounding  = (int)   (get_setting($pdo, 'mod_arrears_compounding')       ?: '0');
+    $dueDay       = (int)   (get_setting($pdo, 'mod_invoices_due_day')          ?: '15');
+
+    $today = $today_iso ?: date('Y-m-d');
+    $todayTs = strtotime($today . ' 12:00:00');
+    if ($todayTs === false) {
+        return ['added' => 0, 'skipped' => 0, 'fee_total' => '0.00', 'property_id' => $property_id];
+    }
+
+    $duesStmt = $pdo->prepare(
+        "SELECT id, month, year, amount
+         FROM arrears
+         WHERE property_id = ? AND type = 'dues' AND status = 'unpaid'
+         ORDER BY year ASC, month ASC"
+    );
+    $duesStmt->execute([$property_id]);
+    $dues = $duesStmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $cntStmt = $pdo->prepare(
+        "SELECT COUNT(*) FROM arrears
+         WHERE source_arrear_id = ? AND type = 'penalty'"
+    );
+    $insStmt = $pdo->prepare(
+        "INSERT INTO arrears (type, property_id, month, year, amount, status, source_arrear_id, notes)
+         VALUES ('penalty', ?, ?, ?, ?, 'unpaid', ?, ?)"
+    );
+
+    $added     = 0;
+    $skipped   = 0;
+    $feeTotal  = '0.00';
+    $secondsPerDay = 86400;
+
+    foreach ($dues as $row) {
+        $duesId   = (int)$row['id'];
+        $duesMo   = (int)$row['month'];
+        $duesYr   = (int)$row['year'];
+        $principal= (string)$row['amount'];
+
+        $dueDate  = resolve_arrears_due_date($duesMo, $duesYr, $dueDay);
+        $dueTs    = strtotime($dueDate . ' 12:00:00');
+        if ($dueTs === false) { $skipped++; continue; }
+
+        $graceEndsTs = $dueTs + ($grace * $secondsPerDay);
+        if ($todayTs <= $graceEndsTs) {
+            // Still within grace period.
+            $skipped++;
+            continue;
+        }
+
+        // How many late-fee periods are due?
+        // - non-compounding: exactly 1
+        // - compounding:     1 + months elapsed since grace ended
+        $expectedCount = 1;
+        if ($compounding === 1) {
+            $monthsOverdue = 0;
+            $cursorTs = $graceEndsTs;
+            while ($cursorTs <= $todayTs) {
+                $monthsOverdue++;
+                $cursorTs = strtotime('+1 month', $cursorTs);
+            }
+            $expectedCount = max(1, $monthsOverdue);
+        }
+
+        $cntStmt->execute([$duesId]);
+        $existing = (int)$cntStmt->fetchColumn();
+        $toAdd    = $expectedCount - $existing;
+        if ($toAdd <= 0) { $skipped++; continue; }
+
+        // Each compounding iteration is stamped with the *accrual* month/year
+        // (the month the fee was actually charged), satisfying the production
+        // UNIQUE KEY (source_arrear_id, type, month, year).
+        // Iteration 1 = month grace ends; iteration N = +N-1 months.
+        $iterStartTs = $graceEndsTs;
+        for ($i = 0; $i < $toAdd; $i++) {
+            $iterIndex = $existing + $i; // 0-based across all iterations
+            $accrualTs = $iterIndex === 0
+                ? $iterStartTs
+                : strtotime("+{$iterIndex} month", $iterStartTs);
+            if ($accrualTs === false) { break; }
+            $accrualMo = (int)date('n', $accrualTs);
+            $accrualYr = (int)date('Y', $accrualTs);
+
+            $feeAmount = compute_late_fee_amount($principal, $mode, $pct, $flat);
+            if (bccomp($feeAmount, '0.01', 2) < 0) { break; }
+            $note = sprintf(
+                'Auto-applied late fee (%s%s) for dues %04d-%02d',
+                $mode,
+                $compounding ? ', compounding' : '',
+                $duesYr, $duesMo
+            );
+            $insStmt->execute([$property_id, $accrualMo, $accrualYr, $feeAmount, $duesId, $note]);
+            $added++;
+            $feeTotal = bcadd($feeTotal, $feeAmount, 2);
+        }
+    }
+
+    return [
+        'added'       => $added,
+        'skipped'     => $skipped,
+        'fee_total'   => $feeTotal,
+        'property_id' => $property_id,
+    ];
+}
+
+/**
+ * API handler: apply late fees to a list of properties (or all).
+ * Returns aggregate counts plus per-property breakdown.
+ */
+function handle_apply_late_fees_for_properties(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if ($err = require_superadmin($role)) {
+        return $err;
+    }
+
+    $propIds = $data['property_ids'] ?? [];
+    if (!is_array($propIds)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'property_ids must be an array.'];
+    }
+    $propIds = array_filter(array_map('intval', $propIds), fn(int $id) => $id > 0);
+
+    // Empty list = sweep every property that currently has unpaid dues.
+    if (empty($propIds)) {
+        $stmt = $pdo->query(
+            "SELECT DISTINCT property_id FROM arrears
+             WHERE type = 'dues' AND status = 'unpaid'"
+        );
+        $propIds = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+    }
+
+    $totalAdded   = 0;
+    $totalSkipped = 0;
+    $grandTotal   = '0.00';
+    $perProperty  = [];
+
+    foreach ($propIds as $pid) {
+        $r = apply_late_fees_for_property($pdo, (int)$pid);
+        $totalAdded   += $r['added'];
+        $totalSkipped += $r['skipped'];
+        $grandTotal    = bcadd($grandTotal, $r['fee_total'], 2);
+        if ($r['added'] > 0) {
+            $perProperty[] = $r;
+        }
+    }
+
+    log_action(
+        $pdo, $user_id, 'APPLY_LATE_FEES',
+        "Applied {$totalAdded} late fee row(s) totalling PHP {$grandTotal} across " . count($propIds) . " properties."
+    );
+
+    return [
+        'status'  => 'success',
+        'message' => "Applied {$totalAdded} late fee(s) totalling PHP {$grandTotal}.",
+        'data'    => [
+            'added'         => $totalAdded,
+            'skipped'       => $totalSkipped,
+            'fee_total'     => $grandTotal,
+            'property_count'=> count($propIds),
+            'per_property'  => $perProperty,
+        ],
+    ];
+}
+
+/**
+ * Backfill all missing monthly arrears for a single property from its
+ * buyers_acceptance_date up to (and including) the current billing period.
+ *
+ * Called automatically after a homeowner is registered via the wizard so
+ * arrears appear immediately without a manual "Generate Arrears" step.
+ *
+ * @return array{status: string, message: string, data: array}
+ */
+function handle_backfill_arrears_for_property(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if ($err = require_superadmin($role)) {
+        return $err;
+    }
+
+    $propertyId = (int)($data['property_id'] ?? 0);
+    if ($propertyId <= 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'property_id is required.'];
+    }
+
+    $result = backfill_arrears_for_property($pdo, $propertyId, $user_id);
+    return $result;
+}
+
+/**
+ * Internal helper: backfill arrears for one property.  Idempotent — already
+ * existing rows are skipped.  Safe to call from anywhere (no auth check).
+ *
+ * @return array{status: string, message: string, data: array{generated:int, skipped:int}}
+ */
+function backfill_arrears_for_property(PDO $pdo, int $propertyId, int $user_id = 0): array
+{
+    // Load property
+    $propStmt = $pdo->prepare(
+        "SELECT lot_area, buyers_acceptance_date, consolidated_with_id FROM properties WHERE id = ?"
+    );
+    $propStmt->execute([$propertyId]);
+    $prop = $propStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$prop) {
+        return ['status' => 'error', 'message' => 'Property not found.', 'data' => ['generated' => 0, 'skipped' => 0]];
+    }
+
+    // Skip consolidated secondary lots
+    if (!empty($prop['consolidated_with_id']) && (int)$prop['consolidated_with_id'] > 0) {
+        return ['status' => 'success', 'message' => 'Skipped: consolidated secondary lot.', 'data' => ['generated' => 0, 'skipped' => 0]];
+    }
+
+    $bad = $prop['buyers_acceptance_date'] ?? '';
+    if (empty($bad) || $bad === '0000-00-00') {
+        return ['status' => 'success', 'message' => 'No acceptance date — nothing to backfill.', 'data' => ['generated' => 0, 'skipped' => 0]];
+    }
+
+    try {
+        $duesProduct = get_active_dues_product($pdo);
+    } catch (\RuntimeException $e) {
+        return ['status' => 'error', 'message' => 'Billing rate is not configured.', 'data' => ['generated' => 0, 'skipped' => 0]];
+    }
+    $pricingType = $duesProduct['pricing_type'];
+    $unitAmount  = $duesProduct['unit_amount'];
+    $isFlat      = ($pricingType === 'fixed');
+
+    if (!$isFlat && (float)($prop['lot_area'] ?? 0) <= 0) {
+        return ['status' => 'success', 'message' => 'Skipped: per-sqm pricing but lot_area is 0.', 'data' => ['generated' => 0, 'skipped' => 0]];
+    }
+
+    // Determine the range: start = MAX(acceptance month, hoa billing start), end = current billing period
+    $defaults  = get_default_billing_period($pdo);
+    $endMonth  = (int)$defaults['month'];
+    $endYear   = (int)$defaults['year'];
+
+    [$badYear, $badMonth] = array_map('intval', explode('-', substr($bad, 0, 7)));
+
+    // Never generate arrears before the HOA's own billing start date.
+    $policy        = get_billing_policy_settings($pdo);
+    $hoaStartMonth = (int)$policy['hoa_start_month'];
+    $hoaStartYear  = (int)$policy['hoa_start_year'];
+
+    if ($badYear < $hoaStartYear || ($badYear === $hoaStartYear && $badMonth < $hoaStartMonth)) {
+        $curMonth = $hoaStartMonth;
+        $curYear  = $hoaStartYear;
+    } else {
+        $curMonth = $badMonth;
+        $curYear  = $badYear;
+    }
+
+    $chkStmt = $pdo->prepare("SELECT COUNT(*) FROM arrears WHERE property_id = ? AND month = ? AND year = ?");
+    $insStmt = $pdo->prepare("INSERT INTO arrears (property_id, month, year, amount, status) VALUES (?, ?, ?, ?, 'unpaid')");
+
+    $generated = 0;
+    $skipped   = 0;
+    $amount    = calculate_dues_amount($pricingType, $unitAmount, (string)($prop['lot_area'] ?? '0'));
+
+    while ($curYear < $endYear || ($curYear === $endYear && $curMonth <= $endMonth)) {
+        $chkStmt->execute([$propertyId, $curMonth, $curYear]);
+        if ((int)$chkStmt->fetchColumn() > 0) {
+            $skipped++;
+        } else {
+            $insStmt->execute([$propertyId, $curMonth, $curYear, $amount]);
+            $generated++;
+        }
+        $curMonth++;
+        if ($curMonth > 12) {
+            $curMonth = 1;
+            $curYear++;
+        }
+    }
+
+    if ($generated > 0 && $user_id > 0) {
+        log_action(
+            $pdo, $user_id, 'BACKFILL_ARREARS',
+            "Backfilled arrears for property {$propertyId}: {$generated} generated, {$skipped} skipped."
+        );
+        gsheets_queue_sync($pdo, $user_id, 'arrears', null, 'bulk');
+    }
+
+    // Apply any applicable late fees on the newly created arrears
+    if ($generated > 0) {
+        apply_late_fees_for_property($pdo, $propertyId);
+    }
+
+    $msg = $generated > 0
+        ? "Backfilled {$generated} month(s) of arrears."
+        : "All arrears already up to date ({$skipped} month(s) already existed).";
+
+    return [
+        'status'  => 'success',
+        'message' => $msg,
+        'data'    => ['generated' => $generated, 'skipped' => $skipped],
     ];
 }

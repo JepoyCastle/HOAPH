@@ -22,7 +22,25 @@ function handle_get_inventory(PDO $pdo, array $data, int $user_id, string $role,
          FROM inventory i
          ORDER BY i.equipment_name"
     );
-    return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
+    $items = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    // mod_inventory_low_stock_threshold — annotate each row with a server-
+    // computed `is_low_stock` flag so the UI can highlight items below the
+    // configured threshold without each client re-implementing the rule.
+    $threshold = max(1, (int)(get_setting($pdo, 'mod_inventory_low_stock_threshold') ?: 5));
+    foreach ($items as &$row) {
+        $available = max(0, (int)($row['quantity'] ?? 0) - (int)($row['rented_out'] ?? 0));
+        $row['available_quantity'] = $available;
+        $row['is_low_stock']       = ($available > 0 && $available <= $threshold) ? 1 : 0;
+        $row['is_out_of_stock']    = ($available === 0) ? 1 : 0;
+    }
+    unset($row);
+
+    return [
+        'status'              => 'success',
+        'data'                => $items,
+        'low_stock_threshold' => $threshold,
+    ];
 }
 
 /**

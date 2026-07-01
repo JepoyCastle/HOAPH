@@ -246,6 +246,16 @@ function handle_reverse_journal_entry(PDO $pdo, array $data, int $user_id, strin
     }
 
     log_action($pdo, $user_id, 'JOURNAL_REVERSE', "Reversed journal entry ID: {$id} → reversing JE: {$rev_id}");
+
+    if (class_exists('EventBus')) {
+        EventBus::emit($pdo, 'journal_entry.reversed', [
+            'original_je_id' => $id,
+            'reversal_je_id' => $rev_id,
+        ], 'journal_entries', 'reverse_journal_entry', $user_id);
+        try { EventBus::dispatch_pending($pdo); }
+        catch (\Throwable $e) { error_log('[EventBus] reverse_journal_entry: ' . $e->getMessage()); }
+    }
+
     return ['status' => 'success', 'message' => 'Journal entry reversed.', 'reversal_id' => $rev_id];
 }
 

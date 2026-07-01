@@ -10,7 +10,7 @@ declare(strict_types=1);
 
 // ── PHPMailer bootstrap ───────────────────────────────────────────────────────
 if (!class_exists('PHPMailer\PHPMailer\PHPMailer')) {
-    $pm = '/var/www/hoaph-demo/PHPMailer/';
+    $pm = '/var/www/hoaph-app/PHPMailer/';
     require_once $pm . 'Exception.php';
     require_once $pm . 'PHPMailer.php';
     require_once $pm . 'SMTP.php';

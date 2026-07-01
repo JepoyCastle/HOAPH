@@ -18,12 +18,14 @@ declare(strict_types=1);
  *
  * @return array{status: string, message: string}|null  Error array or null if allowed
  */
-function require_superadmin(string $role): ?array {
-    if ($role !== 'superadmin') {
-        http_response_code(403);
-        return ['status' => 'error', 'message' => 'Only superadmin can perform this action.'];
+if (!function_exists('require_superadmin')) {
+    function require_superadmin(string $role): ?array {
+        if ($role !== 'superadmin') {
+            http_response_code(403);
+            return ['status' => 'error', 'message' => 'Only superadmin can perform this action.'];
+        }
+        return null;
     }
-    return null;
 }
 
 /**
@@ -34,12 +36,14 @@ function require_superadmin(string $role): ?array {
  * @param list<string> $allowed
  * @return array{status: string, message: string}|null
  */
-function require_role(string $role, array $allowed): ?array {
-    if (!in_array($role, $allowed, true)) {
-        http_response_code(403);
-        return ['status' => 'error', 'message' => 'Insufficient permissions.'];
+if (!function_exists('require_role')) {
+    function require_role(string $role, array $allowed): ?array {
+        if (!in_array($role, $allowed, true)) {
+            http_response_code(403);
+            return ['status' => 'error', 'message' => 'Insufficient permissions.'];
+        }
+        return null;
     }
-    return null;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -56,20 +60,22 @@ function require_role(string $role, array $allowed): ?array {
  *
  * @return array<string, mixed>|null  Row or null if not found
  */
-function fetch_property_row(PDO $pdo, int $property_id): ?array {
-    if ($property_id <= 0) {
-        return null;
+if (!function_exists('fetch_property_row')) {
+    function fetch_property_row(PDO $pdo, int $property_id): ?array {
+        if ($property_id <= 0) {
+            return null;
+        }
+        $stmt = $pdo->prepare(
+            "SELECT p.*, o.first_name AS owner_first_name, o.last_name AS owner_last_name,
+                    o.email AS owner_email, o.phone AS owner_phone
+             FROM properties p
+             LEFT JOIN owners o ON p.owner_id = o.id
+             WHERE p.id = ?"
+        );
+        $stmt->execute([$property_id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
     }
-    $stmt = $pdo->prepare(
-        "SELECT p.*, o.first_name AS owner_first_name, o.last_name AS owner_last_name,
-                o.email AS owner_email, o.phone AS owner_phone
-         FROM properties p
-         LEFT JOIN owners o ON p.owner_id = o.id
-         WHERE p.id = ?"
-    );
-    $stmt->execute([$property_id]);
-    $row = $stmt->fetch(PDO::FETCH_ASSOC);
-    return $row ?: null;
 }
 
 /**
@@ -77,18 +83,22 @@ function fetch_property_row(PDO $pdo, int $property_id): ?array {
  *
  * @return int|null  Property ID or null if not found
  */
-function resolve_property_id(PDO $pdo, int $block, int $lot): ?int {
-    $stmt = $pdo->prepare("SELECT id FROM properties WHERE block = ? AND lot = ? LIMIT 1");
-    $stmt->execute([$block, $lot]);
-    $id = $stmt->fetchColumn();
-    return $id !== false ? (int)$id : null;
+if (!function_exists('resolve_property_id')) {
+    function resolve_property_id(PDO $pdo, int $block, int $lot): ?int {
+        $stmt = $pdo->prepare("SELECT id FROM properties WHERE block = ? AND lot = ? LIMIT 1");
+        $stmt->execute([$block, $lot]);
+        $id = $stmt->fetchColumn();
+        return $id !== false ? (int)$id : null;
+    }
 }
 
 /**
  * Format a block/lot pair as a human-readable label.
  */
-function format_block_lot(int|string $block, int|string $lot): string {
-    return "Blk {$block} Lot {$lot}";
+if (!function_exists('format_block_lot')) {
+    function format_block_lot(int|string $block, int|string $lot): string {
+        return "Blk {$block} Lot {$lot}";
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -109,13 +119,14 @@ function format_block_lot(int|string $block, int|string $lot): string {
  * @param int|null      $max_bytes     Max file size in bytes (null = no limit)
  * @return array{status: string, path?: string, filename?: string, original?: string, message?: string}
  */
-function validate_and_upload_file(
-    string $field_name,
-    array $allowed_mimes,
-    string $dest_subdir,
-    string $prefix = '',
-    ?int $max_bytes = null
-): array {
+if (!function_exists('validate_and_upload_file')) {
+    function validate_and_upload_file(
+        string $field_name,
+        array $allowed_mimes,
+        string $dest_subdir,
+        string $prefix = '',
+        ?int $max_bytes = null
+    ): array {
     if (!isset($_FILES[$field_name]) || $_FILES[$field_name]['error'] !== UPLOAD_ERR_OK) {
         $code = $_FILES[$field_name]['error'] ?? UPLOAD_ERR_NO_FILE;
         $msg = match ($code) {
@@ -170,16 +181,17 @@ function validate_and_upload_file(
         'filename' => $safeFilename,
         'original' => $originalFilename,
     ];
+    }
+} // end validate_and_upload_file
+
+if (!function_exists('allowed_image_mimes')) {
+    function allowed_image_mimes(): array {
+        return ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+    }
 }
 
-/**
- * Common MIME lists for reuse.
- */
-function allowed_image_mimes(): array {
-    return ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-}
-
-function allowed_document_mimes(): array {
+if (!function_exists('allowed_document_mimes')) {
+    function allowed_document_mimes(): array {
     return [
         'application/pdf',
         'application/msword',
@@ -191,14 +203,11 @@ function allowed_document_mimes(): array {
         'image/jpeg',
         'image/png',
     ];
-}
+    }
+} // end allowed_document_mimes
 
-/**
- * Delete a file by its relative path (e.g. 'uploads/violations/photo.jpg').
- *
- * Returns true if deleted, false if file didn't exist or couldn't be deleted.
- */
-function delete_uploaded_file(string $relative_path): bool {
+if (!function_exists('delete_uploaded_file')) {
+    function delete_uploaded_file(string $relative_path): bool {
     if (empty($relative_path)) {
         return false;
     }
@@ -214,7 +223,8 @@ function delete_uploaded_file(string $relative_path): bool {
         return @unlink($fullPath);
     }
     return false;
-}
+    }
+} // end delete_uploaded_file
 
 // ═══════════════════════════════════════════════════════════════════════════
 // BULK OPERATIONS
@@ -230,37 +240,39 @@ function delete_uploaded_file(string $relative_path): bool {
  * @param list<string>  $allowed_fields Whitelist of allowed column names
  * @return array{status: string, message: string, count?: int}
  */
-function bulk_update_by_ids(
-    PDO $pdo,
-    string $table,
-    array $ids,
-    string $field,
-    mixed $value,
-    array $allowed_fields
-): array {
-    if (empty($ids)) {
-        http_response_code(400);
-        return ['status' => 'error', 'message' => 'No IDs provided for bulk update.'];
-    }
-    if (!in_array($field, $allowed_fields, true)) {
-        http_response_code(400);
-        return ['status' => 'error', 'message' => "Field '{$field}' is not allowed for bulk update."];
-    }
-    // Validate table name to prevent injection (only alphanumeric + underscores)
-    if (!preg_match('/^[a-z_]+$/i', $table)) {
-        http_response_code(400);
-        return ['status' => 'error', 'message' => 'Invalid table name.'];
-    }
+if (!function_exists('bulk_update_by_ids')) {
+    function bulk_update_by_ids(
+        PDO $pdo,
+        string $table,
+        array $ids,
+        string $field,
+        mixed $value,
+        array $allowed_fields
+    ): array {
+        if (empty($ids)) {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => 'No IDs provided for bulk update.'];
+        }
+        if (!in_array($field, $allowed_fields, true)) {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => "Field '{$field}' is not allowed for bulk update."];
+        }
+        // Validate table name to prevent injection (only alphanumeric + underscores)
+        if (!preg_match('/^[a-z_]+$/i', $table)) {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => 'Invalid table name.'];
+        }
 
-    $intIds       = array_map('intval', $ids);
-    $placeholders = implode(',', array_fill(0, count($intIds), '?'));
-    $sql          = "UPDATE `{$table}` SET `{$field}` = ? WHERE id IN ({$placeholders})";
+        $intIds       = array_map('intval', $ids);
+        $placeholders = implode(',', array_fill(0, count($intIds), '?'));
+        $sql          = "UPDATE `{$table}` SET `{$field}` = ? WHERE id IN ({$placeholders})";
 
-    $pdo->prepare($sql)->execute(array_merge([$value], $intIds));
+        $pdo->prepare($sql)->execute(array_merge([$value], $intIds));
 
-    $count = count($intIds);
-    return ['status' => 'success', 'message' => "{$count} record(s) updated.", 'count' => $count];
-}
+        $count = count($intIds);
+        return ['status' => 'success', 'message' => "{$count} record(s) updated.", 'count' => $count];
+    }
+} // end bulk_update_by_ids
 
 // ═══════════════════════════════════════════════════════════════════════════
 // POST-PAYMENT AUTOMATION
@@ -272,13 +284,54 @@ function bulk_update_by_ids(
  * Recalculates arrear statuses and syncs if needed.
  * Called after payment create/update/delete operations.
  */
-function run_post_payment_automation(PDO $pdo, int $property_id, int $user_id, string $trigger): void {
-    try {
-        // Sync arrear statuses based on current balance
-        if (function_exists('sync_arrear_statuses')) {
-            sync_arrear_statuses($pdo, $property_id);
+if (!function_exists('run_post_payment_automation')) {
+    function run_post_payment_automation(PDO $pdo, int $property_id, int $user_id, string $trigger): void {
+        try {
+            // Sync arrear statuses based on current balance
+            if (function_exists('sync_arrear_statuses')) {
+                sync_arrear_statuses($pdo, $property_id);
+            }
+        } catch (\Throwable $e) {
+            error_log("post_payment_automation ({$trigger}) failed for property {$property_id}: " . $e->getMessage());
         }
+    }
+}
+
+/**
+ * Record a voided/skipped OR or AR number in the BIR audit trail (L5 fix).
+ *
+ * Silently no-ops if the voided_or_numbers table doesn't exist yet (pre-migration).
+ *
+ * @param string $or_number  The OR/AR number being voided (e.g. "OR-2026-00123").
+ * @param int    $payment_id Original payments.id.
+ * @param int    $voided_by  User ID performing the void/delete.
+ * @param string $reason     Short reason code ('payment_deleted', 'payment_voided', etc.).
+ */
+function log_voided_or_number(
+    PDO $pdo,
+    string $or_number,
+    int $payment_id,
+    int $voided_by,
+    string $reason = 'payment_deleted'
+): void {
+    if (empty($or_number)) {
+        return;
+    }
+
+    // Derive prefix: everything before the first digit run (e.g. "OR-2026-00123" → "OR").
+    $prefix = preg_replace('/[\d\-]+$/', '', $or_number);
+    $prefix = trim($prefix, '- ');
+    if ($prefix === '') {
+        $prefix = str_contains(strtoupper($or_number), 'AR') ? 'AR' : 'OR';
+    }
+
+    try {
+        $pdo->prepare(
+            "INSERT INTO voided_or_numbers (prefix, or_number, reason, payment_id, voided_by)
+             VALUES (?, ?, ?, ?, ?)"
+        )->execute([substr($prefix, 0, 20), substr($or_number, 0, 50), substr($reason, 0, 100), $payment_id, $voided_by]);
     } catch (\Throwable $e) {
-        error_log("post_payment_automation ({$trigger}) failed for property {$property_id}: " . $e->getMessage());
+        // Table may not exist on older tenants; never block the delete.
+        error_log('[log_voided_or_number] ' . $e->getMessage());
     }
 }

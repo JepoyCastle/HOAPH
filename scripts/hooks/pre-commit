@@ -1,0 +1,56 @@
+#!/bin/sh
+# ─────────────────────────────────────────────────────────────────────────────
+# HOA System — secret-scanning pre-commit hook (Phase 0)
+#
+# Blocks commits that introduce credentials. Enable once per clone with:
+#     git config core.hooksPath scripts/hooks
+#
+# Uses gitleaks if installed; always runs a built-in fallback pattern scan so it
+# works with zero external dependencies.
+# ─────────────────────────────────────────────────────────────────────────────
+set -eu
+
+fail() {
+    echo ""
+    echo "  ✖ COMMIT BLOCKED — possible secret detected."
+    echo "  $1"
+    echo ""
+    echo "  If this is a false positive, review carefully, then bypass with:"
+    echo "      git commit --no-verify"
+    echo ""
+    exit 1
+}
+
+# Only look at what is actually staged.
+staged=$(git diff --cached --name-only --diff-filter=ACM)
+[ -z "$staged" ] && exit 0
+
+# 1) gitleaks (preferred) if available on PATH.
+if command -v gitleaks >/dev/null 2>&1; then
+    if ! gitleaks protect --staged --redact --no-banner; then
+        fail "gitleaks flagged staged changes."
+    fi
+fi
+
+# 2) Built-in fallback: scan ADDED lines only (avoids flagging pre-existing code).
+#    POSIX grep -E (grep -P is unavailable under non-UTF-8 locales).
+added=$(git diff --cached -U0 | grep '^+' | grep -v '^+++' || true)
+Q=$(printf '\047\042')   # the two quote characters:  '  and  "
+
+# 2a) High-entropy keys/tokens — effectively zero false positives in code.
+if printf '%s' "$added" | grep -Eiq 'sk_(live|test)_[A-Za-z0-9]{12,}|whsk_[A-Za-z0-9]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
+    fail "A payment key / webhook secret / private key appears in staged changes."
+fi
+
+# 2b) A sensitive config key assigned a QUOTED LITERAL value (>=6 chars).
+#     Flags a real inline credential; ignores empty values, variable refs, and field lookups.
+if printf '%s' "$added" | grep -Eiq "(smtp_pass|smtp_password|db_pass|db_password|api_key|apikey|secret_key|app_password)[$Q]?[[:space:]]*(=>|=|:)[[:space:]]*[$Q][^$Q\$[:space:]]{6,}"; then
+    fail "A credential appears assigned to a literal value in staged changes."
+fi
+
+# 3) Refuse to (re)commit known secret-bearing / ops paths.
+if printf '%s\n' "$staged" | grep -Eq '^temp/|(^|/)config_backup\.php$|(^|/)saas_config\.php$'; then
+    fail "Refusing to commit files under temp/ or a *config_backup/saas_config file."
+fi
+
+exit 0

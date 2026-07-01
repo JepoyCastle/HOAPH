@@ -1,0 +1,2 @@
+# Phase 0 containment — schema/migration files must never be reachable over HTTP.
+Require all denied

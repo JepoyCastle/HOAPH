@@ -11,4 +11,12 @@ declare(strict_types=1);
 require_once __DIR__ . '/php/tenant_resolver.php';
 
 // Tenant is valid (or we're on the main site). Serve the app shell.
-readfile(__DIR__ . '/index.html');
+// Inject a deterministic cache-bust token derived from the mtime of
+// `js/app.js` so every deploy invalidates the SPA bundle automatically
+// without needing a manual version bump in index.html.
+$html = (string)file_get_contents(__DIR__ . '/index.html');
+$appJsPath = __DIR__ . '/js/app.js';
+$appJsVer  = is_file($appJsPath) ? (string)filemtime($appJsPath) : (string)time();
+$html = str_replace('__APP_JS_VER__', $appJsVer, $html);
+header('Content-Type: text/html; charset=UTF-8');
+echo $html;

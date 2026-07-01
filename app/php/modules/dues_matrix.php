@@ -77,6 +77,22 @@ function handle_get_dues_matrix(PDO $pdo, array $data, int $user_id, string $rol
         $pay_by_prop[$p['property_id']][] = $p;
     }
 
+    // L3 fix: bulk-fetch active discount credits per property
+    $disc_by_prop = [];
+    try {
+        $disc_stmt = $pdo->prepare(
+            "SELECT property_id, discount_amount, status
+             FROM discount_applications
+             WHERE property_id IN ({$placeholders}) AND status != 'reversed'"
+        );
+        $disc_stmt->execute($prop_ids);
+        foreach ($disc_stmt->fetchAll(\PDO::FETCH_ASSOC) as $d) {
+            $disc_by_prop[$d['property_id']][] = $d;
+        }
+    } catch (\Throwable $e) {
+        error_log('[dues_matrix] discount_applications fetch failed: ' . $e->getMessage());
+    }
+
     // Build matrix
     $summary_totals = ['charged' => 0.0, 'paid' => 0.0, 'outstanding' => 0.0];
     $month_summary = [];
@@ -90,11 +106,12 @@ function handle_get_dues_matrix(PDO $pdo, array $data, int $user_id, string $rol
     $matrix = [];
     foreach ($properties as $prop) {
         $pid = (int)$prop['id'];
-        $prop_arrears  = $full_arr_by_prop[$pid] ?? [];
-        $prop_payments = $pay_by_prop[$pid] ?? [];
+        $prop_arrears   = $full_arr_by_prop[$pid] ?? [];
+        $prop_payments  = $pay_by_prop[$pid] ?? [];
+        $prop_discounts = $disc_by_prop[$pid] ?? [];
 
-        // Build FIFO ledger
-        $ledger_result = build_arrears_ledger($prop_arrears, $prop_payments);
+        // Build FIFO ledger (L3: discounts passed as credits)
+        $ledger_result = build_arrears_ledger($prop_arrears, $prop_payments, $prop_discounts);
 
         // Index ledger rows by year-month
         $ledger_idx = [];

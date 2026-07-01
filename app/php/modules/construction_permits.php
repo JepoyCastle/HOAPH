@@ -47,14 +47,100 @@ function generate_permit_number(PDO $pdo): string
     return sprintf("CP-%s-%04d", $year, $next);
 }
 
+function cp_legacy_status_map(): array
+{
+    return [
+        'submitted' => 'awaiting_docs',
+        'under_review' => 'awaiting_docs',
+        'approved' => 'awaiting_payment',
+        'paid' => 'active',
+        'in_construction' => 'active',
+        'inspection' => 'completed',
+    ];
+}
+
+function cp_normalize_status(?string $status): string
+{
+    $status_key = strtolower(trim((string)$status));
+    $legacy_map = cp_legacy_status_map();
+
+    return $legacy_map[$status_key] ?? $status_key;
+}
+
+function cp_expand_status_filter(string $status): array
+{
+    $normalized_status = cp_normalize_status($status);
+    if ($normalized_status === '') {
+        return [];
+    }
+
+    $statuses = [$normalized_status];
+    foreach (cp_legacy_status_map() as $legacy_status => $current_status) {
+        if ($current_status === $normalized_status) {
+            $statuses[] = $legacy_status;
+        }
+    }
+
+    return array_values(array_unique($statuses));
+}
+
+function cp_apply_normalized_status(array $permit): array
+{
+    $raw_status = (string)($permit['status'] ?? '');
+    $permit['raw_status'] = $raw_status;
+    $permit['status'] = cp_normalize_status($raw_status);
+
+    return $permit;
+}
+
+function cp_get_workflow_step(PDO $pdo, string $status): ?array
+{
+    $step_key = cp_normalize_status($status);
+    if ($step_key === '') {
+        return null;
+    }
+
+    $stmt = $pdo->prepare(
+        "SELECT step_key, label, allowed_next_steps, is_terminal, is_enabled
+         FROM permit_workflow_steps WHERE step_key = ? LIMIT 1"
+    );
+    $stmt->execute([$step_key]);
+    $step = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    return $step ?: null;
+}
+
+function cp_is_non_terminal_status(PDO $pdo, string $status): bool
+{
+    $step = cp_get_workflow_step($pdo, $status);
+
+    if ($step === null) {
+        return true;
+    }
+
+    return !(bool)$step['is_terminal'];
+}
+
+function cp_reserved_status_update_targets(): array
+{
+    return [
+        'draft',
+        'pre_clearance',
+        'awaiting_docs',
+        'technical_review',
+        'revision_requested',
+        'awaiting_payment',
+        'final_approval',
+        'active',
+        'completed',
+        'bond_released',
+        'rejected',
+    ];
+}
+
 function validate_permit_transition(PDO $pdo, string $current_status, string $new_status): array
 {
-    $stmt = $pdo->prepare(
-        "SELECT step_key, allowed_next_steps, is_terminal, is_enabled
-         FROM permit_workflow_steps WHERE step_key = ? AND is_enabled = 1"
-    );
-    $stmt->execute([$current_status]);
-    $current = $stmt->fetch(PDO::FETCH_ASSOC);
+    $current = cp_get_workflow_step($pdo, $current_status);
     if (!$current) {
         return ['valid' => false, 'error' => 'Current status not found in workflow'];
     }
@@ -62,14 +148,7 @@ function validate_permit_transition(PDO $pdo, string $current_status, string $ne
         return ['valid' => false, 'error' => 'Cannot transition from a terminal status'];
     }
 
-    $allowed = json_decode($current['allowed_next_steps'] ?? '[]', true);
-    if (!empty($allowed) && !in_array($new_status, $allowed, true)) {
-        return ['valid' => false, 'error' => "Cannot move from '{$current_status}' to '{$new_status}'"];
-    }
-
-    $stmt2 = $pdo->prepare("SELECT step_key, is_enabled FROM permit_workflow_steps WHERE step_key = ?");
-    $stmt2->execute([$new_status]);
-    $target = $stmt2->fetch(PDO::FETCH_ASSOC);
+    $target = cp_get_workflow_step($pdo, $new_status);
     if (!$target) {
         return ['valid' => false, 'error' => 'Target status does not exist'];
     }
@@ -77,11 +156,25 @@ function validate_permit_transition(PDO $pdo, string $current_status, string $ne
         return ['valid' => false, 'error' => 'Target step is currently disabled'];
     }
 
+    if ($new_status === 'cancelled') {
+        return ['valid' => true];
+    }
+
+    $allowed = json_decode($current['allowed_next_steps'] ?? '[]', true);
+    if (!empty($allowed) && !in_array($new_status, $allowed, true)) {
+        return ['valid' => false, 'error' => "Cannot move from '{$current['step_key']}' to '{$new_status}'"];
+    }
+
     return ['valid' => true];
 }
 
-function add_system_comment(PDO $pdo, int $permit_id, string $message, ?int $user_id = null, string $user_name = 'System'): void
-{
+function add_system_comment(
+    PDO $pdo,
+    int $permit_id,
+    string $message,
+    ?int $user_id = null,
+    string $user_name = 'System'
+): void {
     $stmt = $pdo->prepare(
         "INSERT INTO construction_comments
          (permit_id, author_type, author_id, author_name, comment, is_system)
@@ -99,9 +192,12 @@ function get_username(PDO $pdo, int $user_id): string
 
 // ── Permits CRUD ─────────────────────────────────────────────────────────────
 
+/**
+ * @return array{status: string, data: list<array<string, mixed>>, counts: array<string, int>}
+ */
 function handle_get_construction_permits(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
-    $status      = $_GET['status'] ?? '';
+    $status      = trim((string)($_GET['status'] ?? ''));
     $bond_type   = $_GET['bond_type'] ?? '';
     $search      = trim($_GET['search'] ?? '');
     $property_id = $_GET['property_id'] ?? '';
@@ -110,19 +206,27 @@ function handle_get_construction_permits(PDO $pdo, array $data, int $user_id, st
                    CONCAT('Blk ', p.block, ' Lot ', p.lot) AS property_label,
                    u_assigned.username AS assigned_to_name,
                    u_approved.username AS approved_by_name,
-                   bt.display_name AS bond_type_name, bt.total_amount AS bond_type_amount
+                   ps.name AS bond_type_name, ps.unit_amount AS bond_type_amount
             FROM construction_permits cp
             LEFT JOIN properties p ON cp.property_id = p.id
             LEFT JOIN users u_assigned ON cp.assigned_to = u_assigned.id
             LEFT JOIN users u_approved ON cp.approved_by = u_approved.id
-            LEFT JOIN bond_types bt
-                ON cp.bond_type_code COLLATE utf8mb4_unicode_ci = bt.code COLLATE utf8mb4_unicode_ci
+            LEFT JOIN products_services ps
+                ON CONCAT('BOND_', UPPER(cp.bond_type_code)) COLLATE utf8mb4_unicode_ci
+                    = ps.code COLLATE utf8mb4_unicode_ci
             WHERE 1=1";
     $params = [];
 
     if ($status) {
-        $sql .= " AND cp.status = ?";
-        $params[] = $status;
+        $status_filters = cp_expand_status_filter($status);
+        if (count($status_filters) === 1) {
+            $sql .= " AND cp.status = ?";
+            $params[] = $status_filters[0];
+        } elseif (!empty($status_filters)) {
+            $placeholders = implode(', ', array_fill(0, count($status_filters), '?'));
+            $sql .= " AND cp.status IN ({$placeholders})";
+            array_push($params, ...$status_filters);
+        }
     }
     if ($bond_type) {
         $sql .= " AND cp.bond_type_code = ?";
@@ -144,17 +248,24 @@ function handle_get_construction_permits(PDO $pdo, array $data, int $user_id, st
 
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
-    $permits = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    $permits = [];
+    while ($permit = $stmt->fetch(PDO::FETCH_ASSOC)) {
+        $permits[] = cp_apply_normalized_status($permit);
+    }
 
-    $counts_stmt = $pdo->query("SELECT status, COUNT(*) AS cnt FROM construction_permits GROUP BY status");
+    $counts_stmt = $pdo->query("SELECT status FROM construction_permits");
     $counts = [];
     while ($row = $counts_stmt->fetch(PDO::FETCH_ASSOC)) {
-        $counts[$row['status']] = (int)$row['cnt'];
+        $normalized_status = cp_normalize_status((string)$row['status']);
+        $counts[$normalized_status] = ($counts[$normalized_status] ?? 0) + 1;
     }
 
     return ['status' => 'success', 'data' => $permits, 'counts' => $counts];
 }
 
+/**
+ * @return array{status: string, data?: array<string, mixed>, message?: string}
+ */
 function handle_get_construction_permit(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
     $id = (int)($_GET['id'] ?? 0);
@@ -170,16 +281,20 @@ function handle_get_construction_permit(PDO $pdo, array $data, int $user_id, str
                 u_approved.username AS approved_by_name,
                 u_inspected.username AS inspected_by_name,
                 u_created.username AS created_by_name,
-                bt.display_name AS bond_type_name, bt.total_amount AS bond_type_amount,
-                bt.non_refundable_amount
+                ps.name AS bond_type_name, ps.unit_amount AS bond_type_amount,
+                COALESCE(ps_nr.unit_amount, 0.00) AS non_refundable_amount
          FROM construction_permits cp
          LEFT JOIN properties p ON cp.property_id = p.id
          LEFT JOIN users u_assigned ON cp.assigned_to = u_assigned.id
          LEFT JOIN users u_approved ON cp.approved_by = u_approved.id
          LEFT JOIN users u_inspected ON cp.inspected_by = u_inspected.id
          LEFT JOIN users u_created ON cp.created_by = u_created.id
-         LEFT JOIN bond_types bt
-             ON cp.bond_type_code COLLATE utf8mb4_unicode_ci = bt.code COLLATE utf8mb4_unicode_ci
+         LEFT JOIN products_services ps
+             ON CONCAT('BOND_', UPPER(cp.bond_type_code)) COLLATE utf8mb4_unicode_ci
+                 = ps.code COLLATE utf8mb4_unicode_ci
+         LEFT JOIN products_services ps_nr
+             ON CONCAT('BOND_NR_', UPPER(cp.bond_type_code)) COLLATE utf8mb4_unicode_ci
+                 = ps_nr.code COLLATE utf8mb4_unicode_ci
          WHERE cp.id = ?"
     );
     $stmt->execute([$id]);
@@ -188,6 +303,8 @@ function handle_get_construction_permit(PDO $pdo, array $data, int $user_id, str
         http_response_code(404);
         return ['status' => 'error', 'message' => 'Permit not found'];
     }
+
+    $permit = cp_apply_normalized_status($permit);
 
     $doc_stmt = $pdo->prepare("SELECT * FROM construction_documents WHERE permit_id = ? ORDER BY created_at ASC");
     $doc_stmt->execute([$id]);
@@ -201,12 +318,55 @@ function handle_get_construction_permit(PDO $pdo, array $data, int $user_id, str
     $wrk_stmt->execute([$id]);
     $permit['workers'] = $wrk_stmt->fetchAll(PDO::FETCH_ASSOC);
 
+    // Stage clearances
+    $clr_stmt = $pdo->prepare(
+        "SELECT psc.*, u.username AS cleared_by_name
+         FROM permit_stage_clearances psc
+         LEFT JOIN users u ON psc.cleared_by = u.id
+         WHERE psc.permit_id = ? ORDER BY psc.cleared_at ASC"
+    );
+    $clr_stmt->execute([$id]);
+    $permit['stage_clearances'] = $clr_stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    // Damage tickets
+    $dmg_stmt = $pdo->prepare(
+        "SELECT pdt.*, u.username AS reported_by_name
+         FROM permit_damage_tickets pdt
+         LEFT JOIN users u ON pdt.reported_by = u.id
+         WHERE pdt.permit_id = ? ORDER BY pdt.created_at ASC"
+    );
+    $dmg_stmt->execute([$id]);
+    $permit['damage_tickets'] = $dmg_stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    // Document requirements for this permit type
+    $req_stmt = $pdo->prepare(
+        "SELECT * FROM permit_document_requirements
+         WHERE is_active = 1 AND FIND_IN_SET(?, required_for) > 0
+         ORDER BY sort_order ASC"
+    );
+    $req_stmt->execute([$permit['permit_type'] ?? 'minor_renovation']);
+    $permit['document_requirements'] = $req_stmt->fetchAll(PDO::FETCH_ASSOC);
+
     $wf_stmt = $pdo->query("SELECT * FROM permit_workflow_steps WHERE is_enabled = 1 ORDER BY sort_order ASC");
     $permit['workflow_steps'] = $wf_stmt->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($permit['workflow_steps'] as &$ws) {
+        $ws['allowed_next_steps'] = json_decode($ws['allowed_next_steps'] ?? '[]', true);
+    }
+    unset($ws);
+
+    // Bond payment status (auto-detect from payments table)
+    $permit['bond_payment_status'] = cp_find_matching_bond_payment(
+        $pdo,
+        (int)$permit['property_id'],
+        $permit['bond_type_code'] ?? ''
+    );
 
     return ['status' => 'success', 'data' => $permit];
 }
 
+/**
+ * @return array{status: string, message: string, id?: int, permit_number?: string}
+ */
 function handle_save_construction_permit(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
     $id                  = !empty($data['id']) ? (int)$data['id'] : 0;
@@ -217,6 +377,13 @@ function handle_save_construction_permit(PDO $pdo, array $data, int $user_id, st
     $contractor_contact  = trim($data['contractor_contact'] ?? '');
     $estimated_start     = $data['estimated_start_date'] ?? null;
     $estimated_end       = $data['estimated_end_date'] ?? null;
+    $permit_type         = trim($data['permit_type'] ?? 'minor_renovation');
+
+    $valid_permit_types = ['minor_renovation', 'major_renovation', 'new_construction'];
+    if (!in_array($permit_type, $valid_permit_types, true)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid permit type'];
+    }
 
     if (!$property_id) {
         http_response_code(400);
@@ -231,63 +398,235 @@ function handle_save_construction_permit(PDO $pdo, array $data, int $user_id, st
         return ['status' => 'error', 'message' => 'Project description is required'];
     }
 
-    $bt = $pdo->prepare("SELECT code, total_amount FROM bond_types WHERE code = ? AND active = 1");
-    $bt->execute([$bond_type_code]);
+    $psCode = 'BOND_' . strtoupper($bond_type_code);
+    $bt = $pdo->prepare(
+        "SELECT code, unit_amount AS total_amount
+         FROM products_services WHERE code = ? AND status = 'active'"
+    );
+    $bt->execute([$psCode]);
     $bond_type = $bt->fetch(PDO::FETCH_ASSOC);
     if (!$bond_type) {
         http_response_code(400);
         return ['status' => 'error', 'message' => 'Invalid bond type'];
     }
 
+    // ── Module-setting enforcement ────────────────────────────────────────────
+    // mod_permits_max_duration_days — server caps end_date - start_date.
+    if ($estimated_start && $estimated_end) {
+        $maxDays = (int)(get_setting($pdo, 'mod_permits_max_duration_days') ?: 180);
+        if ($maxDays > 0) {
+            $startTs = strtotime((string)$estimated_start);
+            $endTs   = strtotime((string)$estimated_end);
+            if ($startTs && $endTs && $endTs >= $startTs) {
+                $diffDays = (int)floor(($endTs - $startTs) / 86400);
+                if ($diffDays > $maxDays) {
+                    http_response_code(400);
+                    return [
+                        'status'  => 'error',
+                        'message' => "Permit duration ({$diffDays} days) exceeds "
+                                   . "the configured maximum of {$maxDays} days.",
+                    ];
+                }
+            }
+        }
+    }
+
+    // mod_permits_require_neighbor_consent — if ON, the permit must have at
+    // least one uploaded document tagged neighbor_consent before it can be
+    // created (we only block on initial create; updates may modify documents
+    // separately).
+    if (!$id && get_setting($pdo, 'mod_permits_require_neighbor_consent') === '1') {
+        // No documents have been attached yet on a brand-new permit, so the
+        // policy can only be enforced when the caller submits a flag asserting
+        // that consent was provided. We require an explicit
+        // `neighbor_consent_attached=1` field from the client; this lets the
+        // UI guard the upload UX and the server still enforce the rule.
+        $consentAcked = (string)($data['neighbor_consent_attached'] ?? '') === '1';
+        if (!$consentAcked) {
+            http_response_code(400);
+            return [
+                'status'  => 'error',
+                'message' => 'This HOA requires neighbor consent. '
+                           . 'Upload signed consent letter(s) and confirm '
+                           . 'before creating the permit.',
+            ];
+        }
+    }
+
     if ($id > 0) {
+        try {
+            $pdo->beginTransaction();
+
+            $existing_stmt = $pdo->prepare(
+                "SELECT id, permit_number, property_id, status
+                 FROM construction_permits
+                 WHERE id = ?
+                 FOR UPDATE"
+            );
+            $existing_stmt->execute([$id]);
+            $existing_permit = $existing_stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$existing_permit) {
+                $pdo->rollBack();
+                http_response_code(404);
+                return ['status' => 'error', 'message' => 'Permit not found'];
+            }
+
+            $property_changed = (int)$existing_permit['property_id'] !== $property_id;
+
+            if ($property_changed) {
+                if (cp_normalize_status((string)$existing_permit['status']) !== 'draft') {
+                    $pdo->rollBack();
+                    http_response_code(409);
+                    return [
+                        'status'  => 'error',
+                        'message' => 'Property cannot be changed once the permit leaves draft.',
+                    ];
+                }
+
+                $property_stmt = $pdo->prepare(
+                    "SELECT id, permit_number, status
+                     FROM construction_permits
+                     WHERE property_id = ? AND id <> ?
+                     FOR UPDATE"
+                );
+                $property_stmt->execute([$property_id, $id]);
+                $target_property_permits = $property_stmt->fetchAll(PDO::FETCH_ASSOC);
+
+                $active_permit = null;
+                foreach ($target_property_permits as $target_property_permit) {
+                    if (cp_is_non_terminal_status($pdo, (string)$target_property_permit['status'])) {
+                        $active_permit = cp_apply_normalized_status($target_property_permit);
+                        break;
+                    }
+                }
+
+                if ($active_permit) {
+                    $pdo->rollBack();
+                    http_response_code(409);
+                    return [
+                        'status'  => 'error',
+                        'message' => "This property already has an active permit"
+                            . " ({$active_permit['permit_number']} — {$active_permit['status']})."
+                            . ' Only one active construction permit per property is allowed.',
+                    ];
+                }
+            }
+
+            $stmt = $pdo->prepare(
+                "UPDATE construction_permits SET
+                 property_id = ?, bond_type_code = ?, project_description = ?,
+                 contractor_name = ?, contractor_contact = ?,
+                 estimated_start_date = ?, estimated_end_date = ?, bond_amount = ?,
+                 permit_type = ?
+                 WHERE id = ?"
+            );
+            $stmt->execute([
+                $property_id, $bond_type_code, $project_description,
+                $contractor_name ?: null, $contractor_contact ?: null,
+                $estimated_start ?: null, $estimated_end ?: null,
+                $bond_type['total_amount'], $permit_type, $id,
+            ]);
+
+            if ($pdo->inTransaction()) {
+                $pdo->commit();
+            }
+
+            log_action($pdo, $user_id, 'PERMIT_UPDATE', "Updated construction permit #{$id}");
+            return ['status' => 'success', 'message' => 'Permit updated.', 'id' => $id];
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            error_log('Error updating construction permit: ' . $e->getMessage());
+            http_response_code(500);
+
+            return ['status' => 'error', 'message' => 'Unable to update permit at this time.'];
+        }
+    }
+
+    $month_start = date('Y-m-01');
+
+    try {
+        $pdo->beginTransaction();
+
+        $existing_stmt = $pdo->prepare(
+            "SELECT id, permit_number, status, created_at
+             FROM construction_permits
+             WHERE property_id = ?
+             FOR UPDATE"
+        );
+        $existing_stmt->execute([$property_id]);
+        $existing_permits = $existing_stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $rate_count = 0;
+        $active_permit = null;
+        foreach ($existing_permits as $existing_permit) {
+            if (($existing_permit['created_at'] ?? '') >= $month_start) {
+                $rate_count++;
+            }
+
+            if ($active_permit === null && cp_is_non_terminal_status($pdo, (string)$existing_permit['status'])) {
+                $active_permit = cp_apply_normalized_status($existing_permit);
+            }
+        }
+
+        if ($rate_count >= 3) {
+            $pdo->rollBack();
+            http_response_code(429);
+            return ['status' => 'error', 'message' => 'Maximum 3 applications per property per month.'];
+        }
+
+        if ($active_permit) {
+            $pdo->rollBack();
+            http_response_code(409);
+            return [
+                'status'  => 'error',
+                'message' => "This property already has an active permit"
+                    . " ({$active_permit['permit_number']} — {$active_permit['status']})."
+                    . ' Only one active construction permit per property is allowed.',
+            ];
+        }
+
+        $permit_number = generate_permit_number($pdo);
         $stmt = $pdo->prepare(
-            "UPDATE construction_permits SET
-             property_id = ?, bond_type_code = ?, project_description = ?,
-             contractor_name = ?, contractor_contact = ?,
-             estimated_start_date = ?, estimated_end_date = ?, bond_amount = ?
-             WHERE id = ?"
+            "INSERT INTO construction_permits
+             (permit_number, property_id, bond_type_code, project_description,
+              contractor_name, contractor_contact, estimated_start_date, estimated_end_date,
+              bond_amount, permit_type, status, created_by, submitted_via)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, 'admin')"
         );
         $stmt->execute([
-            $property_id, $bond_type_code, $project_description,
+            $permit_number, $property_id, $bond_type_code, $project_description,
             $contractor_name ?: null, $contractor_contact ?: null,
             $estimated_start ?: null, $estimated_end ?: null,
-            $bond_type['total_amount'], $id,
+            $bond_type['total_amount'], $permit_type, $user_id,
         ]);
-        log_action($pdo, $user_id, 'PERMIT_UPDATE', "Updated construction permit #{$id}");
-        return ['status' => 'success', 'message' => 'Permit updated.', 'id' => $id];
+        $new_id = (int)$pdo->lastInsertId();
+
+        add_system_comment(
+            $pdo,
+            $new_id,
+            "Permit application created as draft.",
+            $user_id,
+            get_username($pdo, $user_id)
+        );
+        log_action($pdo, $user_id, 'PERMIT_CREATE', "Created construction permit {$permit_number}");
+
+        $pdo->commit();
+
+        return [
+            'status' => 'success', 'message' => 'Permit created.',
+            'id' => $new_id, 'permit_number' => $permit_number,
+        ];
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('Error creating construction permit: ' . $e->getMessage());
+        http_response_code(500);
+
+        return ['status' => 'error', 'message' => 'Unable to create permit at this time.'];
     }
-
-    // Rate limit: max 3 per property per month
-    $month_start = date('Y-m-01');
-    $rate_stmt = $pdo->prepare(
-        "SELECT COUNT(*) FROM construction_permits WHERE property_id = ? AND created_at >= ?"
-    );
-    $rate_stmt->execute([$property_id, $month_start]);
-    if ((int)$rate_stmt->fetchColumn() >= 3) {
-        http_response_code(429);
-        return ['status' => 'error', 'message' => 'Maximum 3 applications per property per month.'];
-    }
-
-    $permit_number = generate_permit_number($pdo);
-    $stmt = $pdo->prepare(
-        "INSERT INTO construction_permits
-         (permit_number, property_id, bond_type_code, project_description,
-          contractor_name, contractor_contact, estimated_start_date, estimated_end_date,
-          bond_amount, status, created_by, submitted_via)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?, 'admin')"
-    );
-    $stmt->execute([
-        $permit_number, $property_id, $bond_type_code, $project_description,
-        $contractor_name ?: null, $contractor_contact ?: null,
-        $estimated_start ?: null, $estimated_end ?: null,
-        $bond_type['total_amount'], $user_id,
-    ]);
-    $new_id = (int)$pdo->lastInsertId();
-
-    add_system_comment($pdo, $new_id, "Permit application submitted (via admin).", $user_id, get_username($pdo, $user_id));
-    log_action($pdo, $user_id, 'PERMIT_CREATE', "Created construction permit {$permit_number}");
-
-    return ['status' => 'success', 'message' => 'Permit created.', 'id' => $new_id, 'permit_number' => $permit_number];
 }
 
 function handle_delete_construction_permit(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
@@ -306,22 +645,65 @@ function handle_delete_construction_permit(PDO $pdo, array $data, int $user_id, 
         return ['status' => 'error', 'message' => 'Permit not found'];
     }
 
-    // Delete associated files from disk
+    $normalized_status = cp_normalize_status((string)$permit['status']);
+    if ($normalized_status !== 'draft' && cp_is_non_terminal_status($pdo, (string)$permit['status'])) {
+        http_response_code(409);
+        return [
+            'status' => 'error',
+            'message' => 'Only draft or terminal permits can be deleted.'
+                . ' Cancel or complete the permit first.',
+        ];
+    }
+
+    // Delete associated files from disk after the database delete succeeds.
+    $doc_paths = [];
     $docs = $pdo->prepare("SELECT file_path FROM construction_documents WHERE permit_id = ?");
     $docs->execute([$id]);
     while ($doc = $docs->fetch(PDO::FETCH_ASSOC)) {
-        $full_path = cp_resolve_file_path($doc['file_path']);
+        $doc_paths[] = cp_resolve_file_path($doc['file_path']);
+    }
+
+    try {
+        $pdo->beginTransaction();
+
+        $pdo->prepare(
+            "UPDATE gate_passes
+             SET status = 'expired', updated_at = NOW()
+             WHERE pass_code IN (
+                 SELECT pass_code FROM construction_workers WHERE permit_id = ?
+             )
+             AND status = 'active'"
+        )->execute([$id]);
+
+        $pdo->prepare(
+            "UPDATE construction_workers
+             SET status = 'revoked'
+             WHERE permit_id = ? AND status = 'active'"
+        )->execute([$id]);
+
+        // CASCADE handles child tables.
+        $pdo->prepare("DELETE FROM construction_permits WHERE id = ?")->execute([$id]);
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('Error deleting construction permit: ' . $e->getMessage());
+        http_response_code(500);
+
+        return ['status' => 'error', 'message' => 'Unable to delete permit at this time.'];
+    }
+
+    foreach ($doc_paths as $full_path) {
         if (file_exists($full_path)) {
             @unlink($full_path);
         }
     }
+
     $upload_dir = cp_uploads_root() . '/construction/' . $id;
     if (is_dir($upload_dir)) {
         @rmdir($upload_dir);
     }
-
-    // CASCADE handles child tables
-    $pdo->prepare("DELETE FROM construction_permits WHERE id = ?")->execute([$id]);
 
     log_action($pdo, $user_id, 'PERMIT_DELETE', "Deleted construction permit {$permit['permit_number']}");
     return ['status' => 'success', 'message' => 'Permit deleted.'];
@@ -329,6 +711,9 @@ function handle_delete_construction_permit(PDO $pdo, array $data, int $user_id, 
 
 // ── Status Engine ────────────────────────────────────────────────────────────
 
+/**
+ * @return array{status: string, message: string}
+ */
 function handle_update_permit_status(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
     $id         = (int)($data['id'] ?? 0);
@@ -342,7 +727,16 @@ function handle_update_permit_status(PDO $pdo, array $data, int $user_id, string
         return ['status' => 'error', 'message' => 'Invalid status format'];
     }
 
-    $stmt = $pdo->prepare("SELECT id, permit_number, status FROM construction_permits WHERE id = ?");
+    $normalized_new_status = cp_normalize_status($new_status);
+    if (
+        $normalized_new_status !== 'cancelled'
+        && in_array($normalized_new_status, cp_reserved_status_update_targets(), true)
+    ) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Use the dedicated action for this status change.'];
+    }
+
+    $stmt = $pdo->prepare("SELECT id, permit_number, property_id, bond_type_code, status FROM construction_permits WHERE id = ?");
     $stmt->execute([$id]);
     $permit = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$permit) {
@@ -356,15 +750,66 @@ function handle_update_permit_status(PDO $pdo, array $data, int $user_id, string
         return ['status' => 'error', 'message' => $validation['error']];
     }
 
+    // L6 fix: gate awaiting_payment → active on proof of bond payment
+    $current_normalized = cp_normalize_status((string)$permit['status']);
+    if ($normalized_new_status === 'active' && $current_normalized === 'awaiting_payment') {
+        $bond_status = cp_get_bond_payment_status($pdo, (int)$permit['property_id']);
+        if (!$bond_status['has_active_bond']) {
+            http_response_code(400);
+            return [
+                'status'  => 'error',
+                'message' => 'Cannot activate permit: no approved bond payment found for this property. '
+                    . 'The homeowner must pay the construction bond at the HOA office first.',
+            ];
+        }
+    }
+
     $step_stmt = $pdo->prepare("SELECT label FROM permit_workflow_steps WHERE step_key = ?");
     $step_stmt->execute([$new_status]);
     $step_label = $step_stmt->fetchColumn() ?: $new_status;
 
-    $pdo->prepare("UPDATE construction_permits SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+    try {
+        $pdo->beginTransaction();
+
+        $pdo->prepare("UPDATE construction_permits SET status = ? WHERE id = ?")
+            ->execute([$new_status, $id]);
+
+        if ($normalized_new_status === 'cancelled') {
+            $pdo->prepare(
+                "UPDATE construction_workers
+                 SET status = 'revoked'
+                 WHERE permit_id = ? AND status = 'active'"
+            )->execute([$id]);
+
+            $pdo->prepare(
+                "UPDATE gate_passes
+                 SET status = 'expired', updated_at = NOW()
+                 WHERE pass_code IN (
+                     SELECT pass_code FROM construction_workers WHERE permit_id = ?
+                 )
+                 AND status = 'active'"
+            )->execute([$id]);
+        }
+
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('Error updating permit status: ' . $e->getMessage());
+        http_response_code(500);
+
+        return ['status' => 'error', 'message' => 'Unable to update permit status at this time.'];
+    }
 
     $username = get_username($pdo, $user_id);
     add_system_comment($pdo, $id, "Status changed to \"{$step_label}\" by {$username}.", $user_id, $username);
-    log_action($pdo, $user_id, 'PERMIT_STATUS', "Changed permit {$permit['permit_number']} status: {$permit['status']} → {$new_status}");
+    log_action(
+        $pdo,
+        $user_id,
+        'PERMIT_STATUS',
+        "Changed permit {$permit['permit_number']} status: {$permit['status']} → {$new_status}"
+    );
 
     return ['status' => 'success', 'message' => "Status updated to {$step_label}."];
 }
@@ -406,30 +851,80 @@ function handle_approve_permit(PDO $pdo, array $data, int $user_id, string $role
         return ['status' => 'error', 'message' => 'Permit not found'];
     }
 
-    $validation = validate_permit_transition($pdo, $permit['status'], 'approved');
+    $validation = validate_permit_transition($pdo, $permit['status'], 'active');
     if (!$validation['valid']) {
-        http_response_code(400);
-        return ['status' => 'error', 'message' => $validation['error']];
+        // Fallback: try legacy 'approved' transition for backward compat
+        $validation = validate_permit_transition($pdo, $permit['status'], 'approved');
+        if (!$validation['valid']) {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => $validation['error']];
+        }
     }
 
     $username = get_username($pdo, $user_id);
+    $new_status = 'active';
+
+    // Check if 'active' is a valid next step; if not fall back to what's valid
+    $val_active = validate_permit_transition($pdo, $permit['status'], 'active');
+    if (!$val_active['valid']) {
+        $new_status = 'approved';
+    }
+
+    // Workflow Engine bridge: if a managed instance exists, advance it.
+    // The legacy 'active'/'approved' status is only mirrored once the
+    // workflow completes its terminal step.
+    require_once dirname(__DIR__) . '/workflow_bridge.php';
+    $wf = wf_bridge_advance($pdo, 'construction_permit', $id, $user_id, $role,
+        "Signed by {$username} ({$signer_title})");
+    if (!empty($wf['error'])) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => $wf['error']];
+    }
+    if ($wf['handled'] && empty($wf['completed'])) {
+        // Intermediate step — record signature/clearance but do NOT mirror final status.
+        add_system_comment(
+            $pdo,
+            $id,
+            "Workflow step approved by {$username} ({$signer_title}). Awaiting next step.",
+            $user_id,
+            $username
+        );
+        log_action($pdo, $user_id, 'PERMIT_APPROVE_STEP',
+            "Workflow step advanced for permit {$permit['permit_number']}");
+        return ['status' => 'success', 'message' => 'Workflow step approved. Permit remains pending until final step.'];
+    }
 
     $upd = $pdo->prepare(
         "UPDATE construction_permits SET
-         status = 'approved', approved_by = ?, approved_at = NOW(),
+         status = ?, approved_by = ?, approved_at = NOW(),
          signature_data = ?, signer_title = ?
          WHERE id = ?"
     );
-    $upd->execute([$user_id, $signature_data, $signer_title, $id]);
+    $upd->execute([$new_status, $user_id, $signature_data, $signer_title, $id]);
 
-    add_system_comment($pdo, $id, "Approved and digitally signed by {$username} ({$signer_title}).", $user_id, $username);
+    add_system_comment(
+        $pdo,
+        $id,
+        "Final approval granted and digitally signed by {$username} ({$signer_title}).",
+        $user_id,
+        $username
+    );
     log_action($pdo, $user_id, 'PERMIT_APPROVE', "Approved permit {$permit['permit_number']}");
 
-    // Auto-transition to awaiting_payment if valid
-    $auto = validate_permit_transition($pdo, 'approved', 'awaiting_payment');
-    if ($auto['valid']) {
-        $pdo->prepare("UPDATE construction_permits SET status = 'awaiting_payment' WHERE id = ?")->execute([$id]);
-        add_system_comment($pdo, $id, "Automatically moved to Awaiting Payment.", null, 'System');
+    // Record stage clearance
+    $pdo->prepare(
+        "INSERT INTO permit_stage_clearances (permit_id, stage_key, cleared_by, notes)
+         VALUES (?, 'final_approval', ?, 'Digitally signed approval')"
+    )->execute([$id, $user_id]);
+
+    // Generate worker permits and gate passes if moving to active
+    if ($new_status === 'active') {
+        try {
+            cp_generate_worker_permits($pdo, $id, $user_id);
+        } catch (\Throwable $e) {
+            error_log("Gate pass generation failed for permit #{$id}: " . $e->getMessage());
+            // Non-fatal: approval still succeeds, gate passes can be retried
+        }
     }
 
     return ['status' => 'success', 'message' => 'Permit approved and signed.'];
@@ -460,6 +955,14 @@ function handle_reject_permit(PDO $pdo, array $data, int $user_id, string $role,
     if (!$validation['valid']) {
         http_response_code(400);
         return ['status' => 'error', 'message' => $validation['error']];
+    }
+
+    // Workflow Engine bridge: reject any open instance before mirroring legacy status.
+    require_once dirname(__DIR__) . '/workflow_bridge.php';
+    $wf = wf_bridge_reject($pdo, 'construction_permit', $id, $user_id, $role, $reason);
+    if (!empty($wf['error'])) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => $wf['error']];
     }
 
     $username = get_username($pdo, $user_id);
@@ -521,6 +1024,10 @@ function handle_upload_construction_doc(PDO $pdo, array $data, int $user_id, str
 {
     $permit_id     = (int)($data['permit_id'] ?? ($_POST['permit_id'] ?? 0));
     $document_type = trim($data['document_type'] ?? ($_POST['document_type'] ?? 'additional'));
+    $document_type = preg_replace('/[^a-zA-Z0-9_-]/', '', $document_type);
+    if ($document_type === '') {
+        $document_type = 'additional';
+    }
     $label         = trim($data['label'] ?? ($_POST['label'] ?? ''));
 
     if (!$permit_id) {
@@ -572,9 +1079,13 @@ function handle_upload_construction_doc(PDO $pdo, array $data, int $user_id, str
         mkdir($upload_dir, 0755, true);
     }
 
-    $ext      = pathinfo($file['name'], PATHINFO_EXTENSION);
-    $safe_ext = preg_replace('/[^a-zA-Z0-9]/', '', $ext);
-    $filename = $document_type . '_' . time() . '_' . bin2hex(random_bytes(4)) . '.' . $safe_ext;
+    $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+    $allowed_extensions = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf'];
+    if (!in_array($ext, $allowed_extensions, true)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid file extension. Allowed: JPG, JPEG, PNG, GIF, WEBP, PDF.'];
+    }
+    $filename = $document_type . '_' . time() . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
     $dest     = $upload_dir . '/' . $filename;
     $relative = 'uploads/construction/' . $permit_id . '/' . $filename;
 
@@ -625,7 +1136,12 @@ function handle_delete_construction_doc(PDO $pdo, array $data, int $user_id, str
 
     $pdo->prepare("DELETE FROM construction_documents WHERE id = ?")->execute([$doc_id]);
 
-    log_action($pdo, $user_id, 'PERMIT_DOC_DELETE', "Deleted document from permit {$doc['permit_number']}: {$doc['original_filename']}");
+    log_action(
+        $pdo,
+        $user_id,
+        'PERMIT_DOC_DELETE',
+        "Deleted document from permit {$doc['permit_number']}: {$doc['original_filename']}"
+    );
     return ['status' => 'success', 'message' => 'Document deleted.'];
 }
 
@@ -682,6 +1198,12 @@ function handle_save_construction_worker(PDO $pdo, array $data, int $user_id, st
     }
 
     if ($id > 0) {
+        $chk = $pdo->prepare("SELECT id FROM construction_workers WHERE id = ?");
+        $chk->execute([$id]);
+        if (!$chk->fetch()) {
+            http_response_code(404);
+            return ['status' => 'error', 'message' => 'Worker not found'];
+        }
         $pdo->prepare("UPDATE construction_workers SET worker_name = ?, id_number = ?, role = ? WHERE id = ?")
             ->execute([$worker_name, $id_number ?: null, $worker_role ?: null, $id]);
         return ['status' => 'success', 'message' => 'Worker updated.', 'id' => $id];
@@ -726,7 +1248,12 @@ function handle_delete_construction_worker(PDO $pdo, array $data, int $user_id, 
 
     $pdo->prepare("DELETE FROM construction_workers WHERE id = ?")->execute([$id]);
 
-    log_action($pdo, $user_id, 'PERMIT_WORKER_DELETE', "Removed worker '{$worker['worker_name']}' from permit {$worker['permit_number']}");
+    log_action(
+        $pdo,
+        $user_id,
+        'PERMIT_WORKER_DELETE',
+        "Removed worker '{$worker['worker_name']}' from permit {$worker['permit_number']}"
+    );
     return ['status' => 'success', 'message' => 'Worker removed.'];
 }
 
@@ -760,9 +1287,22 @@ function handle_assign_permit(PDO $pdo, array $data, int $user_id, string $role,
             return ['status' => 'error', 'message' => 'Assignee not found'];
         }
 
-        $pdo->prepare("UPDATE construction_permits SET assigned_to = ? WHERE id = ?")->execute([$assigned_to, $permit_id]);
-        add_system_comment($pdo, $permit_id, "Assigned to {$assignee['username']} by {$assigner}.", $user_id, $assigner);
-        log_action($pdo, $user_id, 'PERMIT_ASSIGN', "Assigned permit {$permit['permit_number']} to {$assignee['username']}");
+        $pdo->prepare(
+            "UPDATE construction_permits SET assigned_to = ? WHERE id = ?"
+        )->execute([$assigned_to, $permit_id]);
+        add_system_comment(
+            $pdo,
+            $permit_id,
+            "Assigned to {$assignee['username']} by {$assigner}.",
+            $user_id,
+            $assigner
+        );
+        log_action(
+            $pdo,
+            $user_id,
+            'PERMIT_ASSIGN',
+            "Assigned permit {$permit['permit_number']} to {$assignee['username']}"
+        );
         return ['status' => 'success', 'message' => "Assigned to {$assignee['username']}."];
     }
 
@@ -795,8 +1335,17 @@ function handle_save_permit_workflow_step(PDO $pdo, array $data, int $user_id, s
     $step_type = trim((string)($data['step_type'] ?? 'manual'));
     $allowed_next_steps = $data['allowed_next_steps'] ?? [];
 
-    $allowed_actors = ['homeowner', 'staff', 'officer', 'system', 'cashier', 'any'];
-    $allowed_step_types = ['manual', 'approval', 'terminal', 'auto', 'payment'];
+    $color = $data['color'] ?? '#6c757d';
+    if (!preg_match('/^#[0-9a-fA-F]{3,8}$/', $color)) {
+        $color = '#6c757d';
+    }
+    $icon = $data['icon'] ?? 'bi-circle';
+    if (!preg_match('/^bi-[a-z0-9-]+$/', $icon)) {
+        $icon = 'bi-circle';
+    }
+
+    $allowed_actors = ['homeowner', 'staff', 'officer', 'system', 'cashier', 'any', 'admin', 'engineering', 'treasury'];
+    $allowed_step_types = ['manual', 'approval', 'terminal', 'auto', 'payment', 'status', 'review', 'checkpoint'];
 
     if (!$label) {
         http_response_code(400);
@@ -842,8 +1391,8 @@ function handle_save_permit_workflow_step(PDO $pdo, array $data, int $user_id, s
             $actor,
             $step_type,
             (int)($data['sort_order'] ?? 0),
-            $data['color'] ?? '#6c757d',
-            $data['icon'] ?? 'bi-circle',
+            $color,
+            $icon,
             (int)($data['is_branch'] ?? 0),
             (int)($data['requires_signature'] ?? 0),
             (int)($data['triggers_pdf'] ?? 0),
@@ -887,8 +1436,8 @@ function handle_save_permit_workflow_step(PDO $pdo, array $data, int $user_id, s
         $actor,
         $step_type,
         (int)($data['sort_order'] ?? 0),
-        $data['color'] ?? '#6c757d',
-        $data['icon'] ?? 'bi-circle',
+        $color,
+        $icon,
         (int)($data['is_terminal'] ?? 0),
         (int)($data['is_branch'] ?? 0),
         (int)($data['requires_signature'] ?? 0),
@@ -898,8 +1447,9 @@ function handle_save_permit_workflow_step(PDO $pdo, array $data, int $user_id, s
         json_encode($allowed_next_steps),
     ]);
 
+    $new_id = (int)$pdo->lastInsertId();
     log_action($pdo, $user_id, 'WORKFLOW_CREATE', "Created workflow step: {$label} ({$step_key})");
-    return ['status' => 'success', 'message' => 'Workflow step created.', 'id' => (int)$pdo->lastInsertId()];
+    return ['status' => 'success', 'message' => 'Workflow step created.', 'id' => $new_id];
 }
 
 function handle_delete_permit_workflow_step(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
@@ -969,17 +1519,82 @@ function handle_reset_permit_workflow(PDO $pdo, array $data, int $user_id, strin
     $pdo->exec("DELETE FROM permit_workflow_steps WHERE is_system = 0");
 
     $defaults = [
-        ['submitted', 'Submitted', 'Application filed by homeowner', 'homeowner', 'manual', 10, '#0d6efd', 'bi-send', 1, 0, 0, 0, 0, 0, 1, '["under_review","cancelled"]', 1],
-        ['approved', 'Approved', 'Digitally signed by HOA officer', 'officer', 'approval', 30, '#198754', 'bi-patch-check', 0, 0, 0, 1, 0, 1, 0, '["awaiting_payment","cancelled"]', 1],
-        ['rejected', 'Rejected', 'Application denied', 'officer', 'terminal', 35, '#dc3545', 'bi-x-circle', 0, 1, 0, 0, 0, 1, 0, null, 1],
-        ['awaiting_payment', 'Awaiting Payment', 'Bond payment required at HOA office', 'system', 'auto', 40, '#6f42c1', 'bi-credit-card', 0, 0, 0, 0, 0, 1, 0, '["paid","cancelled"]', 1],
-        ['paid', 'Bond Paid', 'Payment confirmed, workers permit issued', 'cashier', 'payment', 50, '#20c997', 'bi-receipt', 0, 0, 0, 0, 1, 1, 0, '["in_construction"]', 1],
-        ['bond_released', 'Bond Released', 'Refund or forfeiture processed', 'staff', 'terminal', 80, '#6c757d', 'bi-unlock', 0, 1, 0, 0, 0, 1, 0, null, 1],
-        ['cancelled', 'Cancelled', 'Withdrawn by homeowner or admin', 'any', 'terminal', 90, '#adb5bd', 'bi-dash-circle', 0, 1, 0, 0, 0, 1, 0, null, 1],
-        ['under_review', 'Under Review', 'Staff verifying documents', 'staff', 'manual', 20, '#ffc107', 'bi-search', 0, 0, 0, 0, 0, 1, 0, '["approved","revision_requested","rejected","cancelled"]', 0],
-        ['revision_requested', 'Revision Requested', 'Additional documents needed from homeowner', 'homeowner', 'manual', 25, '#fd7e14', 'bi-exclamation-triangle', 0, 0, 1, 0, 0, 1, 0, '["under_review","cancelled"]', 0],
-        ['in_construction', 'In Construction', 'Work actively underway', 'staff', 'manual', 60, '#0dcaf0', 'bi-hammer', 0, 0, 0, 0, 0, 1, 0, '["completed"]', 0],
-        ['completed', 'Completed', 'Passed inspection, ready for bond release', 'staff', 'manual', 70, '#198754', 'bi-check-circle', 0, 0, 0, 0, 0, 1, 0, '["bond_released"]', 0],
+        // [step_key, label, description, actor, step_type, sort_order, color, icon,
+        //  is_start, is_terminal, is_branch, requires_signature, triggers_pdf,
+        //  notify_homeowner, notify_admin, allowed_next_steps, is_system]
+        [
+            'draft', 'Draft', 'Application saved but not yet submitted.',
+            'homeowner', 'status', 10, '#6c757d', 'bi-pencil-square',
+            1, 0, 0, 0, 0, 0, 0, '["pre_clearance"]', 1,
+        ],
+        [
+            'pre_clearance', 'Pre-Clearance',
+            'System automatically checks property standing.',
+            'system', 'checkpoint', 20, '#0dcaf0', 'bi-shield-check',
+            0, 0, 0, 0, 0, 0, 1, '["awaiting_docs","rejected"]', 1,
+        ],
+        [
+            'awaiting_docs', 'Document & Consent Verification',
+            'Admin verifies all required documents are uploaded and complete.',
+            'admin', 'review', 30, '#fd7e14', 'bi-folder-check',
+            0, 0, 0, 0, 0, 1, 0,
+            '["technical_review","awaiting_payment","rejected","revision_requested"]', 1,
+        ],
+        [
+            'technical_review', 'Technical Review',
+            'HOA engineer reviews setbacks, aesthetics, and structural safety.',
+            'engineering', 'review', 40, '#6f42c1', 'bi-rulers',
+            0, 0, 0, 0, 0, 0, 1,
+            '["awaiting_payment","rejected","revision_requested"]', 1,
+        ],
+        [
+            'revision_requested', 'Revision Requested',
+            'Homeowner must address review feedback and resubmit.',
+            'homeowner', 'status', 50, '#ffc107', 'bi-exclamation-triangle',
+            0, 0, 1, 0, 0, 1, 0, '["awaiting_docs"]', 1,
+        ],
+        [
+            'awaiting_payment', 'Financial Clearance',
+            'Processing fee and construction bond must be paid before final approval.',
+            'treasury', 'checkpoint', 60, '#0d6efd', 'bi-credit-card',
+            0, 0, 0, 0, 1, 1, 1, '["final_approval"]', 1,
+        ],
+        [
+            'final_approval', 'Final Board Approval',
+            'HOA President or authorized admin gives final approval and signs.',
+            'admin', 'approval', 70, '#198754', 'bi-patch-check',
+            0, 0, 0, 1, 1, 1, 1, '["active","rejected"]', 1,
+        ],
+        [
+            'active', 'Active (Under Construction)',
+            'Construction is underway. Gate passes and worker permits are active.',
+            'system', 'status', 80, '#20c997', 'bi-hammer',
+            0, 0, 0, 0, 0, 0, 0, '["completed"]', 1,
+        ],
+        [
+            'completed', 'Completed',
+            'Construction finished. Awaiting final inspection for bond release.',
+            'engineering', 'status', 90, '#198754', 'bi-check-circle',
+            0, 0, 0, 0, 1, 1, 1, '["bond_released"]', 1,
+        ],
+        [
+            'bond_released', 'Bond Released',
+            'Construction bond refunded or settled. Permit closed.',
+            'treasury', 'status', 100, '#0d6efd', 'bi-wallet2',
+            0, 1, 0, 0, 1, 1, 0, null, 1,
+        ],
+        [
+            'rejected', 'Rejected',
+            'Application rejected at any review stage.',
+            'admin', 'status', 110, '#dc3545', 'bi-x-octagon',
+            0, 1, 0, 0, 0, 1, 1, null, 1,
+        ],
+        [
+            'cancelled', 'Cancelled',
+            'Application cancelled by homeowner or admin.',
+            'system', 'status', 120, '#6c757d', 'bi-dash-circle',
+            0, 1, 0, 0, 0, 1, 0, null, 1,
+        ],
     ];
 
     $upsert = $pdo->prepare(
@@ -1128,4 +1743,920 @@ function handle_validate_permit_workflow(PDO $pdo, array $data, int $user_id, st
             'total_steps' => count($steps),
         ],
     ];
+}
+
+// ── Bond Payment Helpers ─────────────────────────────────────────────────────
+
+/**
+ * Check if a property has an active (unreturned) construction bond payment.
+ *
+ * @return array{
+ *     has_active_bond: bool,
+ *     payment: ?array{id: int, payment_type: string, amount: string, or_number: string, payment_date: string},
+ *     bond_level: ?string
+ * }
+ */
+function cp_get_bond_payment_status(PDO $pdo, int $property_id): array
+{
+    // Find construction bond payments that have NOT been fully refunded/forfeited
+    $stmt = $pdo->prepare(
+        "SELECT p.id, p.payment_type, p.amount, p.or_number, p.payment_date
+         FROM payments p
+         LEFT JOIN refunds r ON r.payment_id = p.id
+         WHERE p.property_id = ?
+           AND p.payment_type LIKE 'construction_bond%'
+           AND r.id IS NULL
+         ORDER BY p.payment_date DESC
+         LIMIT 1"
+    );
+    $stmt->execute([$property_id]);
+    $payment = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$payment) {
+        return ['has_active_bond' => false, 'payment' => null, 'bond_level' => null];
+    }
+
+    // Determine bond level from payment_type (construction_bond_interior → interior)
+    $bond_level = str_replace('construction_bond_', '', $payment['payment_type']);
+
+    return [
+        'has_active_bond' => true,
+        'payment'         => $payment,
+        'bond_level'      => $bond_level,
+    ];
+}
+
+/**
+ * Find a matching bond payment for a permit (same property, matching or higher bond type).
+ *
+ * @return array{found: bool, payment: ?array, upgrade_needed: bool, message: string}
+ */
+function cp_find_matching_bond_payment(PDO $pdo, int $property_id, string $bond_type_code): array
+{
+    $status = cp_get_bond_payment_status($pdo, $property_id);
+
+    if (!$status['has_active_bond']) {
+        return [
+            'found'          => false,
+            'payment'        => null,
+            'upgrade_needed' => false,
+            'message'        => 'No construction bond payment found for this property.'
+                . ' The homeowner must pay the bond at the HOA office first.',
+        ];
+    }
+
+    $payment = $status['payment'];
+    $paid_level = $status['bond_level'];
+
+    // Bond hierarchy: interior < exterior
+    $bond_rank = ['interior' => 1, 'exterior' => 2];
+    $paid_rank = $bond_rank[$paid_level] ?? 0;
+    $required_rank = $bond_rank[$bond_type_code] ?? 0;
+
+    if ($paid_rank >= $required_rank) {
+        return [
+            'found'          => true,
+            'payment'        => $payment,
+            'upgrade_needed' => false,
+            'message'        => "Bond payment found: OR #{$payment['or_number']} — ₱"
+                . number_format((float)$payment['amount'], 2)
+                . " ({$paid_level}) paid on {$payment['payment_date']}.",
+        ];
+    }
+
+    // Paid interior but needs exterior — upgrade needed
+    return [
+        'found'          => true,
+        'payment'        => $payment,
+        'upgrade_needed' => true,
+        'message'        => 'Property has an interior bond (₱'
+            . number_format((float)$payment['amount'], 2)
+            . ') but this permit requires an exterior bond.'
+            . ' An upgrade payment is needed.',
+    ];
+}
+
+// ── Pipeline Helpers ─────────────────────────────────────────────────────────
+
+/**
+ * Generate worker permits (pass codes + permit card numbers) and gate passes
+ * for all workers on a permit when it moves to 'active'.
+ */
+function cp_generate_worker_permits(PDO $pdo, int $permit_id, int $user_id): void
+{
+    $permit = $pdo->prepare(
+        "SELECT cp.id, cp.property_id, cp.estimated_start_date, cp.estimated_end_date
+         FROM construction_permits cp WHERE cp.id = ?"
+    );
+    $permit->execute([$permit_id]);
+    $p = $permit->fetch(PDO::FETCH_ASSOC);
+    if (!$p) {
+        return;
+    }
+
+    $valid_from  = $p['estimated_start_date'] ?: date('Y-m-d');
+    $valid_until = $p['estimated_end_date'] ?: date('Y-m-d', strtotime('+6 months'));
+
+    // Get next permit card sequence
+    $seq_stmt = $pdo->query(
+        "SELECT permit_card_number FROM construction_workers
+         WHERE permit_card_number IS NOT NULL
+         ORDER BY id DESC LIMIT 1"
+    );
+    $last_card = $seq_stmt->fetchColumn();
+    $next_seq = 1;
+    if ($last_card && preg_match('/WP-\d{4}-(\d+)$/', $last_card, $m)) {
+        $next_seq = (int)$m[1] + 1;
+    }
+
+    $workers = $pdo->prepare("SELECT id, worker_name FROM construction_workers WHERE permit_id = ?");
+    $workers->execute([$permit_id]);
+    $worker_list = $workers->fetchAll(PDO::FETCH_ASSOC);
+
+    $upd_worker = $pdo->prepare(
+        "UPDATE construction_workers SET
+         pass_code = ?, permit_card_number = ?,
+         valid_from = ?, valid_until = ?, status = 'active'
+         WHERE id = ?"
+    );
+
+    $ins_gate = $pdo->prepare(
+        "INSERT INTO gate_passes
+         (pass_code, pass_type, property_id, requested_by, visitor_name,
+          valid_from, valid_until, max_entries, status, notes)
+         VALUES (?, 'contractor', ?, ?, ?, ?, ?, 0, 'active', ?)"
+    );
+
+    foreach ($worker_list as $w) {
+        $pass_code = bin2hex(random_bytes(32));
+        $card_number = sprintf("WP-%s-%04d", date('Y'), $next_seq++);
+
+        $upd_worker->execute([$pass_code, $card_number, $valid_from, $valid_until, $w['id']]);
+
+        // Create gate pass for this worker
+        $ins_gate->execute([
+            $pass_code,
+            $p['property_id'],
+            $user_id,
+            $w['worker_name'],
+            $valid_from,
+            $valid_until,
+            "Construction worker for permit #{$permit_id}",
+        ]);
+    }
+
+    // Mark permit as gate passes generated
+    $pdo->prepare("UPDATE construction_permits SET gate_passes_generated = 1 WHERE id = ?")
+        ->execute([$permit_id]);
+
+    $count = count($worker_list);
+    add_system_comment(
+        $pdo,
+        $permit_id,
+        "Generated {$count} worker permit(s) and gate passes.",
+        null,
+        'System'
+    );
+}
+
+/**
+ * Generate a unique worker permit card number.
+ */
+function cp_generate_card_number(PDO $pdo): string
+{
+    $year = date('Y');
+    $stmt = $pdo->prepare(
+        "SELECT permit_card_number FROM construction_workers
+         WHERE permit_card_number LIKE ? ORDER BY id DESC LIMIT 1"
+    );
+    $stmt->execute(["WP-{$year}-%"]);
+    $last = $stmt->fetchColumn();
+    $next = 1;
+    if ($last && preg_match('/WP-\d{4}-(\d+)$/', $last, $m)) {
+        $next = (int)$m[1] + 1;
+    }
+    return sprintf("WP-%s-%04d", $year, $next);
+}
+
+// ── Pipeline Handlers ────────────────────────────────────────────────────────
+
+/**
+ * Submit a draft permit — triggers pre-clearance (delinquency check).
+ *
+ * @param array{id: int} $data
+ * @return array{status: string, message: string}
+ */
+function handle_submit_permit(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $id = (int)($data['id'] ?? 0);
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Permit ID is required'];
+    }
+
+    $stmt = $pdo->prepare(
+        "SELECT cp.id, cp.permit_number, cp.status, cp.property_id, cp.permit_type
+         FROM construction_permits cp WHERE cp.id = ?"
+    );
+    $stmt->execute([$id]);
+    $permit = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$permit) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Permit not found'];
+    }
+
+    $validation = validate_permit_transition($pdo, $permit['status'], 'pre_clearance');
+    if (!$validation['valid']) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => $validation['error']];
+    }
+
+    $username = get_username($pdo, $user_id);
+
+    // Move to pre_clearance
+    $pdo->prepare("UPDATE construction_permits SET status = 'pre_clearance' WHERE id = ?")
+        ->execute([$id]);
+    add_system_comment(
+        $pdo,
+        $id,
+        "Permit submitted by {$username}. Running pre-clearance checks...",
+        $user_id,
+        $username
+    );
+
+    // Workflow Engine bridge: start a workflow_instance on submission.
+    // No-op when engine off, no mapping, or instance already exists.
+    require_once dirname(__DIR__) . '/workflow_bridge.php';
+    wf_bridge_start($pdo, 'construction_permit', $id, $user_id);
+
+    // Auto delinquency check
+    $standing = calculate_standing_as_of($pdo, date('Y-m-d'));
+    $prop_standing = null;
+    foreach ($standing as $s) {
+        if ((int)$s['property_id'] === (int)$permit['property_id']) {
+            $prop_standing = $s;
+            break;
+        }
+    }
+
+    $is_clear = true;
+    $reason = '';
+    if ($prop_standing && $prop_standing['standing'] === 'delinquent') {
+        $is_clear = false;
+        $reason = "Property is delinquent ({$prop_standing['unpaid_months']} unpaid months, ₱" .
+                  number_format((float)$prop_standing['total_arrears'], 2) . " outstanding).";
+    }
+
+    // Record delinquency check
+    $pdo->prepare(
+        "UPDATE construction_permits SET delinquency_checked_at = NOW(), delinquency_clear = ? WHERE id = ?"
+    )->execute([$is_clear ? 1 : 0, $id]);
+
+    // Record stage clearance
+    $pdo->prepare(
+        "INSERT INTO permit_stage_clearances (permit_id, stage_key, cleared_by, notes)
+         VALUES (?, 'pre_clearance', ?, ?)"
+    )->execute([$id, $user_id, $is_clear ? 'Property in good standing' : $reason]);
+
+    if (!$is_clear) {
+        // Auto-reject
+        $pdo->prepare(
+            "UPDATE construction_permits SET status = 'rejected', rejection_reason = ? WHERE id = ?"
+        )->execute([$reason, $id]);
+        add_system_comment($pdo, $id, "Pre-clearance FAILED: {$reason}", null, 'System');
+        log_action(
+            $pdo,
+            $user_id,
+            'PERMIT_PRECLEARANCE_FAIL',
+            "Permit {$permit['permit_number']} failed pre-clearance"
+        );
+
+        return ['status' => 'success', 'message' => "Pre-clearance failed: {$reason}", 'cleared' => false];
+    }
+
+    // Passed — move to awaiting_docs
+    $pdo->prepare("UPDATE construction_permits SET status = 'awaiting_docs' WHERE id = ?")
+        ->execute([$id]);
+    add_system_comment(
+        $pdo,
+        $id,
+        'Pre-clearance PASSED. Property is in good standing.'
+            . ' Awaiting document verification.',
+        null,
+        'System'
+    );
+    log_action($pdo, $user_id, 'PERMIT_SUBMIT', "Submitted permit {$permit['permit_number']} — pre-clearance passed");
+
+    return ['status' => 'success', 'message' => 'Permit submitted. Pre-clearance passed.', 'cleared' => true];
+}
+
+/**
+ * Verify required documents are uploaded for the permit type.
+ * Moves to technical_review (or awaiting_payment for minor renovations).
+ *
+ * @param array{id: int} $data
+ * @return array{status: string, message: string, missing?: list<string>}
+ */
+function handle_verify_permit_docs(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $id = (int)($data['id'] ?? 0);
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Permit ID is required'];
+    }
+
+    $stmt = $pdo->prepare(
+        "SELECT id, permit_number, status, permit_type, neighbor_consent_required, neighbor_consent_received
+         FROM construction_permits WHERE id = ?"
+    );
+    $stmt->execute([$id]);
+    $permit = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$permit) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Permit not found'];
+    }
+
+    $current_status = cp_normalize_status((string)$permit['status']);
+    if ($current_status !== 'awaiting_docs') {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Permit is not in document verification stage'];
+    }
+
+    // Check required documents
+    $req_stmt = $pdo->prepare(
+        "SELECT document_type, label FROM permit_document_requirements
+         WHERE is_active = 1 AND is_required = 1
+         AND upload_source = 'homeowner'
+         AND FIND_IN_SET(?, required_for) > 0
+         ORDER BY sort_order"
+    );
+    $req_stmt->execute([$permit['permit_type']]);
+    $required = $req_stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    // Get uploaded document types
+    $doc_stmt = $pdo->prepare(
+        "SELECT DISTINCT document_type FROM construction_documents WHERE permit_id = ?"
+    );
+    $doc_stmt->execute([$id]);
+    $uploaded_types = $doc_stmt->fetchAll(PDO::FETCH_COLUMN);
+
+    $missing = [];
+    foreach ($required as $r) {
+        if (!in_array($r['document_type'], $uploaded_types, true)) {
+            $missing[] = $r['label'];
+        }
+    }
+
+    // Check neighbor consent if required
+    if ($permit['neighbor_consent_required'] && !$permit['neighbor_consent_received']) {
+        $missing[] = 'Neighbor Consent Form';
+    }
+
+    if (!empty($missing)) {
+        return [
+            'status' => 'error',
+            'message' => 'Missing required documents: ' . implode(', ', $missing),
+            'missing' => $missing,
+        ];
+    }
+
+    // Determine next step
+    $username = get_username($pdo, $user_id);
+    $next_status = ($permit['permit_type'] === 'minor_renovation') ? 'awaiting_payment' : 'technical_review';
+
+    $validation = validate_permit_transition($pdo, $permit['status'], $next_status);
+    if (!$validation['valid']) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => $validation['error']];
+    }
+
+    $pdo->prepare("UPDATE construction_permits SET status = ? WHERE id = ?")
+        ->execute([$next_status, $id]);
+
+    $pdo->prepare(
+        "INSERT INTO permit_stage_clearances (permit_id, stage_key, cleared_by, notes)
+         VALUES (?, 'awaiting_docs', ?, ?)"
+    )->execute([$id, $user_id, "All required documents verified by {$username}"]);
+
+    $step_label = ($next_status === 'awaiting_payment') ? 'Financial Clearance' : 'Technical Review';
+    add_system_comment($pdo, $id, "Documents verified by {$username}. Moving to {$step_label}.", $user_id, $username);
+    log_action($pdo, $user_id, 'PERMIT_DOCS_VERIFIED', "Verified documents for permit {$permit['permit_number']}");
+
+    return ['status' => 'success', 'message' => "Documents verified. Moving to {$step_label}."];
+}
+
+/**
+ * Confirm payment for a permit — auto-validates against payments table.
+ * Checks that the property has an active (unreturned) construction bond payment
+ * matching or exceeding the required bond type.
+ *
+ * @param array{id: int, payment_reference?: string} $data
+ * @return array{status: string, message: string, bond_payment?: array}
+ */
+function handle_confirm_permit_payment(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $id        = (int)($data['id'] ?? 0);
+    $reference = trim($data['payment_reference'] ?? '');
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Permit ID is required'];
+    }
+
+    $stmt = $pdo->prepare(
+        "SELECT id, permit_number, status, property_id, bond_type_code
+         FROM construction_permits WHERE id = ?"
+    );
+    $stmt->execute([$id]);
+    $permit = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$permit) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Permit not found'];
+    }
+
+    $current_status = cp_normalize_status((string)$permit['status']);
+    if ($current_status !== 'awaiting_payment') {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Permit is not in awaiting payment stage'];
+    }
+
+    // Auto-check: verify actual bond payment exists in payments table
+    $bond_check = cp_find_matching_bond_payment(
+        $pdo,
+        (int)$permit['property_id'],
+        $permit['bond_type_code'] ?? ''
+    );
+
+    if (!$bond_check['found']) {
+        http_response_code(400);
+        return [
+            'status'  => 'error',
+            'message' => $bond_check['message'],
+        ];
+    }
+
+    if ($bond_check['upgrade_needed']) {
+        http_response_code(400);
+        return [
+            'status'  => 'error',
+            'message' => $bond_check['message'],
+        ];
+    }
+
+    $validation = validate_permit_transition($pdo, 'awaiting_payment', 'final_approval');
+    if (!$validation['valid']) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => $validation['error']];
+    }
+
+    $username = get_username($pdo, $user_id);
+    $payment = $bond_check['payment'];
+
+    $pdo->prepare("UPDATE construction_permits SET status = 'final_approval' WHERE id = ?")
+        ->execute([$id]);
+
+    $note = "Payment verified by {$username} — OR #{$payment['or_number']}, ₱"
+          . number_format((float)$payment['amount'], 2)
+          . " ({$bond_check['payment']['payment_type']}), paid {$payment['payment_date']}";
+    if ($reference) {
+        $note .= " (Ref: {$reference})";
+    }
+
+    $pdo->prepare(
+        "INSERT INTO permit_stage_clearances (permit_id, stage_key, cleared_by, notes)
+         VALUES (?, 'awaiting_payment', ?, ?)"
+    )->execute([$id, $user_id, $note]);
+
+    add_system_comment($pdo, $id, $note . ". Ready for final approval.", $user_id, $username);
+    log_action($pdo, $user_id, 'PERMIT_PAYMENT_CONFIRMED', "Payment confirmed for permit {$permit['permit_number']}");
+
+    return [
+        'status'       => 'success',
+        'message'      => 'Bond payment verified and confirmed. Ready for final approval.',
+        'bond_payment' => $payment,
+    ];
+}
+
+/**
+ * Mark construction as completed — request final inspection.
+ *
+ * @param array{id: int} $data
+ * @return array{status: string, message: string}
+ */
+function handle_complete_permit(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $id = (int)($data['id'] ?? 0);
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Permit ID is required'];
+    }
+
+    $stmt = $pdo->prepare("SELECT id, permit_number, status FROM construction_permits WHERE id = ?");
+    $stmt->execute([$id]);
+    $permit = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$permit) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Permit not found'];
+    }
+
+    $validation = validate_permit_transition($pdo, $permit['status'], 'completed');
+    if (!$validation['valid']) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => $validation['error']];
+    }
+
+    $username = get_username($pdo, $user_id);
+    $pdo->prepare(
+        "UPDATE construction_permits SET
+         status = 'completed', completion_inspected = 1,
+         completion_inspected_at = NOW(), inspected_by = ?
+         WHERE id = ?"
+    )->execute([$user_id, $id]);
+
+    // Expire all worker permits
+    $pdo->prepare(
+        "UPDATE construction_workers SET status = 'expired' WHERE permit_id = ?"
+    )->execute([$id]);
+
+    // Expire related gate passes
+    $pdo->prepare(
+        "UPDATE gate_passes SET status = 'expired', updated_at = NOW()
+         WHERE pass_code IN (SELECT pass_code FROM construction_workers WHERE permit_id = ?)
+         AND status = 'active'"
+    )->execute([$id]);
+
+    $pdo->prepare(
+        "INSERT INTO permit_stage_clearances (permit_id, stage_key, cleared_by, notes)
+         VALUES (?, 'completed', ?, 'Final inspection passed')"
+    )->execute([$id, $user_id]);
+
+    add_system_comment(
+        $pdo,
+        $id,
+        "Construction completed. Final inspection passed by {$username}."
+            . ' Worker permits expired.',
+        $user_id,
+        $username
+    );
+    log_action($pdo, $user_id, 'PERMIT_COMPLETE', "Completed permit {$permit['permit_number']}");
+
+    return ['status' => 'success', 'message' => 'Construction completed. Worker permits expired.'];
+}
+
+/**
+ * Release construction bond — final step.
+ *
+ * @param array{id: int, deduction_amount?: string, deduction_reason?: string} $data
+ * @return array{status: string, message: string}
+ */
+function handle_release_permit_bond(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $id               = (int)($data['id'] ?? 0);
+    $deduction_amount = $data['deduction_amount'] ?? '0.00';
+    $deduction_reason = trim($data['deduction_reason'] ?? '');
+    if (!is_numeric($deduction_amount) || (float)$deduction_amount < 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Deduction amount must be a non-negative number'];
+    }
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Permit ID is required'];
+    }
+
+    $stmt = $pdo->prepare("SELECT id, permit_number, status, bond_amount FROM construction_permits WHERE id = ?");
+    $stmt->execute([$id]);
+    $permit = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$permit) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Permit not found'];
+    }
+
+    $validation = validate_permit_transition($pdo, $permit['status'], 'bond_released');
+    if (!$validation['valid']) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => $validation['error']];
+    }
+
+    // Calculate refund using bcmath
+    $deduction = bccomp($deduction_amount, '0', 2) > 0 ? $deduction_amount : '0.00';
+    $bond = (string)$permit['bond_amount'];
+    if (bccomp($deduction, $bond, 2) > 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Deduction cannot exceed bond amount'];
+    }
+    $refund = bcsub($bond, $deduction, 2);
+
+    $username = get_username($pdo, $user_id);
+    $pdo->prepare("UPDATE construction_permits SET status = 'bond_released' WHERE id = ?")
+        ->execute([$id]);
+
+    $note = "Bond released by {$username}. Refund: ₱" . number_format((float)$refund, 2);
+    if (bccomp($deduction, '0', 2) > 0) {
+        $note .= " (Deduction: ₱" . number_format((float)$deduction, 2) . " — {$deduction_reason})";
+    }
+
+    $pdo->prepare(
+        "INSERT INTO permit_stage_clearances (permit_id, stage_key, cleared_by, notes)
+         VALUES (?, 'bond_released', ?, ?)"
+    )->execute([$id, $user_id, $note]);
+
+    add_system_comment($pdo, $id, $note, $user_id, $username);
+    log_action(
+        $pdo,
+        $user_id,
+        'PERMIT_BOND_RELEASE',
+        "Released bond for permit {$permit['permit_number']}: refund ₱{$refund}"
+    );
+
+    return ['status' => 'success', 'message' => $note, 'refund_amount' => $refund];
+}
+
+/**
+ * Guard scans a worker permit QR code.
+ *
+ * @param array{pass_code: string, violation_flag?: bool} $data
+ * @return array{status: string, message?: string, data?: array}
+ */
+function handle_scan_worker_permit(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $pass_code      = trim($data['pass_code'] ?? '');
+    $violation_flag = !empty($data['violation_flag']);
+    if (!$pass_code || !preg_match('/^[0-9a-f]{64}$/', $pass_code)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid pass code'];
+    }
+
+    $stmt = $pdo->prepare(
+        "SELECT cw.*, cp.permit_number, cp.property_id, cp.status AS permit_status,
+                cp.working_hours_start, cp.working_hours_end, cp.working_days,
+                p.block, p.lot
+         FROM construction_workers cw
+         JOIN construction_permits cp ON cw.permit_id = cp.id
+         LEFT JOIN properties p ON cp.property_id = p.id
+         WHERE cw.pass_code = ?"
+    );
+    $stmt->execute([$pass_code]);
+    $worker = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$worker) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Worker permit not found'];
+    }
+
+    // Check worker status
+    if ($worker['status'] !== 'active') {
+        return ['status' => 'error', 'message' => "Worker permit is {$worker['status']}"];
+    }
+
+    // Check validity dates
+    $today = date('Y-m-d');
+    if ($worker['valid_from'] && $today < $worker['valid_from']) {
+        return ['status' => 'error', 'message' => 'Worker permit not yet valid'];
+    }
+    if ($worker['valid_until'] && $today > $worker['valid_until']) {
+        return ['status' => 'error', 'message' => 'Worker permit has expired'];
+    }
+
+    // Check permit is active
+    if ($worker['permit_status'] !== 'active') {
+        return [
+            'status' => 'error',
+            'message' => "Construction permit is not active (status: {$worker['permit_status']})",
+        ];
+    }
+
+    // Check working hours
+    $now_time = date('H:i:s');
+    $is_within_hours = true;
+    if ($worker['working_hours_start'] && $worker['working_hours_end']) {
+        $is_within_hours = ($now_time >= $worker['working_hours_start'] && $now_time <= $worker['working_hours_end']);
+    }
+
+    // Check working day
+    $day_abbr = date('D'); // Mon, Tue, etc.
+    $allowed_days = array_map('trim', explode(',', $worker['working_days'] ?? 'Mon,Tue,Wed,Thu,Fri,Sat'));
+    $is_working_day = in_array($day_abbr, $allowed_days, true);
+
+    // Log the scan
+    $pdo->prepare(
+        "INSERT INTO worker_permit_scans
+         (worker_id, scanned_by, violation_flag, is_within_hours, notes)
+         VALUES (?, ?, ?, ?, ?)"
+    )->execute([
+        $worker['id'],
+        $user_id,
+        $violation_flag ? 1 : 0,
+        ($is_within_hours && $is_working_day) ? 1 : 0,
+        (!$is_within_hours ? 'Outside working hours. ' : '') .
+        (!$is_working_day ? 'Not a working day. ' : '') .
+        ($violation_flag ? 'Violation flagged by guard.' : ''),
+    ]);
+
+    // Check violation count for auto-revoke
+    if ($violation_flag) {
+        $threshold = (int)(get_setting($pdo, 'construction_auto_revoke_on_violation_count') ?: 3);
+        $viol_cnt = $pdo->prepare(
+            "SELECT COUNT(*) FROM worker_permit_scans WHERE worker_id = ? AND violation_flag = 1"
+        );
+        $viol_cnt->execute([$worker['id']]);
+        $count = (int)$viol_cnt->fetchColumn();
+
+        if ($count >= $threshold) {
+            $pdo->prepare("UPDATE construction_workers SET status = 'revoked' WHERE id = ?")
+                ->execute([$worker['id']]);
+            // Also expire gate pass
+            $pdo->prepare(
+                "UPDATE gate_passes SET status = 'expired', updated_at = NOW()
+                 WHERE pass_code = ? AND status = 'active'"
+            )->execute([$pass_code]);
+
+            add_system_comment(
+                $pdo,
+                $worker['permit_id'],
+                "Worker \"{$worker['worker_name']}\" permit REVOKED after {$count} violations.",
+                $user_id,
+                get_username($pdo, $user_id)
+            );
+        }
+    }
+
+    return [
+        'status' => 'success',
+        'message' => 'Scan recorded',
+        'data' => [
+            'worker_name'    => $worker['worker_name'],
+            'role'           => $worker['role'],
+            'permit_number'  => $worker['permit_number'],
+            'property'       => "Blk {$worker['block']} Lot {$worker['lot']}",
+            'card_number'    => $worker['permit_card_number'],
+            'is_within_hours' => $is_within_hours && $is_working_day,
+            'violation_flag' => $violation_flag,
+            'worker_status'  => $worker['status'],
+        ],
+    ];
+}
+
+// ── Damage Tickets ───────────────────────────────────────────────────────────
+
+/**
+ * Save (create/update) a damage ticket.
+ *
+ * @param array{permit_id: int, description: string, estimated_cost?: string, id?: int} $data
+ * @return array{status: string, message: string, id?: int}
+ */
+function handle_save_damage_ticket(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $id             = !empty($data['id']) ? (int)$data['id'] : 0;
+    $permit_id      = (int)($data['permit_id'] ?? 0);
+    $description    = trim($data['description'] ?? '');
+    $estimated_cost = $data['estimated_cost'] ?? '0.00';
+    if (!is_numeric($estimated_cost) || (float)$estimated_cost < 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Estimated cost must be a non-negative number'];
+    }
+    $ticket_status  = trim($data['ticket_status'] ?? 'open');
+
+    $valid_statuses = ['open', 'assessed', 'deducted', 'resolved', 'disputed'];
+    if (!in_array($ticket_status, $valid_statuses, true)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid ticket status'];
+    }
+
+    if (!$description) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Damage description is required'];
+    }
+
+    if ($id > 0) {
+        $chk = $pdo->prepare("SELECT id FROM permit_damage_tickets WHERE id = ?");
+        $chk->execute([$id]);
+        if (!$chk->fetch()) {
+            http_response_code(404);
+            return ['status' => 'error', 'message' => 'Damage ticket not found'];
+        }
+        $pdo->prepare(
+            "UPDATE permit_damage_tickets SET
+             description = ?, estimated_cost = ?, status = ?
+             WHERE id = ?"
+        )->execute([$description, $estimated_cost, $ticket_status, $id]);
+        log_action(
+            $pdo,
+            $user_id,
+            'PERMIT_DAMAGE_UPDATE',
+            "Updated damage ticket #{$id}: cost={$estimated_cost}, status={$ticket_status}"
+        );
+        return ['status' => 'success', 'message' => 'Damage ticket updated.', 'id' => $id];
+    }
+
+    if (!$permit_id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Permit ID is required'];
+    }
+
+    $chk = $pdo->prepare("SELECT id, permit_number FROM construction_permits WHERE id = ?");
+    $chk->execute([$permit_id]);
+    $permit = $chk->fetch(PDO::FETCH_ASSOC);
+    if (!$permit) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Permit not found'];
+    }
+
+    $pdo->prepare(
+        "INSERT INTO permit_damage_tickets (permit_id, description, estimated_cost, reported_by, status)
+         VALUES (?, ?, ?, ?, ?)"
+    )->execute([$permit_id, $description, $estimated_cost, $user_id, $ticket_status]);
+    $new_id = (int)$pdo->lastInsertId();
+
+    $username = get_username($pdo, $user_id);
+    add_system_comment($pdo, $permit_id, "Damage ticket created by {$username}: {$description}", $user_id, $username);
+    log_action($pdo, $user_id, 'PERMIT_DAMAGE_TICKET', "Created damage ticket for permit {$permit['permit_number']}");
+
+    return ['status' => 'success', 'message' => 'Damage ticket created.', 'id' => $new_id];
+}
+
+/**
+ * Delete a damage ticket.
+ *
+ * @param array{id: int} $data
+ * @return array{status: string, message: string}
+ */
+function handle_delete_damage_ticket(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $id = (int)($data['id'] ?? 0);
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Ticket ID is required'];
+    }
+
+    $stmt = $pdo->prepare(
+        "SELECT pdt.id, pdt.permit_id, cp.permit_number
+         FROM permit_damage_tickets pdt
+         JOIN construction_permits cp ON pdt.permit_id = cp.id
+         WHERE pdt.id = ?"
+    );
+    $stmt->execute([$id]);
+    $ticket = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$ticket) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Ticket not found'];
+    }
+
+    $pdo->prepare("DELETE FROM permit_damage_tickets WHERE id = ?")->execute([$id]);
+
+    log_action($pdo, $user_id, 'PERMIT_DAMAGE_DELETE', "Deleted damage ticket from permit {$ticket['permit_number']}");
+    return ['status' => 'success', 'message' => 'Damage ticket deleted.'];
+}
+
+/**
+ * Get document requirements for a specific permit type.
+ *
+ * @return array{status: string, data: list<array>}
+ */
+function handle_get_document_requirements(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $permit_type = trim($_GET['permit_type'] ?? 'minor_renovation');
+    $valid_types = ['minor_renovation', 'major_renovation', 'new_construction'];
+    if (!in_array($permit_type, $valid_types, true)) {
+        $permit_type = 'minor_renovation';
+    }
+
+    $stmt = $pdo->prepare(
+        "SELECT * FROM permit_document_requirements
+         WHERE is_active = 1 AND FIND_IN_SET(?, required_for) > 0
+         ORDER BY sort_order ASC"
+    );
+    $stmt->execute([$permit_type]);
+
+    return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
+}
+
+/**
+ * Update neighbor consent received flag.
+ *
+ * @param array{id: int, received: bool} $data
+ * @return array{status: string, message: string}
+ */
+function handle_update_neighbor_consent(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $id       = (int)($data['id'] ?? 0);
+    $received = !empty($data['received']);
+    if (!$id) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Permit ID is required'];
+    }
+
+    $stmt = $pdo->prepare("SELECT id, permit_number FROM construction_permits WHERE id = ?");
+    $stmt->execute([$id]);
+    if (!$stmt->fetch()) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Permit not found'];
+    }
+
+    $pdo->prepare(
+        "UPDATE construction_permits SET neighbor_consent_received = ? WHERE id = ?"
+    )->execute([$received ? 1 : 0, $id]);
+
+    $username = get_username($pdo, $user_id);
+    $action = $received ? 'confirmed' : 'revoked';
+    add_system_comment($pdo, $id, "Neighbor consent {$action} by {$username}.", $user_id, $username);
+
+    return ['status' => 'success', 'message' => "Neighbor consent {$action}."];
 }

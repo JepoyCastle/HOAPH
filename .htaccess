@@ -1,0 +1,27 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# HOA System — web hardening (Phase 0 containment)
+#
+# Deny-only rules (no routing changes) that stop sensitive files/dirs from being
+# served over HTTP. Requires AllowOverride (FileInfo, Limit, AuthConfig) in the
+# Apache vhost. For production, prefer the equivalent <Directory>/<Location>
+# blocks in the vhost (see REMEDIATION_PLAN.md Phase 0) — .htaccess is the
+# quick, portable belt-and-suspenders layer.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Block all dotfiles/dirs (.git, .env, .gitignore, .vscode, .github …) except ACME.
+RedirectMatch 404 /\.(?!well-known)
+
+# Never serve source/config/data files by extension.
+<FilesMatch "\.(sql|gz|tgz|bak|dump|log|sh|py|ini|lock|neon|md|dist|example)$">
+    Require all denied
+</FilesMatch>
+
+# Never serve PHP config files directly.
+<FilesMatch "^config(\.local)?\.php$">
+    Require all denied
+</FilesMatch>
+
+# Block sensitive directories. Unanchored so it also matches subdirectory
+# installs (e.g. /hoaph/temp/… on local XAMPP as well as /temp/… in production).
+# NOTE: demo/ is intentionally left public.
+RedirectMatch 404 /(temp|backups|migrations|scripts|node_modules|vendor|tests)/

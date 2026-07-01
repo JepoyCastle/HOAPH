@@ -282,6 +282,7 @@ function handle_restore_officer_remember(PDO $pdo, array $data): void {
     $_SESSION['first_name']         = $row['first_name'];
     $_SESSION['last_name']          = $row['last_name'];
     $_SESSION['csrf_token']         = bin2hex(random_bytes(32));
+    $_SESSION['tenant_slug']        = defined('TENANT_SLUG') ? TENANT_SLUG : '';
     $_SESSION['custom_permissions'] = $row['custom_permissions']
         ? json_decode($row['custom_permissions'], true) : null;
 
@@ -521,12 +522,13 @@ function complete_login(PDO $pdo, array $user, bool $remember_me): void {
 
     // Set session
     session_regenerate_id(true);
-    $_SESSION['user_id']    = $user['id'];
-    $_SESSION['role']       = $user['role'];
-    $_SESSION['username']   = $user['username'];
-    $_SESSION['first_name'] = $user['first_name'];
-    $_SESSION['last_name']  = $user['last_name'];
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    $_SESSION['user_id']            = $user['id'];
+    $_SESSION['role']               = $user['role'];
+    $_SESSION['username']           = $user['username'];
+    $_SESSION['first_name']         = $user['first_name'];
+    $_SESSION['last_name']          = $user['last_name'];
+    $_SESSION['csrf_token']         = bin2hex(random_bytes(32));
+    $_SESSION['tenant_slug']        = defined('TENANT_SLUG') ? TENANT_SLUG : '';
 
     $parsed_perms = $user['custom_permissions']
         ? json_decode($user['custom_permissions'], true) : null;

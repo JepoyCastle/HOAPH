@@ -1,37 +1,60 @@
 /**
  * saas_app.js — HOA PH SaaS Frontend
  *
- * Phase 3a: State management, rendering, and client-side validation.
- * Phase 3b: API wiring (all SaasApp.api* methods are stubs here).
- *
- * Routes: #register | #login | #dashboard | #verify | #resend | (default = marketing)
+ * Routes: #register | #login | #dashboard | #billing | #verify | #resend | (default = marketing)
  */
+/* global SaasWizard */
 
 const SaasApp = (() => {
     'use strict';
 
     // ─── State ───────────────────────────────────────────────────────────────
     const state = {
-        user:      null,   // { id, full_name, email, role, hoa_name, tenant_status, instance_url }
-        tenant:    null,   // { id, hoa_name, slug, plan, status, instance_url, created_at }
-        csrfToken: null,
-        page:      null,
+        user:         null,
+        tenant:       null,
+        csrfToken:    null,
+        page:         null,
+        subscription: null,
+        invoices:     null,
+        payments:     null,
+        paymentMethods: null,
+        billingOptions: null,
+        dashboardData: null,
     };
 
     // ─── Utilities ───────────────────────────────────────────────────────────
 
-    /** Escape user-supplied strings before inserting into the DOM. */
+    /**
+     * Get an element by ID cast to HTMLInputElement.
+     * @param {string} id
+     * @returns {HTMLInputElement}
+     */
+    function inputEl(id) {
+        return /** @type {HTMLInputElement} */ (document.getElementById(id));
+    }
+
     function sanitizeHTML(str) {
         if (str == null) return '';
         return String(str)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#x27;');
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;')
+            .replaceAll('"', '&quot;')
+            .replaceAll("'", '&#x27;');
     }
 
-    /** Show a dismissible Bootstrap toast. */
+    function formatCurrency(amount) {
+        const num = Number.parseFloat(amount || 0);
+        return '₱' + num.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function formatDate(dateStr) {
+        if (!dateStr) return '—';
+        return new Date(dateStr).toLocaleDateString('en-PH', {
+            year: 'numeric', month: 'short', day: 'numeric'
+        });
+    }
+
     function showToast(message, type = 'success') {
         let container = document.getElementById('saas-toast-container');
         if (!container) {
@@ -40,7 +63,9 @@ const SaasApp = (() => {
             container.style.cssText = 'position:fixed;top:1.2rem;right:1.2rem;z-index:9999;min-width:280px';
             document.body.appendChild(container);
         }
-        const bg = type === 'success' ? 'bg-success' : type === 'warning' ? 'bg-warning text-dark' : 'bg-danger';
+        let bg = 'bg-danger';
+        if (type === 'success') bg = 'bg-success';
+        else if (type === 'warning') bg = 'bg-warning text-dark';
         const id = 'toast-' + Date.now();
         container.insertAdjacentHTML('beforeend', `
             <div id="${id}" class="toast align-items-center text-white ${bg} border-0 mb-2" role="alert">
@@ -55,7 +80,6 @@ const SaasApp = (() => {
         el.addEventListener('hidden.bs.toast', () => el.remove());
     }
 
-    /** Toggle a submit button's loading state. */
     function setLoading(btn, loading) {
         if (!btn) return;
         if (loading) {
@@ -68,13 +92,18 @@ const SaasApp = (() => {
         }
     }
 
-    /** Show an inline field error beneath an input. */
+    function escHtml(str) {
+        const d = document.createElement('div');
+        d.textContent = str;
+        return d.innerHTML;
+    }
+
     function showFieldError(inputId, message) {
         const input = document.getElementById(inputId);
         if (!input) return;
         input.classList.add('is-invalid');
         let fb = input.nextElementSibling;
-        if (!fb || !fb.classList.contains('invalid-feedback')) {
+        if (!fb?.classList.contains('invalid-feedback')) {
             fb = document.createElement('div');
             fb.className = 'invalid-feedback';
             input.after(fb);
@@ -82,7 +111,6 @@ const SaasApp = (() => {
         fb.textContent = message;
     }
 
-    /** Clear all validation states in a form. */
     function clearErrors(form) {
         if (!form) return;
         form.querySelectorAll('.is-invalid').forEach(el => el.classList.remove('is-invalid'));
@@ -91,7 +119,6 @@ const SaasApp = (() => {
         if (alert) alert.remove();
     }
 
-    /** Show a full-form error banner. */
     function showFormAlert(form, message, type = 'danger') {
         clearErrors(form);
         const div = document.createElement('div');
@@ -102,12 +129,12 @@ const SaasApp = (() => {
 
     // ─── Router ──────────────────────────────────────────────────────────────
 
-    const SPA_ROUTES = new Set(['register', 'login', 'dashboard', 'verify', 'resend']);
+    const SPA_ROUTES = new Set(['register', 'login', 'dashboard', 'billing', 'account', 'verify', 'resend', 'forgot-password', 'reset-password', 'wizard']);
     const appEl = () => document.getElementById('saas-app');
     const marketingEl = () => document.getElementById('marketing-content');
 
     function navigate(hash) {
-        window.location.hash = hash;
+        globalThis.location.hash = hash;
     }
 
     function showSpaView() {
@@ -125,12 +152,28 @@ const SaasApp = (() => {
     }
 
     function route() {
-        const raw   = window.location.hash.replace('#', '').split('?')[0];
-        const query = Object.fromEntries(new URLSearchParams(window.location.hash.split('?')[1] || ''));
+        const raw   = globalThis.location.hash.replace('#', '').split('?')[0];
+        const query = Object.fromEntries(new URLSearchParams(globalThis.location.hash.split('?')[1] || ''));
         const page  = raw || 'home';
         state.page  = page;
 
         if (!SPA_ROUTES.has(page)) {
+            // If user is logged in and visits root/marketing page, redirect to dashboard
+            if (state.user || state.csrfToken) {
+                navigate('dashboard');
+                return;
+            }
+            // Check for active server session (page refresh clears JS state but cookie persists)
+            if (page === 'home') {
+                apiGetDashboard().then(res => {
+                    if (res?.status === 'success') {
+                        state.user      = res.data.user;
+                        state.tenant    = res.data.tenant;
+                        state.csrfToken = res.data.csrf_token;
+                        navigate('dashboard');
+                    }
+                }).catch(() => {});
+            }
             showMarketingView();
             return;
         }
@@ -141,18 +184,92 @@ const SaasApp = (() => {
         container.innerHTML = '';
 
         switch (page) {
-            case 'register':  renderRegisterPage(container); break;
-            case 'login':     renderLoginPage(container);    break;
-            case 'dashboard': renderDashboardPage(container); break;
-            case 'verify':    renderVerifyPage(container, query.token || ''); break;
-            case 'resend':    renderResendPage(container);   break;
+            case 'register':         renderRegisterPage(container); break;
+            case 'login':            renderLoginPage(container);    break;
+            case 'forgot-password':  renderForgotPasswordPage(container); break;
+            case 'reset-password':   renderResetPasswordPage(container, query.token || ''); break;
+            case 'dashboard':        renderDashboardPage(container); break;
+            case 'billing':          renderBillingPage(container, query); break;
+            case 'account':          renderAccountPage(container); break;
+            case 'verify':           renderVerifyPage(container, query.token || ''); break;
+            case 'resend':           renderResendPage(container);   break;
+            case 'wizard':           renderWizardPage(container);   break;
         }
     }
 
     function init() {
-        window.addEventListener('hashchange', route);
+        SaasCookies.init();
+        globalThis.addEventListener('hashchange', route);
         route();
     }
+
+    // --- Cookie consent ------------------------------------------------------
+    const SaasCookies = (() => {
+        const KEY = 'hoaph_cookie_consent_v1';
+
+        function has() {
+            try { return localStorage.getItem(KEY) === 'accepted'; } catch (_) { return false; }
+        }
+
+        function set(value) {
+            try { localStorage.setItem(KEY, value); } catch (_) {}
+        }
+
+        function dismiss() {
+            document.getElementById('saas-cookie-banner')?.remove();
+        }
+
+        function render(opts = {}) {
+            if (document.getElementById('saas-cookie-banner')) return;
+            const onAccept = opts.onAccept || (() => {});
+            const banner = document.createElement('div');
+            banner.id = 'saas-cookie-banner';
+            banner.innerHTML = `
+                <div class="saas-cookie-card shadow-lg" role="dialog" aria-label="Cookie consent">
+                    <div class="d-flex align-items-start gap-3 flex-wrap">
+                        <div class="saas-cookie-icon"><i class="bi bi-cookie"></i></div>
+                        <div class="flex-grow-1" style="min-width:240px;">
+                            <div class="fw-semibold mb-1">We use cookies</div>
+                            <div class="small text-muted">
+                                HOA PH uses essential cookies for sign-in and (if you opt in) a
+                                long-lived <em>Remember me</em> cookie so you don't have to log in
+                                every visit. We do <strong>not</strong> use advertising cookies.
+                                See our <a href="/cookies.html" target="_blank" rel="noopener">Cookie Policy</a>.
+                            </div>
+                        </div>
+                        <div class="d-flex gap-2 align-items-center ms-auto">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="saas-cookie-decline">
+                                Essential only
+                            </button>
+                            <button type="button" class="btn btn-sm btn-success fw-semibold" id="saas-cookie-accept">
+                                <i class="bi bi-check2 me-1"></i>Accept all
+                            </button>
+                        </div>
+                    </div>
+                </div>`;
+            document.body.appendChild(banner);
+            banner.querySelector('#saas-cookie-accept').addEventListener('click', () => {
+                set('accepted');
+                dismiss();
+                onAccept();
+            });
+            banner.querySelector('#saas-cookie-decline').addEventListener('click', () => {
+                set('declined');
+                dismiss();
+            });
+        }
+
+        function init() {
+            try {
+                if (localStorage.getItem(KEY)) return; // already chose
+            } catch (_) { return; }
+            render();
+        }
+
+        function requestConsent(onAccept) { render({ onAccept }); }
+
+        return { init, has, requestConsent, dismiss };
+    })();
 
     // ─── Shared card wrapper ─────────────────────────────────────────────────
 
@@ -180,6 +297,60 @@ const SaasApp = (() => {
         </div>`;
     }
 
+    // ─── Dashboard Nav (shared by dashboard + billing) ───────────────────────
+
+    function renderDashboardNav(safeName, activeTab = 'dashboard') {
+        const tabs = [
+            { id: 'dashboard', icon: 'bi-speedometer2', label: 'Dashboard' },
+            { id: 'billing',   icon: 'bi-credit-card',  label: 'Billing' },
+            { id: 'account',   icon: 'bi-gear',         label: 'Account' },
+        ];
+        const tabsHTML = tabs.map(t => `
+            <li class="nav-item">
+                <a class="nav-link ${t.id === activeTab ? 'active' : ''}" href="#${t.id}">
+                    <i class="bi ${t.icon} me-1"></i>${t.label}
+                </a>
+            </li>`).join('');
+
+        return `
+        <nav class="navbar navbar-expand-lg saas-dash-nav border-bottom">
+            <div class="container">
+                <a class="navbar-brand fw-bold text-dark" href="#">
+                    <i class="bi bi-buildings me-1 text-primary"></i> HOA PH
+                </a>
+                <ul class="navbar-nav me-auto ms-4 d-none d-md-flex">
+                    ${tabsHTML}
+                </ul>
+                <div class="ms-auto d-flex align-items-center gap-3">
+                    <span class="d-none d-md-block text-muted small">
+                        <i class="bi bi-person-circle me-1"></i>${safeName}
+                    </span>
+                    <button class="btn btn-sm btn-outline-secondary" id="dash-logout-btn">
+                        <i class="bi bi-box-arrow-right me-1"></i>Log Out
+                    </button>
+                </div>
+            </div>
+        </nav>
+        <!-- Mobile tabs -->
+        <div class="d-md-none border-bottom bg-white">
+            <div class="container">
+                <ul class="nav nav-pills nav-fill py-2">
+                    ${tabsHTML}
+                </ul>
+            </div>
+        </div>`;
+    }
+
+    function bindLogout() {
+        document.getElementById('dash-logout-btn')?.addEventListener('click', async () => {
+            await apiLogout();
+            state.user = null; state.tenant = null; state.csrfToken = null;
+            state.subscription = null; state.invoices = null; state.payments = null;
+            navigate('login');
+            showToast('You have been logged out.', 'success');
+        });
+    }
+
     // ─── Register page ────────────────────────────────────────────────────────
 
     function validateRegisterForm(data) {
@@ -188,22 +359,17 @@ const SaasApp = (() => {
             errors.hoa_name = 'HOA / association name must be at least 3 characters.';
         if (data.hoa_name && data.hoa_name.trim().length > 200)
             errors.hoa_name = 'Name must be 200 characters or fewer.';
-
         if (!data.full_name || data.full_name.trim().length < 2)
             errors.full_name = 'Please enter your full name.';
         if (data.full_name && data.full_name.trim().length > 200)
             errors.full_name = 'Name must be 200 characters or fewer.';
-
         const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
         if (!data.email || !emailRe.test(data.email))
             errors.email = 'Please enter a valid email address.';
-
         if (!data.password || data.password.length < 8)
             errors.password = 'Password must be at least 8 characters.';
-
         if (!data.confirm_password || data.password !== data.confirm_password)
             errors.confirm_password = 'Passwords do not match.';
-
         return { valid: Object.keys(errors).length === 0, errors };
     }
 
@@ -261,27 +427,20 @@ const SaasApp = (() => {
                     Create My HOA Account <i class="bi bi-arrow-right ms-1"></i>
                 </button>
             </form>`;
-
         const footer = `Already have an account? <a href="#login" class="text-primary fw-semibold">Log in</a>`;
-
-        renderAuthCard(container, 'Get Started — Free Trial', body, footer);
-
-        const form = document.getElementById('register-form');
-        bindRegisterForm(form);
+        renderAuthCard(container, 'Get Started', body, footer);
+        bindRegisterForm(document.getElementById('register-form'));
     }
 
     function bindRegisterForm(form) {
-        // Password visibility toggle
         document.getElementById('toggle-reg-pass')?.addEventListener('click', () => {
-            const inp = document.getElementById('reg-password');
+            const inp = inputEl('reg-password');
             const icon = document.querySelector('#toggle-reg-pass i');
             inp.type = inp.type === 'password' ? 'text' : 'password';
             icon.className = inp.type === 'password' ? 'bi bi-eye' : 'bi bi-eye-slash';
         });
-
-        // Password strength meter
         document.getElementById('reg-password')?.addEventListener('input', function () {
-            const val = this.value;
+            const val = /** @type {HTMLInputElement} */ (this).value;
             const bar = document.getElementById('reg-pw-bar');
             const lbl = document.getElementById('reg-pw-label');
             const wrap = document.getElementById('reg-pw-strength');
@@ -290,12 +449,12 @@ const SaasApp = (() => {
             let score = 0;
             if (val.length >= 8) score++;
             if (/[A-Z]/.test(val)) score++;
-            if (/[0-9]/.test(val)) score++;
+            if (/\d/.test(val)) score++;
             if (/[^A-Za-z0-9]/.test(val)) score++;
             const levels = [
-                { pct: 25, cls: 'bg-danger',  text: 'Weak' },
-                { pct: 50, cls: 'bg-warning',  text: 'Fair' },
-                { pct: 75, cls: 'bg-info',     text: 'Good' },
+                { pct: 25, cls: 'bg-danger', text: 'Weak' },
+                { pct: 50, cls: 'bg-warning', text: 'Fair' },
+                { pct: 75, cls: 'bg-info', text: 'Good' },
                 { pct: 100, cls: 'bg-success', text: 'Strong' },
             ];
             const lvl = levels[score - 1] || levels[0];
@@ -303,10 +462,8 @@ const SaasApp = (() => {
             bar.className = 'progress-bar ' + lvl.cls;
             lbl.textContent = lvl.text;
         });
-
-        // Real-time confirm password match
-        document.getElementById('reg-confirm')?.addEventListener('input', function () {
-            const pw = document.getElementById('reg-password')?.value || '';
+        document.getElementById('reg-confirm')?.addEventListener('input', /** @this {HTMLInputElement} */ function () {
+            const pw = inputEl('reg-password')?.value || '';
             if (this.value && this.value !== pw) {
                 this.classList.add('is-invalid');
             } else {
@@ -314,19 +471,16 @@ const SaasApp = (() => {
             }
         });
 
-        // Submit
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
             clearErrors(form);
-
             const data = {
-                hoa_name:         document.getElementById('reg-hoa-name')?.value.trim() || '',
-                full_name:        document.getElementById('reg-full-name')?.value.trim() || '',
-                email:            document.getElementById('reg-email')?.value.trim().toLowerCase() || '',
-                password:         document.getElementById('reg-password')?.value || '',
-                confirm_password: document.getElementById('reg-confirm')?.value || '',
+                hoa_name:         inputEl('reg-hoa-name')?.value.trim() || '',
+                full_name:        inputEl('reg-full-name')?.value.trim() || '',
+                email:            inputEl('reg-email')?.value.trim().toLowerCase() || '',
+                password:         inputEl('reg-password')?.value || '',
+                confirm_password: inputEl('reg-confirm')?.value || '',
             };
-
             const { valid, errors } = validateRegisterForm(data);
             if (!valid) {
                 if (errors.hoa_name)        showFieldError('reg-hoa-name', errors.hoa_name);
@@ -336,22 +490,17 @@ const SaasApp = (() => {
                 if (errors.confirm_password) showFieldError('reg-confirm', errors.confirm_password);
                 return;
             }
-
             const btn = document.getElementById('reg-submit');
             setLoading(btn, true);
-
-            // Phase 3b: replace stub with real API call
             const result = await apiRegister({
-                hoa_name:  data.hoa_name,
-                full_name: data.full_name,
-                email:     data.email,
-                password:  data.password,
+                hoa_name: data.hoa_name, full_name: data.full_name,
+                email: data.email, password: data.password,
             });
-
             setLoading(btn, false);
-
             if (result?.status === 'success') {
                 renderRegisterSuccess(appEl(), sanitizeHTML(data.email));
+            } else if (result?.field === 'email') {
+                showFieldError('reg-email', result.message);
             } else {
                 showFormAlert(form, result?.message || 'Registration failed. Please try again.');
             }
@@ -414,54 +563,80 @@ const SaasApp = (() => {
                     Your email is not yet verified.
                     <a href="#resend" class="alert-link ms-1">Resend verification link</a>
                 </div>
+                <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="login-remember">
+                        <label class="form-check-label small" for="login-remember">
+                            Keep me signed in for 30 days
+                        </label>
+                    </div>
+                    <a href="#forgot-password" class="text-muted small">Forgot your password?</a>
+                </div>
+                <p id="login-remember-hint" class="text-muted small mb-3 d-none">
+                    <i class="bi bi-info-circle me-1"></i>
+                    Uses a secure cookie on this device. We&rsquo;ll ask you to accept cookies first.
+                </p>
                 <button type="submit" id="login-submit" class="btn btn-primary btn-lg w-100 fw-semibold">
                     Log In <i class="bi bi-arrow-right ms-1"></i>
                 </button>
             </form>`;
-
         const footer = `Don't have an account? <a href="#register" class="text-primary fw-semibold">Get started free</a>`;
-
         renderAuthCard(container, 'Log In to HOA PH', body, footer);
-
         bindLoginForm(document.getElementById('login-form'));
     }
 
     function bindLoginForm(form) {
         document.getElementById('toggle-login-pass')?.addEventListener('click', () => {
-            const inp  = document.getElementById('login-password');
+            const inp  = inputEl('login-password');
             const icon = document.querySelector('#toggle-login-pass i');
             inp.type   = inp.type === 'password' ? 'text' : 'password';
             icon.className = inp.type === 'password' ? 'bi bi-eye' : 'bi bi-eye-slash';
         });
-
+        const remember = document.getElementById('login-remember');
+        const hint     = document.getElementById('login-remember-hint');
+        remember?.addEventListener('change', () => {
+            const consent = SaasCookies.has();
+            if (remember.checked && !consent) {
+                hint?.classList.remove('d-none');
+                SaasCookies.requestConsent(() => {
+                    hint?.classList.add('d-none');
+                });
+            } else {
+                hint?.classList.add('d-none');
+            }
+        });
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
             clearErrors(form);
             document.getElementById('login-not-verified')?.classList.add('d-none');
-
+            const wantRemember = !!remember?.checked;
             const data = {
-                email:    document.getElementById('login-email')?.value.trim().toLowerCase() || '',
-                password: document.getElementById('login-password')?.value || '',
+                email:    inputEl('login-email')?.value.trim().toLowerCase() || '',
+                password: inputEl('login-password')?.value || '',
+                remember: wantRemember ? 1 : 0,
+                cookie_consent: SaasCookies.has() ? 1 : 0,
             };
-
             const { valid, errors } = validateLoginForm(data);
             if (!valid) {
                 if (errors.email)    showFieldError('login-email', errors.email);
                 if (errors.password) showFieldError('login-password', errors.password);
                 return;
             }
-
             const btn = document.getElementById('login-submit');
             setLoading(btn, true);
-
-            // Phase 3b: replace stub with real API call
             const result = await apiLogin(data);
-
             setLoading(btn, false);
-
             if (result?.status === 'success') {
                 state.user      = result.user;
                 state.csrfToken = result.csrf_token;
+                // Build tenant from login response so dashboard renders correctly immediately
+                state.tenant = {
+                    hoa_name:     result.user.hoa_name || '',
+                    status:       result.user.tenant_status || 'active',
+                    instance_url: result.user.instance_url || '',
+                    plan:         result.user.plan || 'trial',
+                    admin_login:  result.user.email,
+                };
                 navigate('dashboard');
             } else if (result?.code === 'email_not_verified') {
                 document.getElementById('login-not-verified')?.classList.remove('d-none');
@@ -469,6 +644,168 @@ const SaasApp = (() => {
                 showFormAlert(form, result?.message || 'Invalid email or password.');
             }
         });
+    }
+
+    // ─── Forgot / Reset Password ─────────────────────────────────────────────
+
+    function renderForgotPasswordPage(container) {
+        const body = `
+            <p class="text-muted mb-4">Enter your email address and we'll send you a link to reset your password.</p>
+            <form id="forgot-form" novalidate>
+                <div class="mb-4">
+                    <label for="forgot-email" class="form-label fw-semibold">
+                        <i class="bi bi-envelope me-1 text-primary"></i>Email Address
+                    </label>
+                    <input type="email" id="forgot-email" class="form-control form-control-lg"
+                           placeholder="you@example.com" autocomplete="email">
+                </div>
+                <button type="submit" id="forgot-submit" class="btn btn-primary btn-lg w-100 fw-semibold">
+                    Send Reset Link <i class="bi bi-send ms-1"></i>
+                </button>
+            </form>`;
+        const footer = `Remember your password? <a href="#login" class="text-primary fw-semibold">Log in</a>`;
+        renderAuthCard(container, 'Forgot Password', body, footer);
+
+        document.getElementById('forgot-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const form = /** @type {HTMLElement} */ (e.target);
+            clearErrors(form);
+            const email = inputEl('forgot-email')?.value.trim().toLowerCase() || '';
+            if (!email || !/\S+@\S+\.\S+/.test(email)) {
+                showFieldError('forgot-email', 'Please enter a valid email address.');
+                return;
+            }
+            const btn = document.getElementById('forgot-submit');
+            setLoading(btn, true);
+            const res = await apiForgotPassword(email);
+            setLoading(btn, false);
+            if (res?.status === 'success') {
+                form.innerHTML = `
+                    <div class="text-center py-3">
+                        <i class="bi bi-check-circle-fill text-success" style="font-size:3rem"></i>
+                        <h5 class="mt-3">Check Your Email</h5>
+                        <p class="text-muted">${escHtml(res.message)}</p>
+                        <a href="#login" class="btn btn-outline-primary mt-2">Back to Login</a>
+                    </div>`;
+            } else {
+                showFormAlert(form, res?.message || 'Something went wrong. Please try again.');
+            }
+        });
+    }
+
+    function renderResetPasswordPage(container, token) {
+        if (!token) {
+            renderAuthCard(container, 'Invalid Link', `
+                <div class="text-center py-3">
+                    <i class="bi bi-x-circle-fill text-danger" style="font-size:3rem"></i>
+                    <p class="text-muted mt-3">This reset link is invalid or missing a token.</p>
+                    <a href="#forgot-password" class="btn btn-primary mt-2">Request a new link</a>
+                </div>`, '');
+            return;
+        }
+
+        // Show loading while we validate the token
+        renderAuthCard(container, 'Reset Password', `
+            <div class="text-center py-4">
+                <div class="spinner-border text-primary" role="status"></div>
+                <p class="text-muted mt-3">Validating your reset link…</p>
+            </div>`, '');
+
+        apiValidateResetToken(token).then(res => {
+            if (res?.status !== 'success') {
+                const showRetry = res?.code === 'token_expired';
+                renderAuthCard(container, 'Reset Password', `
+                    <div class="text-center py-3">
+                        <i class="bi bi-x-circle-fill text-danger" style="font-size:3rem"></i>
+                        <p class="text-muted mt-3">${escHtml(res?.message || 'Invalid link.')}</p>
+                        ${showRetry ? '<a href="#forgot-password" class="btn btn-primary mt-2">Request a new link</a>' : '<a href="#login" class="btn btn-outline-primary mt-2">Back to Login</a>'}
+                    </div>`, '');
+                return;
+            }
+
+            // Token is valid — show the reset form
+            const body = `
+                <p class="text-muted mb-4">Choose a new password for your account.</p>
+                <form id="reset-form" novalidate>
+                    <div class="mb-3">
+                        <label for="reset-password" class="form-label fw-semibold">
+                            <i class="bi bi-lock me-1 text-primary"></i>New Password
+                        </label>
+                        <div class="input-group">
+                            <input type="password" id="reset-password" class="form-control form-control-lg"
+                                   placeholder="At least 8 characters" autocomplete="new-password">
+                            <button type="button" class="btn btn-outline-secondary" id="toggle-reset-pass">
+                                <i class="bi bi-eye"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="mb-4">
+                        <label for="reset-confirm" class="form-label fw-semibold">
+                            <i class="bi bi-lock-fill me-1 text-primary"></i>Confirm Password
+                        </label>
+                        <input type="password" id="reset-confirm" class="form-control form-control-lg"
+                               placeholder="Re-enter password" autocomplete="new-password">
+                    </div>
+                    <button type="submit" id="reset-submit" class="btn btn-primary btn-lg w-100 fw-semibold">
+                        Reset Password <i class="bi bi-check-lg ms-1"></i>
+                    </button>
+                </form>`;
+            const footer = `Remember your password? <a href="#login" class="text-primary fw-semibold">Log in</a>`;
+            renderAuthCard(container, 'Reset Password', body, footer);
+
+            document.getElementById('toggle-reset-pass')?.addEventListener('click', () => {
+                const inp  = inputEl('reset-password');
+                const icon = document.querySelector('#toggle-reset-pass i');
+                inp.type   = inp.type === 'password' ? 'text' : 'password';
+                icon.className = inp.type === 'password' ? 'bi bi-eye' : 'bi bi-eye-slash';
+            });
+
+            document.getElementById('reset-form').addEventListener('submit', async (ev) => {
+                ev.preventDefault();
+                const form = /** @type {HTMLElement} */ (ev.target);
+                clearErrors(form);
+                const password         = inputEl('reset-password')?.value || '';
+                const confirm_password = inputEl('reset-confirm')?.value || '';
+                if (password.length < 8) {
+                    showFieldError('reset-password', 'Password must be at least 8 characters.');
+                    return;
+                }
+                // eslint-disable-next-line security/detect-possible-timing-attacks
+                if (password !== confirm_password) {
+                    showFieldError('reset-confirm', 'Passwords do not match.');
+                    return;
+                }
+                const btn = document.getElementById('reset-submit');
+                setLoading(btn, true);
+                const result = await apiResetPassword(token, password, confirm_password);
+                setLoading(btn, false);
+                if (result?.status === 'success') {
+                    form.innerHTML = `
+                        <div class="text-center py-3">
+                            <i class="bi bi-check-circle-fill text-success" style="font-size:3rem"></i>
+                            <h5 class="mt-3">Password Reset!</h5>
+                            <p class="text-muted">${escHtml(result.message)}</p>
+                            <a href="#login" class="btn btn-primary mt-2">Log In</a>
+                        </div>`;
+                } else {
+                    showFormAlert(form, result?.message || 'Reset failed. Please try again.');
+                }
+            });
+        });
+    }
+
+    // ─── Password reset API calls ─────────────────────────────────────────────
+
+    async function apiForgotPassword(email) {
+        return apiCall('forgot_password', { email });
+    }
+
+    async function apiValidateResetToken(token) {
+        return apiCall('validate_reset_token', { token });
+    }
+
+    async function apiResetPassword(token, password, confirm_password) {
+        return apiCall('reset_password', { token, password, confirm_password });
     }
 
     // ─── Verify email page ────────────────────────────────────────────────────
@@ -482,8 +819,6 @@ const SaasApp = (() => {
             );
             return;
         }
-
-        // Show loading state while Phase 3b performs the actual verify call
         renderAuthCard(container,
             '<i class="bi bi-envelope-check text-primary me-2"></i>Verifying Your Email…',
             `<div class="text-center py-3">
@@ -493,13 +828,11 @@ const SaasApp = (() => {
                 <p class="text-muted mt-3 mb-0">Verifying your email address, please wait.</p>
              </div>`,
         );
-
-        // Phase 3b: call apiVerify(token) and render result
         apiVerify(token).then(result => {
             if (result?.status === 'success' && result?.code === 'active') {
                 renderAuthCard(container,
                     '<i class="bi bi-check-circle-fill text-success me-2"></i>Email Verified!',
-                    `<p class="text-muted mb-4">Your email has been verified and your HOA instance is ready.</p>
+                    `<p class="text-muted mb-4">Your email has been verified and your HOA instance is ready. Check your email for login credentials.</p>
                      <a href="#login" class="btn btn-primary btn-lg w-100 fw-semibold">
                          Log In Now <i class="bi bi-arrow-right ms-1"></i>
                      </a>`
@@ -543,15 +876,13 @@ const SaasApp = (() => {
                     Send Verification Link <i class="bi bi-send ms-1"></i>
                 </button>
             </form>`;
-
         renderAuthCard(container, 'Resend Verification Email', body,
             `<a href="#login" class="text-primary fw-semibold">Back to Login</a>`);
-
         document.getElementById('resend-form')?.addEventListener('submit', async (e) => {
             e.preventDefault();
-            const form  = e.currentTarget;
+            const form  = /** @type {HTMLElement} */ (e.currentTarget);
             clearErrors(form);
-            const email = document.getElementById('resend-email')?.value.trim().toLowerCase() || '';
+            const email = inputEl('resend-email')?.value.trim().toLowerCase() || '';
             const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
             if (!emailRe.test(email)) {
                 showFieldError('resend-email', 'Please enter a valid email address.');
@@ -559,10 +890,8 @@ const SaasApp = (() => {
             }
             const btn = document.getElementById('resend-submit');
             setLoading(btn, true);
-            // Phase 3b: real API call
             await apiResend(email);
             setLoading(btn, false);
-            // Always show the generic message (anti-enumeration)
             form.innerHTML = `
                 <div class="alert alert-success">
                     <i class="bi bi-check-circle me-1"></i>
@@ -577,52 +906,84 @@ const SaasApp = (() => {
 
     const STATUS_CONFIG = {
         pending_verification: {
-            icon:    'bi-envelope-exclamation',
-            color:   'warning',
-            label:   'Awaiting Email Verification',
+            icon: 'bi-envelope-exclamation', color: 'warning',
+            label: 'Awaiting Email Verification',
             message: 'Check your inbox and click the verification link to activate your account.',
-            action:  `<a href="#resend" class="btn btn-warning">Resend Verification Email</a>`,
+            action: `<a href="#resend" class="btn btn-warning">Resend Verification Email</a>`,
         },
         pending_provisioning: {
-            icon:    'bi-gear-wide-connected',
-            color:   'info',
-            label:   'Setting Up Your HOA System…',
+            icon: 'bi-gear-wide-connected', color: 'info',
+            label: 'Setting Up Your HOA System…',
             message: 'Your HOA instance is being provisioned. This usually takes less than a minute.',
-            action:  `<button class="btn btn-outline-info" onclick="window.location.reload()">
-                          <i class="bi bi-arrow-clockwise me-1"></i>Refresh Status
-                      </button>`,
+            action: `<button class="btn btn-outline-info" onclick="window.location.reload()">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Refresh Status</button>`,
         },
         active: {
-            icon:    'bi-check-circle-fill',
-            color:   'success',
-            label:   'Active',
-            message: 'Your HOA management system is live and ready to use.',
-            action:  null,   // replaced dynamically with the instance_url button
+            icon: 'bi-check-circle-fill', color: 'success',
+            label: 'Active', message: 'Your HOA management system is live and ready to use.',
+            action: null,
         },
         suspended: {
-            icon:    'bi-slash-circle',
-            color:   'danger',
-            label:   'Account Suspended',
-            message: 'Your account has been suspended. Please contact support.',
-            action:  null,
+            icon: 'bi-slash-circle', color: 'danger',
+            label: 'Account Suspended', message: 'Your account has been suspended. Please contact support.',
+            action: null,
         },
         cancelled: {
-            icon:    'bi-x-circle',
-            color:   'secondary',
-            label:   'Cancelled',
-            message: 'This account has been cancelled.',
-            action:  null,
+            icon: 'bi-x-circle', color: 'secondary',
+            label: 'Cancelled', message: 'This account has been cancelled.',
+            action: null,
         },
     };
 
-    function renderDashboardPage(container) {
-        // Phase 3b will populate state.user/tenant via apiGetDashboard()
-        // Phase 3a: show placeholder layout or "loading" state
-        const user   = state.user;
-        const tenant = state.tenant;
+    async function ensureDashboardData() {
+        // Always fetch fresh data from server to get accurate tenant status
+        const result = await apiGetDashboard();
+        if (result?.status === 'success') {
+            state.user      = result.data.user;
+            state.tenant    = result.data.tenant;
+            state.csrfToken = result.data.csrf_token;
+            state.dashboardData = result.data;
+            return true;
+        }
+        return false;
+    }
 
-        if (!user) {
-            // Not yet populated (Phase 3a placeholder)
+    // ─── Wizard Page ───────────────────────────────────────────────────────
+
+    async function renderWizardPage(container) {
+        if (!state.user) {
+            container.innerHTML = `
+            <div class="saas-auth-bg">
+                <div class="container py-5 text-center">
+                    <div class="spinner-border text-primary" role="status"></div>
+                    <p class="text-muted mt-3">Loading setup wizard…</p>
+                </div>
+            </div>`;
+            const ok = await ensureDashboardData();
+            if (!ok) { navigate('login'); return; }
+        } else {
+            const ok = await ensureDashboardData();
+            if (!ok) { navigate('login'); return; }
+        }
+
+        const safeName = sanitizeHTML(state.user?.name || '');
+
+        // Initialize SaasWizard with our helpers
+        SaasWizard.init(apiCall, showToast, navigate, () => state.csrfToken);
+
+        container.innerHTML = `
+        <div class="saas-dashboard-bg">
+            ${renderDashboardNav(safeName, 'wizard')}
+            <div class="container py-4 py-md-5" id="wizard-container"></div>
+        </div>`;
+        bindLogout();
+
+        const wizContainer = document.getElementById('wizard-container');
+        if (wizContainer) await SaasWizard.render(wizContainer);
+    }
+
+    function renderDashboardPage(container) { // NOSONAR — large render function
+        if (!state.user || !state.dashboardData) {
             container.innerHTML = `
             <div class="saas-auth-bg">
                 <div class="container py-5 text-center">
@@ -632,153 +993,1533 @@ const SaasApp = (() => {
                     <p class="text-muted mt-3">Loading your dashboard…</p>
                 </div>
             </div>`;
-            // Phase 3b: call apiGetDashboard() then re-render
-            apiGetDashboard().then(result => {
-                if (result?.status === 'success') {
-                    state.user      = result.data.user;
-                    state.tenant    = result.data.tenant;
-                    state.csrfToken = result.data.csrf_token;
-                    renderDashboardPage(container);
-                } else {
-                    // Not authenticated — redirect to login
-                    navigate('login');
-                }
+            ensureDashboardData().then(ok => {
+                if (ok) renderDashboardPage(container);
+                else navigate('login');
             });
             return;
         }
 
+        const user   = state.user;
+        const tenant = state.tenant;
+        const dd     = state.dashboardData || {};
+        const sub    = dd.subscription_summary;
+        const stats  = dd.stats || {};
+        const recentInv = dd.recent_invoices || [];
         const status   = tenant?.status || 'pending_verification';
         const cfg      = STATUS_CONFIG[status] || STATUS_CONFIG['pending_verification'];
         const safeName = sanitizeHTML(user.full_name);
         const safeHoa  = sanitizeHTML(tenant?.hoa_name || '');
         const safePlan = sanitizeHTML(tenant?.plan || 'trial');
 
-        let actionHTML = cfg.action || '';
-        if (status === 'active' && tenant?.instance_url) {
-            const safeUrl = sanitizeHTML(tenant.instance_url);
-            const safeLogin = sanitizeHTML(tenant.admin_login || user.email);
-            actionHTML = `
-                <div class="alert alert-info border-0 mb-3">
-                    <h6 class="fw-semibold mb-2"><i class="bi bi-key me-1"></i>Your HOA Login Credentials</h6>
-                    <div class="d-flex flex-column gap-1 small">
-                        <div><strong>URL:</strong> <a href="${safeUrl}" target="_blank" rel="noopener">${safeUrl}</a></div>
-                        <div><strong>Username:</strong> <code>${safeLogin}</code></div>
-                        <div><strong>Password:</strong> Same as your HOA PH account password</div>
+        // ── Pre-active statuses (verification, provisioning) ──
+        if (['pending_verification', 'pending_provisioning'].includes(status)) {
+            container.innerHTML = `
+            <div class="saas-dashboard-bg">
+                ${renderDashboardNav(safeName, 'dashboard')}
+                <div class="container py-4 py-md-5">
+                    <div class="dash-welcome mb-4">
+                        <h3>Welcome, ${safeName}</h3>
+                        <p>${sanitizeHTML(safeHoa)}</p>
+                    </div>
+                    <div class="row justify-content-center">
+                        <div class="col-12 col-md-8 col-lg-6">
+                            <div class="dash-card">
+                                <div class="dash-card-body text-center py-5">
+                                    <div class="mb-3">
+                                        <i class="bi ${cfg.icon} fs-1 text-${cfg.color}"></i>
+                                    </div>
+                                    <h5 class="fw-bold mb-2">${sanitizeHTML(cfg.label)}</h5>
+                                    <p class="text-muted mb-4">${sanitizeHTML(cfg.message)}</p>
+                                    ${cfg.action || ''}
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
-                <a href="${safeUrl}" class="btn btn-success btn-lg fw-semibold" target="_blank" rel="noopener">
-                    <i class="bi bi-box-arrow-up-right me-2"></i>Open My HOA System
-                </a>`;
+            </div>`;
+            bindLogout();
+            return;
+        }
+
+        // ── Suspended / cancelled banner ──
+        let alertBanner = '';
+        if (status === 'suspended') {
+            alertBanner = `<div class="alert alert-danger border-0 d-flex align-items-center gap-2 mb-4">
+                <i class="bi bi-slash-circle fs-5"></i>
+                <div><strong>Account Suspended</strong> — Please contact support to restore access.</div>
+            </div>`;
+        } else if (status === 'cancelled') {
+            alertBanner = `<div class="alert alert-secondary border-0 d-flex align-items-center gap-2 mb-4">
+                <i class="bi bi-x-circle fs-5"></i>
+                <div><strong>Account Cancelled</strong> — Your subscription has been cancelled.
+                    ${sub ? ` Access continues until ${formatDate(sub.current_period_end)}.` : ''}</div>
+            </div>`;
+        } else if (!sub) {
+            const trialDays = Number.parseInt(dd.trial_days_left) || 0;
+            if (trialDays > 0) {
+                alertBanner = `<div class="alert alert-info border-0 d-flex align-items-center justify-content-between gap-2 mb-4">
+                    <div>
+                        <i class="bi bi-clock-history fs-5 me-1"></i>
+                        <strong>Free Trial — ${trialDays} day${trialDays === 1 ? '' : 's'} remaining</strong> — Subscribe to a plan to extend access by 15 days.
+                    </div>
+                    <a href="#billing" class="btn btn-primary btn-sm fw-semibold">
+                        <i class="bi bi-credit-card me-1"></i>View Plans
+                    </a>
+                </div>`;
+            } else {
+                alertBanner = `<div class="alert alert-warning border-0 d-flex align-items-center justify-content-between gap-2 mb-4">
+                    <div>
+                        <i class="bi bi-exclamation-triangle fs-5 me-1"></i>
+                        <strong>Trial Expired</strong> — Subscribe to a plan to restore access to your HOA system.
+                    </div>
+                    <a href="#billing" class="btn btn-warning btn-sm fw-semibold">
+                        <i class="bi bi-credit-card me-1"></i>Subscribe Now
+                    </a>
+                </div>`;
+            }
+        }
+
+        // ── Subscription status pill ──
+        const subStatus = sub?.status || 'none';
+        /** @param {string} s */
+        function subStatusLabel(s) {
+            const labels = { active: 'Active', trialing: 'Trial', past_due: 'Past Due', cancelled: 'Cancelled' };
+            return labels[s] || sanitizeHTML(s);
+        }
+        let subStatusPill;
+        if (sub) {
+            subStatusPill = `<span class="dash-status-pill ${subStatus}">
+                   <i class="bi bi-circle-fill" style="font-size:0.5rem"></i> ${subStatusLabel(subStatus)}
+               </span>`;
+        } else if (Number.parseInt(dd.trial_days_left) > 0) {
+            subStatusPill = '<span class="dash-status-pill trialing"><i class="bi bi-circle-fill" style="font-size:0.5rem"></i> Free Trial</span>';
+        } else {
+            subStatusPill = '<span class="dash-status-pill cancelled"><i class="bi bi-circle-fill" style="font-size:0.5rem"></i> Trial Expired</span>';
+        }
+
+        // ── Stat cards ──
+        const trialDaysLeft = Number.parseInt(dd.trial_days_left) || 0;
+        const subDaysLeft = sub?.days_remaining ?? 0;
+        const isOnTrial = !sub || sub.status === 'trialing';
+        let trialHTML;
+        if (isOnTrial) {
+            const dangerClass = trialDaysLeft <= 3 ? 'text-danger' : '';
+            const trialMsg = sub ? 'Subscribe to extend +15 days' : '14-day free trial';
+            trialHTML = `<div class="dash-stat-label">Trial remaining</div>
+               <div class="dash-stat-value ${dangerClass}">${trialDaysLeft}<small class="fs-6 fw-normal text-muted ms-1">days</small></div>
+               <div class="text-muted small">${trialMsg}</div>`;
+        } else {
+            trialHTML = `<div class="dash-stat-label">Period remaining</div>
+               <div class="dash-stat-value">${subDaysLeft}<small class="fs-6 fw-normal text-muted ms-1">days</small></div>`;
+        }
+
+        const propCount = stats.property_count || 0;
+        const maxProp = stats.max_properties || 0;
+        const propPct = maxProp > 0 ? Math.min(100, Math.round((propCount / maxProp) * 100)) : 0;
+        let propBarColor = '#22c55e';
+        if (propPct >= 90) propBarColor = '#ef4444';
+        else if (propPct >= 70) propBarColor = '#f59e0b';
+
+        const totalPaid = Number.parseFloat(stats.total_paid || 0);
+        const payCount = stats.payment_count || 0;
+
+        // ── Quick actions ──
+        const safeUrl = sanitizeHTML(tenant?.instance_url || '');
+        const wizardDone = dd.wizard_completed === true;
+        const hasActiveSub = sub && (sub.status === 'active' || sub.status === 'trialing');
+        const hasActiveTrial = (Number.parseInt(dd.trial_days_left) || 0) > 0;
+        const canAccessHoa = hasActiveSub || hasActiveTrial;
+        const quickActions = [];
+        if (status === 'active' && safeUrl && canAccessHoa && wizardDone) {
+            quickActions.push({
+                icon: 'bi-box-arrow-up-right', bg: 'bg-success bg-opacity-10 text-success',
+                label: 'Open HOA System', desc: 'Access your management portal',
+                href: safeUrl, external: true,
+            });
+        } else if (status === 'active' && safeUrl && canAccessHoa && !wizardDone) {
+            quickActions.push({
+                icon: 'bi-gear-wide-connected', bg: 'bg-info bg-opacity-10 text-info',
+                label: 'Complete Setup', desc: 'Finish the setup wizard to access your HOA system',
+                href: '#wizard',
+            });
+        }
+        quickActions.push({
+            icon: 'bi-credit-card', bg: 'bg-primary bg-opacity-10 text-primary',
+            label: 'Manage Billing', desc: 'Invoices, payments & subscription',
+            href: '#billing',
+        });
+        if (sub?.status === 'trialing') {
+            quickActions.push({
+                icon: 'bi-rocket-takeoff', bg: 'bg-warning bg-opacity-10 text-warning',
+                label: 'Complete Payment', desc: 'Finish payment to activate your plan',
+                href: '#billing',
+            });
+        }
+
+        // ── Recent invoices mini-table ──
+        const invStatusBadge = (s) => {
+            const map = { draft:'secondary', pending:'warning', paid:'success', overdue:'danger', cancelled:'secondary', refunded:'info', void:'secondary' };
+            return `<span class="badge bg-${map[s] || 'secondary'} bg-opacity-75">${sanitizeHTML(s)}</span>`;
+        };
+        const invRows = recentInv.length > 0
+            ? recentInv.map(inv => `
+                <tr>
+                    <td class="fw-medium">${sanitizeHTML(inv.invoice_number)}</td>
+                    <td>${formatCurrency(inv.amount)}</td>
+                    <td>${invStatusBadge(inv.status)}</td>
+                    <td class="text-muted">${formatDate(inv.paid_at || inv.due_date)}</td>
+                </tr>`).join('')
+            : `<tr><td colspan="4" class="text-center text-muted py-3">No invoices yet</td></tr>`;
+
+        // ── Account info ──
+        const memberSince = tenant?.created_at
+            ? new Date(tenant.created_at).toLocaleDateString('en-PH', { year:'numeric', month:'long', day:'numeric' })
+            : '—';
+
+        // ── Instance credentials (for active tenants with active subscription + completed wizard) ──
+        let credentialsCard = '';
+        if (status === 'active' && safeUrl && canAccessHoa && wizardDone) {
+            const safeLogin = sanitizeHTML(tenant.admin_login || user.email);
+            credentialsCard = `
+            <div class="dash-card">
+                <div class="dash-card-header">
+                    <h6><i class="bi bi-key me-2 text-primary"></i>HOA System Access</h6>
+                    <a href="${safeUrl}" target="_blank" rel="noopener" class="btn btn-sm btn-success">
+                        <i class="bi bi-box-arrow-up-right me-1"></i>Open
+                    </a>
+                </div>
+                <div class="dash-card-body">
+                    <div class="dash-info-row">
+                        <span class="label">Instance URL</span>
+                        <a href="${safeUrl}" target="_blank" rel="noopener" class="value text-primary text-decoration-none">${safeUrl}</a>
+                    </div>
+                    <div class="dash-info-row">
+                        <span class="label">Username</span>
+                        <span class="value"><code>${safeLogin}</code></span>
+                    </div>
+                    <div class="dash-info-row">
+                        <span class="label">Password</span>
+                        <span class="value text-muted">Same as your HOA PH password</span>
+                    </div>
+                </div>
+            </div>`;
         }
 
         container.innerHTML = `
         <div class="saas-dashboard-bg">
-            <nav class="navbar navbar-expand-lg saas-dash-nav">
-                <div class="container">
-                    <a class="navbar-brand fw-bold text-dark" href="#">
-                        <i class="bi bi-buildings me-1 text-primary"></i> HOA PH
-                    </a>
-                    <div class="ms-auto d-flex align-items-center gap-3">
-                        <span class="d-none d-md-block text-muted small">
-                            <i class="bi bi-person-circle me-1"></i>${safeName}
-                        </span>
-                        <button class="btn btn-sm btn-outline-secondary" id="dash-logout-btn">
-                            <i class="bi bi-box-arrow-right me-1"></i>Log Out
-                        </button>
-                    </div>
-                </div>
-            </nav>
-
+            ${renderDashboardNav(safeName, 'dashboard')}
             <div class="container py-4 py-md-5">
-                <!-- Welcome -->
-                <div class="mb-4">
-                    <h4 class="fw-bold mb-1">Welcome back, ${safeName} 👋</h4>
-                    <p class="text-muted mb-0">Managing <strong>${safeHoa}</strong> &mdash; ${safePlan} plan</p>
-                </div>
 
-                <!-- Status card -->
-                <div class="card border-0 shadow-sm mb-4">
-                    <div class="card-body p-4">
-                        <div class="d-flex align-items-center gap-3 mb-3">
-                            <div class="saas-status-icon text-${cfg.color}">
-                                <i class="bi ${cfg.icon} fs-2"></i>
-                            </div>
-                            <div>
-                                <div class="fw-semibold">${sanitizeHTML(cfg.label)}</div>
-                                <div class="text-muted small">${sanitizeHTML(cfg.message)}</div>
-                            </div>
+                <!-- Welcome Banner -->
+                <div class="dash-welcome mb-4">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+                        <div>
+                            <h3>Welcome back, ${safeName}</h3>
+                            <p><i class="bi bi-building me-1"></i>${safeHoa} &mdash; <span class="text-capitalize">${safePlan}</span> plan ${subStatusPill}</p>
                         </div>
-                        ${actionHTML}
+                        ${(() => {
+                            if (status === 'active' && safeUrl && canAccessHoa && wizardDone) {
+                                return `<a href="${safeUrl}" target="_blank" rel="noopener"
+                           class="btn btn-light btn-lg fw-semibold text-success">
+                            <i class="bi bi-box-arrow-up-right me-2"></i>Open HOA System
+                        </a>`;
+                            }
+                            if (status === 'active' && safeUrl && canAccessHoa) {
+                                return `<a href="#wizard"
+                           class="btn btn-light btn-lg fw-semibold text-info">
+                            <i class="bi bi-gear-wide-connected me-2"></i>Complete Setup Wizard
+                        </a>`;
+                            }
+                            return '';
+                        })()}
                     </div>
                 </div>
 
-                <!-- Account info cards -->
-                <div class="row g-3">
-                    <div class="col-12 col-md-6">
-                        <div class="card border-0 shadow-sm h-100">
-                            <div class="card-body p-4">
-                                <h6 class="fw-semibold text-muted text-uppercase small mb-3">
-                                    <i class="bi bi-person me-1"></i>Account Details
-                                </h6>
-                                <dl class="mb-0 saas-dl">
-                                    <dt>Name</dt>   <dd>${safeName}</dd>
-                                    <dt>Email</dt>  <dd>${sanitizeHTML(user.email)}</dd>
-                                    <dt>Role</dt>   <dd class="text-capitalize">${sanitizeHTML(user.role)}</dd>
-                                </dl>
+                ${alertBanner}
+
+                <!-- Stat Cards -->
+                <div class="row g-3 mb-4">
+                    <div class="col-6 col-lg-3">
+                        <div class="dash-stat-card">
+                            <div class="d-flex align-items-center gap-3 mb-2">
+                                <div class="dash-stat-icon bg-primary bg-opacity-10 text-primary">
+                                    <i class="bi bi-calendar-check"></i>
+                                </div>
+                            </div>
+                            ${trialHTML}
+                        </div>
+                    </div>
+                    <div class="col-6 col-lg-3">
+                        <div class="dash-stat-card">
+                            <div class="d-flex align-items-center gap-3 mb-2">
+                                <div class="dash-stat-icon bg-success bg-opacity-10 text-success">
+                                    <i class="bi bi-houses"></i>
+                                </div>
+                            </div>
+                            <div class="dash-stat-label">Properties</div>
+                            <div class="dash-stat-value">${propCount}<small class="fs-6 fw-normal text-muted ms-1">/ ${maxProp || '∞'}</small></div>
+                            ${maxProp > 0 ? `
+                            <div class="property-usage-bar">
+                                <div class="bar" style="width:${propPct}%;background:${propBarColor}"></div>
+                            </div>` : ''}
+                        </div>
+                    </div>
+                    <div class="col-6 col-lg-3">
+                        <div class="dash-stat-card">
+                            <div class="d-flex align-items-center gap-3 mb-2">
+                                <div class="dash-stat-icon bg-info bg-opacity-10 text-info">
+                                    <i class="bi bi-receipt"></i>
+                                </div>
+                            </div>
+                            <div class="dash-stat-label">Rate</div>
+                            <div class="dash-stat-value" style="font-size:1.4rem">${sub ? formatCurrency((() => { const m = {'quarterly':3,'annual':12}; const mo = m[sub.billing_cycle]||1; const mp = maxProp || 100; return (Number.parseFloat(sub.amount)/(mp*mo)).toFixed(2); })()) : '—'}</div>
+                            <div class="text-muted small">per property / mo</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-lg-3">
+                        <div class="dash-stat-card">
+                            <div class="d-flex align-items-center gap-3 mb-2">
+                                <div class="dash-stat-icon bg-warning bg-opacity-10 text-warning">
+                                    <i class="bi bi-cash-stack"></i>
+                                </div>
+                            </div>
+                            <div class="dash-stat-label">Total Paid</div>
+                            <div class="dash-stat-value" style="font-size:1.4rem">${formatCurrency(totalPaid)}</div>
+                            <div class="text-muted small">${payCount} payment${payCount === 1 ? '' : 's'}</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row g-4">
+                    <!-- Left Column -->
+                    <div class="col-12 col-lg-8">
+                        ${credentialsCard ? `<div class="mb-4">${credentialsCard}</div>` : ''}
+
+                        <!-- Recent Invoices -->
+                        <div class="dash-card mb-4">
+                            <div class="dash-card-header">
+                                <h6><i class="bi bi-receipt me-2 text-primary"></i>Recent Invoices</h6>
+                                <a href="#billing" class="btn btn-sm btn-outline-primary">View All</a>
+                            </div>
+                            <div class="dash-card-body p-0">
+                                <div class="table-responsive">
+                                    <table class="table table-sm table-hover align-middle mb-0">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th scope="col">Invoice</th>
+                                                <th scope="col">Amount</th>
+                                                <th scope="col">Status</th>
+                                                <th scope="col">Date</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>${invRows}</tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Account Details -->
+                        <div class="dash-card">
+                            <div class="dash-card-header">
+                                <h6><i class="bi bi-person-circle me-2 text-primary"></i>Account Details</h6>
+                            </div>
+                            <div class="dash-card-body">
+                                <div class="row">
+                                    <div class="col-sm-6">
+                                        <div class="dash-info-row">
+                                            <span class="label">Full Name</span>
+                                            <span class="value">${safeName}</span>
+                                        </div>
+                                        <div class="dash-info-row">
+                                            <span class="label">Email</span>
+                                            <span class="value">${sanitizeHTML(user.email)}</span>
+                                        </div>
+                                        <div class="dash-info-row">
+                                            <span class="label">Role</span>
+                                            <span class="value text-capitalize">${sanitizeHTML(user.role)}</span>
+                                        </div>
+                                    </div>
+                                    <div class="col-sm-6">
+                                        <div class="dash-info-row">
+                                            <span class="label">HOA Name</span>
+                                            <span class="value">${safeHoa}</span>
+                                        </div>
+                                        <div class="dash-info-row">
+                                            <span class="label">Plan</span>
+                                            <span class="value text-capitalize">${safePlan}</span>
+                                        </div>
+                                        <div class="dash-info-row">
+                                            <span class="label">Member Since</span>
+                                            <span class="value">${memberSince}</span>
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
-                    <div class="col-12 col-md-6">
-                        <div class="card border-0 shadow-sm h-100">
-                            <div class="card-body p-4">
-                                <h6 class="fw-semibold text-muted text-uppercase small mb-3">
-                                    <i class="bi bi-building me-1"></i>HOA Instance
-                                </h6>
-                                <dl class="mb-0 saas-dl">
-                                    <dt>Name</dt>   <dd>${safeHoa}</dd>
-                                    <dt>Plan</dt>   <dd class="text-capitalize">${safePlan}</dd>
-                                    <dt>Member since</dt>
-                                    <dd>${tenant?.created_at ? new Date(tenant.created_at).toLocaleDateString('en-PH', { year:'numeric', month:'long', day:'numeric' }) : '—'}</dd>
-                                </dl>
+
+                    <!-- Right Column — Quick Actions -->
+                    <div class="col-12 col-lg-4">
+                        <div class="dash-card">
+                            <div class="dash-card-header">
+                                <h6><i class="bi bi-lightning me-2 text-warning"></i>Quick Actions</h6>
+                            </div>
+                            <div class="dash-card-body d-flex flex-column gap-2">
+                                ${quickActions.map(a => `
+                                <a href="${a.external ? sanitizeHTML(a.href) : a.href}"
+                                   class="dash-quick-action"
+                                   ${a.external ? 'target="_blank" rel="noopener"' : ''}>
+                                    <div class="qa-icon ${a.bg}"><i class="bi ${a.icon}"></i></div>
+                                    <div>
+                                        <div class="qa-label">${sanitizeHTML(a.label)}</div>
+                                        <p class="qa-desc">${sanitizeHTML(a.desc)}</p>
+                                    </div>
+                                    <i class="bi bi-chevron-right ms-auto text-muted"></i>
+                                </a>`).join('')}
                             </div>
                         </div>
+
+                        ${sub ? `
+                        <!-- Subscription Summary -->
+                        <div class="dash-card mt-4">
+                            <div class="dash-card-header">
+                                <h6><i class="bi bi-credit-card me-2 text-primary"></i>Subscription</h6>
+                                ${subStatusPill}
+                            </div>
+                            <div class="dash-card-body">
+                                <div class="dash-info-row">
+                                    <span class="label">Plan</span>
+                                    <span class="value text-capitalize">${sanitizeHTML(sub.plan)}</span>
+                                </div>
+                                <div class="dash-info-row">
+                                    <span class="label">Cycle</span>
+                                    <span class="value text-capitalize">${sanitizeHTML(sub.billing_cycle)}</span>
+                                </div>
+                                <div class="dash-info-row">
+                                    <span class="label">Rate</span>
+                                    <span class="value">${(() => { const m = {'quarterly':3,'annual':12}; const mo = m[sub.billing_cycle]||1; const mp = maxProp || 100; return formatCurrency((Number.parseFloat(sub.amount)/(mp*mo)).toFixed(2)); })()}/prop/mo</span>
+                                </div>
+                                <div class="dash-info-row">
+                                    <span class="label">Renews</span>
+                                    <span class="value">${formatDate(sub.current_period_end)}</span>
+                                </div>
+                                <a href="#billing" class="btn btn-outline-primary btn-sm w-100 mt-3">
+                                    Manage Subscription <i class="bi bi-arrow-right ms-1"></i>
+                                </a>
+                            </div>
+                        </div>` : `
+                        <div class="dash-card mt-4">
+                            <div class="dash-card-body text-center py-4">
+                                <i class="bi bi-credit-card-2-front fs-1 text-muted mb-2 d-block"></i>
+                                <p class="text-muted small mb-3">No active subscription</p>
+                                <a href="#billing" class="btn btn-primary btn-sm">View Plans</a>
+                            </div>
+                        </div>`}
                     </div>
                 </div>
             </div>
         </div>`;
 
-        document.getElementById('dash-logout-btn')?.addEventListener('click', async () => {
-            await apiLogout();
-            state.user = null; state.tenant = null; state.csrfToken = null;
-            navigate('login');
-            showToast('You have been logged out.', 'success');
+        bindLogout();
+    }
+
+    // ─── Billing page ─────────────────────────────────────────────────────────
+
+    async function renderBillingPage(container, query = {}) {
+        // Ensure user data is loaded
+        if (!state.user) {
+            container.innerHTML = `
+            <div class="saas-auth-bg">
+                <div class="container py-5 text-center">
+                    <div class="spinner-border text-primary" role="status"></div>
+                    <p class="text-muted mt-3">Loading billing…</p>
+                </div>
+            </div>`;
+            const ok = await ensureDashboardData();
+            if (!ok) { navigate('login'); return; }
+        }
+
+        // Handle payment success/cancelled from checkout redirect
+        if (query.payment === 'success') {
+            showToast('Payment successful! Your subscription has been activated.', 'success');
+        } else if (query.payment === 'cancelled') {
+            showToast('Payment was cancelled. Cleaning up…', 'warning');
+            await apiCall('cancel_pending_checkout', {}, 'POST');
+        }
+
+        const safeName = sanitizeHTML(state.user.full_name);
+
+        container.innerHTML = `
+        <div class="saas-dashboard-bg">
+            ${renderDashboardNav(safeName, 'billing')}
+            <div class="container py-4 py-md-5">
+                <h4 class="fw-bold mb-4"><i class="bi bi-credit-card me-2"></i>Billing & Subscription</h4>
+                <div id="billing-subscription-section">
+                    <div class="text-center py-4">
+                        <div class="spinner-border text-primary" role="status"></div>
+                        <p class="text-muted mt-2 small">Loading subscription…</p>
+                    </div>
+                </div>
+                <div id="billing-payment-methods-section" class="mt-4"></div>
+                <div id="billing-payments-section" class="mt-4"></div>
+            </div>
+        </div>`;
+
+        bindLogout();
+
+        // Load billing data in parallel
+        const [subResult, payResult, pmResult] = await Promise.all([
+            apiGetSubscription(),
+            apiGetPayments(),
+            apiGetPaymentMethods(),
+        ]);
+
+        if (subResult?.status === 'success') {
+            state.subscription = subResult.data.subscription;
+            state.billingOptions = subResult.data.billing_options;
+            renderSubscriptionCard(document.getElementById('billing-subscription-section'), subResult.data);
+        } else {
+            document.getElementById('billing-subscription-section').innerHTML =
+                `<div class="alert alert-warning">Could not load subscription data.</div>`;
+        }
+
+        if (pmResult?.status === 'success') {
+            renderPaymentMethodsCard(document.getElementById('billing-payment-methods-section'), pmResult.data);
+        }
+
+        if (payResult?.status === 'success') {
+            state.payments = payResult.data.payments;
+            renderPaymentsCard(document.getElementById('billing-payments-section'), payResult.data);
+        }
+    }
+
+    function renderSubscriptionCard(el, data) {
+        const sub = data.subscription;
+        const options = data.billing_options || [];
+
+        if (!sub) {
+            // No subscription — Community plan, server-driven flat-fee + tail-tier breakdown.
+            const trialDaysLeft = data.trial_days_left || 0;
+            const propertyCount = Math.max(1, data.actual_property_count || 1);
+            const breakdown = data.pricing_breakdown || { rows: [], monthly_total: '0.00', effective_per_property: '0.00' };
+            const migrationCredit = data.migration_credit || { months_available: 0, eligible: false, min_properties: 100, redeemed_at: null };
+
+            // Build trial banner
+            let trialBannerHTML = '';
+            if (trialDaysLeft > 0) {
+                trialBannerHTML = `
+                <div class="alert alert-info border-0 mb-4" role="status">
+                    <div class="d-flex align-items-center">
+                        <div>
+                            <i class="bi bi-gift me-1" aria-hidden="true"></i>
+                            <strong>Free Trial</strong> — You have <strong>${trialDaysLeft} day${trialDaysLeft !== 1 ? 's' : ''}</strong> remaining.
+                            Subscribe to the Community plan any time to lock in your rate.
+                        </div>
+                    </div>
+                </div>`;
+            } else {
+                trialBannerHTML = `
+                <div class="alert alert-warning border-0 mb-4" role="alert">
+                    <i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>
+                    <strong>Trial Expired</strong> — Subscribe to continue using HOA PH.
+                </div>`;
+            }
+
+            const COMMUNITY_PLAN = {
+                label: 'Community',
+                tagline: 'One simple plan. Every feature included.',
+                features: [
+                    'Property & owner management',
+                    'Billing, invoicing & POS',
+                    'Statement of Account (SOA)',
+                    'Automated late penalties & arrears',
+                    'Homeowner Portal',
+                    'Guard Gate Portal with QR Ph passes',
+                    'Concerns, violations & expense tracking',
+                    'Vehicle stickers & gate passes',
+                    'Construction permits, bonds & refunds',
+                    'Full accounting suite (COA, journals, fund transfers)',
+                    'Budget, P&L, Balance Sheet & Cash Flow',
+                    'Facility bookings & maintenance dashboard',
+                    'DHSUD regulatory reports',
+                    'Up to 5 linked HOAs under one account',
+                    'Cloud hosting, SSL & daily backups',
+                    'PayMongo QR Ph payments',
+                    'Priority support',
+                ],
+            };
+            const CYCLE_META = {
+                monthly:   { label: 'Monthly',   note: '',           desc: 'Pay month to month. Flexible — cancel any time.' },
+                quarterly: { label: 'Quarterly', note: ' (10% off)', desc: 'Pay every 3 months and save 10% versus monthly billing.' },
+                annual:    { label: 'Annual',    note: ' (20% off)', desc: 'Pay once a year. Best value — save 20% versus monthly billing.' },
+            };
+
+            const state = { cycle: 'monthly', migrationApplied: migrationCredit.months_available > 0 };
+
+            // Resolve cycle pricing from the server-provided options
+            function resolveCyclePricing(cycle) {
+                const opt = options.find(o => o.plan === 'community' && o.billing_cycle === cycle);
+                const monthlyTotal = breakdown.monthly_total;
+                const cycleMonthsMap = { quarterly: 3, annual: 12 };
+                const months = cycleMonthsMap[cycle] || 1;
+                const cycleDiscountsMap = { monthly: 0, quarterly: 10, annual: 20 };
+                const discountPct = cycleDiscountsMap[cycle];
+                const grossCycle = (Number.parseFloat(monthlyTotal) * months);
+                const discountAmount = grossCycle * (discountPct / 100);
+                const finalAmount = (grossCycle - discountAmount).toFixed(2);
+                return {
+                    monthlyTotal,
+                    grossCycle: grossCycle.toFixed(2),
+                    finalAmount,
+                    discountPct,
+                    cycleLabel: CYCLE_META[cycle]?.label || cycle,
+                    flatBaseFee: opt?.flat_base_fee || '349.00',
+                    flatBaseProperties: opt?.flat_base_properties || 500,
+                };
+            }
+
+            function buildBreakdownHTML() {
+                const rows = breakdown.rows || [];
+                if (!rows.length) return '';
+                return `<div class="alert alert-light mb-3 border" role="region" aria-label="Pricing breakdown">
+                    <p class="mb-2 fw-semibold small text-muted"><i class="bi bi-calculator me-1" aria-hidden="true"></i>Pricing breakdown for ${propertyCount.toLocaleString()} propert${propertyCount === 1 ? 'y' : 'ies'}</p>
+                    <ul class="list-unstyled mb-2 small">
+                        ${rows.map(r => `
+                            <li class="d-flex justify-content-between align-items-center border-bottom py-1">
+                                <span>${sanitizeHTML(r.label)} <span class="text-muted">(${Number(r.count).toLocaleString()} ${r.count === 1 ? 'unit' : 'units'}${r.rate === 'flat' ? '' : ` × ${formatCurrency(r.rate)}`})</span></span>
+                                <span class="fw-semibold">${formatCurrency(r.amount)}</span>
+                            </li>`).join('')}
+                    </ul>
+                    <div class="d-flex justify-content-between fw-bold pt-1 small">
+                        <span>Monthly total</span>
+                        <span class="text-primary">${formatCurrency(breakdown.monthly_total)}</span>
+                    </div>
+                    <div class="text-muted mt-1" style="font-size:0.78rem">
+                        <i class="bi bi-info-circle me-1" aria-hidden="true"></i>Effective rate: ${formatCurrency(breakdown.effective_per_property)}/property/month before cycle discount
+                    </div>
+                </div>`;
+            }
+
+            function buildSummaryHTML(p) {
+                let creditNote = '';
+                if (migrationCredit.months_available > 0) {
+                    const creditMonths = migrationCredit.months_available;
+                    const cycleMonthsMap = { quarterly: 3, annual: 12 };
+                    const months = cycleMonthsMap[state.cycle] || 1;
+                    const used = Math.min(creditMonths, months);
+                    const monthlyBase = Number.parseFloat(breakdown.monthly_total);
+                    const creditAmount = (used * monthlyBase).toFixed(2);
+                    const finalAfterCredit = Math.max(0, Number.parseFloat(p.finalAmount) - Number.parseFloat(creditAmount)).toFixed(2);
+                    creditNote = `
+                        <div class="alert alert-success py-2 px-3 mb-0 small mt-2" role="status">
+                            <i class="bi bi-stars me-1" aria-hidden="true"></i>
+                            <strong>Migration credit:</strong> ${used} month${used !== 1 ? 's' : ''} (−${formatCurrency(creditAmount)}) will be applied at checkout.
+                            <strong class="ms-2">You pay: ${formatCurrency(finalAfterCredit)}</strong>
+                            ${creditMonths > used ? `<div class="mt-1 text-muted">${creditMonths - used} month${creditMonths - used !== 1 ? 's' : ''} of credit will roll over to your next invoice.</div>` : ''}
+                        </div>`;
+                }
+                return `<div class="card bg-light border-0 mb-4">
+                    <div class="card-body p-3">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <div class="text-muted small">Monthly Cost</div>
+                                <div class="fs-5 fw-bold text-primary">${formatCurrency(p.monthlyTotal)}</div>
+                                <div class="text-muted small">${propertyCount.toLocaleString()} propert${propertyCount === 1 ? 'y' : 'ies'} · all features included</div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="text-muted small">${p.cycleLabel} Cost</div>
+                                <div class="fs-5 fw-bold text-primary">${formatCurrency(p.finalAmount)}</div>
+                                ${p.discountPct ? `<div class="text-muted small"><s>${formatCurrency(p.grossCycle)}</s> <span class="badge bg-success">${p.discountPct}% off</span></div>` : ''}
+                            </div>
+                        </div>
+                        ${creditNote}
+                    </div>
+                </div>`;
+            }
+
+            function buildMigrationCreditHTML() {
+                if (migrationCredit.months_available > 0) {
+                    return `<div class="alert alert-success border-0 mb-4 d-flex align-items-center" role="status">
+                        <i class="bi bi-check-circle-fill me-2 fs-5" aria-hidden="true"></i>
+                        <div>
+                            <strong>Migration credit applied!</strong> ${migrationCredit.months_available} month${migrationCredit.months_available !== 1 ? 's' : ''} of free Community plan service will be deducted at checkout.
+                        </div>
+                    </div>`;
+                }
+                if (migrationCredit.redeemed_at) {
+                    return ''; // already used
+                }
+                const eligible = migrationCredit.eligible;
+                const minProps = migrationCredit.min_properties || 100;
+                return `<div class="border rounded-3 p-3 mb-4" id="migration-credit-block">
+                    <div class="d-flex justify-content-between align-items-start mb-2">
+                        <div>
+                            <strong><i class="bi bi-arrow-left-right me-1" aria-hidden="true"></i>Switching from another platform?</strong>
+                            <div class="text-muted small">Get <strong>3 months free</strong> with code <code>SWITCH2HOAPH</code>. Requires ${minProps}+ properties (you have ${propertyCount.toLocaleString()}).</div>
+                        </div>
+                        <button type="button" class="btn btn-link btn-sm p-0 ms-2" id="btn-toggle-migration-input" aria-expanded="false" aria-controls="migration-input-wrap">
+                            Have a code?
+                        </button>
+                    </div>
+                    <div id="migration-input-wrap" class="d-none">
+                        <div class="input-group input-group-sm">
+                            <input type="text" class="form-control text-uppercase" id="migration-code-input"
+                                   placeholder="SWITCH2HOAPH" maxlength="32"
+                                   aria-label="Promo code"
+                                   ${eligible ? '' : 'disabled'}>
+                            <button class="btn btn-outline-success" type="button" id="btn-apply-migration-code" ${eligible ? '' : 'disabled'}>
+                                Apply
+                            </button>
+                        </div>
+                        ${!eligible ? `<div class="text-muted small mt-2"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>You need at least ${minProps} properties to redeem this code.</div>` : ''}
+                        <div id="migration-code-feedback" class="small mt-2" aria-live="polite"></div>
+                    </div>
+                </div>`;
+            }
+
+            function renderPlanSelection() {
+                const cm = CYCLE_META[state.cycle];
+                const p  = resolveCyclePricing(state.cycle);
+
+                el.innerHTML = `
+                ${trialBannerHTML}
+                <div class="card border-0 shadow-sm">
+                    <div class="card-body p-4">
+                        <div class="d-flex align-items-center justify-content-between mb-1">
+                            <h5 class="fw-semibold mb-0">Subscribe to the Community Plan</h5>
+                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle">${formatCurrency(p.flatBaseFee)} base · up to ${Number(p.flatBaseProperties).toLocaleString()} properties</span>
+                        </div>
+                        <p class="text-muted small mb-4">${COMMUNITY_PLAN.tagline}</p>
+
+                        <!-- Features grid -->
+                        <div class="rounded-3 border px-3 py-2 mb-4 small bg-light">
+                            <div class="row g-1">
+                                ${COMMUNITY_PLAN.features.map(f => `<div class="col-md-6 d-flex align-items-start gap-1"><i class="bi bi-check-circle-fill text-success flex-shrink-0" style="margin-top:2px" aria-hidden="true"></i><span class="text-dark">${sanitizeHTML(f)}</span></div>`).join('')}
+                            </div>
+                        </div>
+
+                        <!-- Billing cycle selector -->
+                        <fieldset class="mb-4">
+                            <legend class="form-label fw-semibold mb-2 fs-6">Billing Cycle</legend>
+                            <div class="btn-group d-flex gap-2 mb-2" role="group" aria-label="Billing cycle">
+                                ${Object.entries(CYCLE_META).map(([key, meta]) =>
+                                    `<button type="button" class="btn ${key === state.cycle ? 'btn-primary' : 'btn-outline-primary'} btn-cycle-sel flex-grow-1" data-cycle="${key}" aria-pressed="${key === state.cycle}">${meta.label}${meta.note}</button>`
+                                ).join('')}
+                            </div>
+                            <div class="rounded-3 border px-3 py-2 small bg-light text-secondary">${cm.desc}</div>
+                        </fieldset>
+
+                        <!-- Property count + breakdown -->
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold mb-2">
+                                Properties in your HOA: <span class="text-primary">${propertyCount.toLocaleString()}</span>
+                            </label>
+                            <div class="text-muted small mb-2">
+                                <i class="bi bi-info-circle me-1" aria-hidden="true"></i>Counted from your registered properties. Your billing reflects current property count at checkout.
+                            </div>
+                        </div>
+
+                        ${buildBreakdownHTML()}
+                        ${buildSummaryHTML(p)}
+                        ${buildMigrationCreditHTML()}
+
+                        <button class="btn btn-primary btn-lg w-100 fw-semibold btn-subscribe-now" type="button" data-cycle="${state.cycle}">
+                            <i class="bi bi-qr-code me-1" aria-hidden="true"></i>Subscribe & Pay via QR Ph
+                        </button>
+                        <div class="text-center text-muted small mt-3">
+                            <i class="bi bi-shield-lock me-1" aria-hidden="true"></i>Secure payment via PayMongo · Cancel anytime
+                        </div>
+                    </div>
+                </div>`;
+
+                // Cycle buttons
+                el.querySelectorAll('.btn-cycle-sel').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        state.cycle = btn.dataset.cycle;
+                        renderPlanSelection();
+                    });
+                });
+
+                // Migration code toggle + apply
+                const toggleBtn = el.querySelector('#btn-toggle-migration-input');
+                const wrap      = el.querySelector('#migration-input-wrap');
+                if (toggleBtn && wrap) {
+                    toggleBtn.addEventListener('click', () => {
+                        const isHidden = wrap.classList.contains('d-none');
+                        wrap.classList.toggle('d-none');
+                        toggleBtn.setAttribute('aria-expanded', String(isHidden));
+                        if (isHidden) {
+                            const input = el.querySelector('#migration-code-input');
+                            if (input && !input.disabled) input.focus();
+                        }
+                    });
+                }
+
+                const applyBtn = el.querySelector('#btn-apply-migration-code');
+                if (applyBtn) {
+                    applyBtn.addEventListener('click', async () => {
+                        const input    = el.querySelector('#migration-code-input');
+                        const feedback = el.querySelector('#migration-code-feedback');
+                        const code = (input?.value || '').trim().toUpperCase();
+                        if (!code) {
+                            feedback.innerHTML = '<span class="text-danger"><i class="bi bi-exclamation-circle me-1" aria-hidden="true"></i>Please enter a promo code.</span>';
+                            return;
+                        }
+                        feedback.innerHTML = '<span class="text-muted"><span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>Applying…</span>';
+                        setLoading(applyBtn, true);
+                        const result = await apiApplyMigrationCredit(code);
+                        setLoading(applyBtn, false);
+                        if (result?.status === 'success') {
+                            feedback.innerHTML = `<span class="text-success"><i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i>${sanitizeHTML(result.data?.message || 'Credit applied!')}</span>`;
+                            showToast('Migration credit applied successfully!', 'success');
+                            // Refresh from server so the breakdown shows the credit
+                            const fresh = await apiGetSubscription();
+                            if (fresh?.status === 'success') {
+                                renderSubscriptionCard(el, fresh.data);
+                            }
+                        } else {
+                            feedback.innerHTML = `<span class="text-danger"><i class="bi bi-exclamation-circle me-1" aria-hidden="true"></i>${sanitizeHTML(result?.message || 'Could not apply code.')}</span>`;
+                        }
+                    });
+
+                    // Allow Enter key in input to trigger apply
+                    const codeInput = el.querySelector('#migration-code-input');
+                    if (codeInput) {
+                        codeInput.addEventListener('keydown', (e) => {
+                            if (e.key === 'Enter') {
+                                e.preventDefault();
+                                applyBtn.click();
+                            }
+                        });
+                    }
+                }
+
+                // Subscribe button — direct checkout via QR Ph
+                const subBtn = el.querySelector('.btn-subscribe-now');
+                if (subBtn) {
+                    subBtn.addEventListener('click', async () => {
+                        const pricing = resolveCyclePricing(state.cycle);
+                        if (!confirm(`Subscribe to the Community plan (${pricing.cycleLabel})?\n\nYou will be charged ${formatCurrency(pricing.finalAmount)} and redirected to PayMongo to pay via QR Ph.`)) return;
+                        setLoading(subBtn, true);
+                        await startCheckout(0, 'community', state.cycle);
+                        setLoading(subBtn, false);
+                    });
+                }
+            }
+
+            renderPlanSelection();
+            return;
+        }
+
+        const trialDaysLeft = sub.free_days_left || sub.days_remaining || 0;
+        const statusBadges = {
+            trialing: '<span class="badge bg-info text-dark">Free Trial</span>',
+            active:   '<span class="badge bg-success">Active</span>',
+            past_due: '<span class="badge bg-danger">Past Due</span>',
+            cancelled: '<span class="badge bg-secondary">Cancelled</span>',
+            expired:  '<span class="badge bg-dark">Expired</span>',
+        };
+
+        const trialHTML = sub.status === 'trialing' ? `
+            <div class="alert alert-info border-0 mb-4">
+                <div class="d-flex align-items-center justify-content-between">
+                    <div>
+                        <i class="bi bi-gift me-1"></i>
+                        <strong>Free Trial</strong> — You have <strong>${trialDaysLeft} day${trialDaysLeft !== 1 ? 's' : ''}</strong> remaining before your first payment is due. No charge until your trial ends.
+                    </div>
+                    <button class="btn btn-outline-primary btn-sm" id="btn-pay-now">
+                        <i class="bi bi-arrow-up-circle me-1"></i>Upgrade Early
+                    </button>
+                </div>
+            </div>` : '';
+
+        const pastDueHTML = sub.status === 'past_due' ? `
+            <div class="alert alert-danger border-0 mb-4">
+                <i class="bi bi-exclamation-triangle me-1"></i>
+                <strong>Payment Overdue</strong> — Your subscription payment failed. Please update your payment method.
+                <button class="btn btn-danger btn-sm ms-2" id="btn-pay-now">Pay Now</button>
+            </div>` : '';
+
+        // Single Community plan — every feature is included.
+        const PLAN_DISPLAY = {
+            community: { label: 'Community', color: 'primary', from: '₱349', props: 'Up to 500 properties · then ₱4/₱3 per extra property' },
+        };
+        const PLAN_FEATURES = {
+            community: [
+                'All property, billing & accounting modules',
+                'Homeowner & Guard Gate portals',
+                'Automated penalties, arrears & SOA',
+                'Concerns, violations & expense tracking',
+                'Construction permits, bonds & refunds',
+                'Facility bookings & maintenance dashboard',
+                'DHSUD reports & full financial suite',
+                'Up to 5 linked HOAs · Priority support',
+            ],
+        };
+
+        const planKey = 'community';
+        const currentPlanDisplay = PLAN_DISPLAY[planKey];
+
+        // Effective monthly base for the current property count (server-computed).
+        const monthlyBase = data.pricing_breakdown?.monthly_total || sub.amount || '0.00';
+        const effectivePerProp = data.pricing_breakdown?.effective_per_property || '0.00';
+
+        // Per-cycle preview using the server-computed monthly base
+        const getCycleAmount = (cycle) => {
+            const months = { monthly: 1, quarterly: 3, annual: 12 }[cycle] || 1;
+            const discountPct = { monthly: 0, quarterly: 10, annual: 20 }[cycle] || 0;
+            const gross = Number.parseFloat(monthlyBase) * months;
+            return (gross * (1 - discountPct / 100)).toFixed(2);
+        };
+
+        // Migration credit balance
+        const migrationCredit = data.migration_credit || { months_available: 0, eligible: false, redeemed_at: null, min_properties: 100 };
+        const migrationCreditHTML = (() => {
+            if (migrationCredit.months_available > 0) {
+                return `<div class="alert alert-success border-0 mb-3 d-flex align-items-center" role="status">
+                    <i class="bi bi-stars me-2 fs-5" aria-hidden="true"></i>
+                    <div>
+                        <strong>${migrationCredit.months_available} month${migrationCredit.months_available !== 1 ? 's' : ''} of migration credit</strong> remaining — automatically applied to your next invoice.
+                    </div>
+                </div>`;
+            }
+            return '';
+        })();
+
+        // Current plan features block
+        const currentFeatures = PLAN_FEATURES[planKey];
+        const featuresHTML = `
+            <div class="mb-4 p-3 rounded-3 border bg-light">
+                <div class="fw-semibold small mb-2"><i class="bi bi-star-fill text-warning me-1" aria-hidden="true"></i>Your ${currentPlanDisplay.label} Plan includes:</div>
+                <div class="row g-1">
+                    ${currentFeatures.map(f => `<div class="col-sm-6 small"><i class="bi bi-check-circle-fill text-success me-1" aria-hidden="true"></i>${sanitizeHTML(f)}</div>`).join('')}
+                </div>
+            </div>`;
+
+        // Billing cycle options — show projected total at current property count
+        const cycleOptions = ['monthly', 'quarterly', 'annual'].map(c => {
+            const isActive = c === sub.billing_cycle;
+            const cycleLabels = { monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual' };
+            const cycleDiscounts = { monthly: 0, quarterly: 10, annual: 20 };
+            const label = cycleLabels[c] || c;
+            const discount = cycleDiscounts[c];
+            const saveBadge = discount > 0 ? `<span class="badge bg-success-subtle text-success border border-success-subtle ms-1" style="font-size:0.65rem">Save ${discount}%</span>` : '';
+            const projectedAmount = getCycleAmount(c);
+            return `<button type="button" class="btn btn-sm ${isActive ? 'btn-primary' : 'btn-outline-secondary'} me-2 mb-2 btn-cycle-opt"
+                            data-cycle="${c}" ${isActive ? 'disabled aria-pressed="true"' : 'aria-pressed="false"'}>
+                        ${label}${saveBadge}
+                        <br><span class="fw-normal" style="font-size:0.72rem">${formatCurrency(projectedAmount)} per ${c === 'monthly' ? 'month' : (c === 'quarterly' ? 'quarter' : 'year')}</span>
+                    </button>`;
+        }).join('');
+
+        const cancelledNote = sub.status === 'cancelled'
+            ? `<div class="alert alert-secondary border-0 mt-3" role="status">
+                   Access continues until <strong>${formatDate(sub.current_period_end)}</strong>.
+               </div>` : '';
+
+        // ── Linked HOAs section (Community plan supports up to 5) ─────────
+        const linkedHoas = data.linked_hoas || [];
+        const maxLinkedHoas = sub.max_linked_hoas || 0;
+        const linkedHoasHTML = maxLinkedHoas > 0 ? (() => {
+                const canRequest = linkedHoas.length < maxLinkedHoas;
+                const statusBadgeMap = {
+                    active:               '<span class="badge bg-success">Active</span>',
+                    pending_provisioning: '<span class="badge bg-warning text-dark">Pending Setup</span>',
+                    suspended:            '<span class="badge bg-danger">Suspended</span>',
+                };
+                const hoaCards = linkedHoas.map(hoa => {
+                    const badge = statusBadgeMap[hoa.status] || `<span class="badge bg-secondary">${sanitizeHTML(hoa.status)}</span>`;
+                    const portalLink = hoa.status === 'active' && hoa.slug
+                        ? `<a href="https://${sanitizeHTML(hoa.slug)}.hoaph.site" target="_blank" rel="noopener" class="btn btn-outline-secondary btn-sm mt-2" style="font-size:0.72rem"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>Open Portal</a>`
+                        : '';
+                    const pendingNote = hoa.status === 'pending_provisioning'
+                        ? `<div class="text-muted mt-1" style="font-size:0.72rem"><i class="bi bi-clock me-1" aria-hidden="true"></i>Our team will reach out within 1-2 business days.</div>`
+                        : '';
+                    return `<div class="col-md-6">
+                        <div class="card border-0 bg-light h-100">
+                            <div class="card-body py-2 px-3">
+                                <div class="d-flex justify-content-between align-items-start">
+                                    <div>
+                                        <div class="fw-semibold small">${sanitizeHTML(hoa.hoa_name)}</div>
+                                        <div class="text-muted" style="font-size:0.73rem">${hoa.property_count || 0} properties &middot; Added ${formatDate(hoa.created_at)}</div>
+                                    </div>
+                                    ${badge}
+                                </div>
+                                ${portalLink}${pendingNote}
+                            </div>
+                        </div>
+                    </div>`;
+                }).join('');
+                const slotPlural = maxLinkedHoas === 1 ? '' : 's';
+                let linkedListHTML;
+                if (linkedHoas.length > 0) {
+                    linkedListHTML = '<div class="row g-2 mb-3">' + hoaCards + '</div>';
+                } else {
+                    linkedListHTML = '<p class="text-muted small mb-3"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>No linked HOAs yet. Your Community plan supports up to ' + maxLinkedHoas + ' additional HOA instance' + slotPlural + ' under one subscription.</p>';
+                }
+                let linkedActionHTML;
+                if (canRequest) {
+                    linkedActionHTML = '<button type="button" class="btn btn-outline-dark btn-sm" id="btn-request-linked-hoa"><i class="bi bi-plus-circle me-1" aria-hidden="true"></i>Request New Linked HOA</button>';
+                } else {
+                    linkedActionHTML = '<p class="text-muted small mb-0"><i class="bi bi-check-circle text-success me-1" aria-hidden="true"></i>All ' + maxLinkedHoas + ' linked HOA slot' + slotPlural + ' are in use.</p>';
+                }
+                return `
+                <hr>
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h6 class="fw-semibold mb-0"><i class="bi bi-buildings me-2" aria-hidden="true"></i>Linked HOAs</h6>
+                    <span class="badge bg-secondary-subtle text-dark border">${linkedHoas.length} / ${maxLinkedHoas} used</span>
+                </div>
+                ${linkedListHTML}
+                ${linkedActionHTML}`;
+            })() : '';
+
+        el.innerHTML = `
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-4">
+                <div class="d-flex align-items-center justify-content-between mb-3">
+                    <h5 class="fw-semibold mb-0">Subscription</h5>
+                    ${statusBadges[sub.status] || ''}
+                </div>
+
+                ${trialHTML}${pastDueHTML}
+
+                <div class="row mb-4">
+                    <div class="col-sm-4">
+                        <div class="text-muted small">Plan</div>
+                        <div class="fw-semibold"><span class="badge bg-${currentPlanDisplay.color}">${currentPlanDisplay.label}</span></div>
+                    </div>
+                    <div class="col-sm-4">
+                        <div class="text-muted small">Billing Cycle</div>
+                        <div class="fw-semibold text-capitalize">${sanitizeHTML(sub.billing_cycle)}</div>
+                    </div>
+                    <div class="col-sm-4">
+                        <div class="text-muted small">Rate</div>
+                        <div class="fw-semibold">${sub.status === 'trialing' ? '<span class="text-success">Free (Trial)</span>' : `${formatCurrency(monthlyBase)} / mo<br><span class="text-muted small fw-normal">~${formatCurrency(effectivePerProp)}/property</span>`}</div>
+                    </div>
+                </div>
+                <div class="row mb-4">
+                    <div class="col-sm-4">
+                        <div class="text-muted small">${sub.status === 'trialing' ? 'Trial Period' : 'Current Period'}</div>
+                        <div class="small">${formatDate(sub.current_period_start)} — ${formatDate(sub.current_period_end)}</div>
+                    </div>
+                    <div class="col-sm-4">
+                        <div class="text-muted small">Days Remaining</div>
+                        <div class="fw-semibold">${sub.days_remaining} day${sub.days_remaining === 1 ? '' : 's'}</div>
+                    </div>
+                </div>
+
+                ${['cancelled', 'expired'].includes(sub.status) ? cancelledNote : `
+                ${migrationCreditHTML}
+                ${featuresHTML}
+                <hr>
+                <h6 class="fw-semibold mb-3">Change Billing Cycle</h6>
+                <p class="text-muted small mb-3">Switch to a longer billing cycle to save more. Your new rate applies at next renewal.</p>
+                <div class="mb-4" role="group" aria-label="Billing cycle options">${cycleOptions}</div>
+
+                    ${linkedHoasHTML}
+
+                <hr>
+                <div class="text-end">
+                    <button type="button" class="btn btn-outline-danger btn-sm" id="btn-cancel-sub">
+                        <i class="bi bi-x-circle me-1" aria-hidden="true"></i>Cancel Subscription
+                    </button>
+                </div>`}
+            </div>
+        </div>`;
+
+        // Helper: re-fetch subscription data and re-render the card in place
+        async function refreshSubscriptionCard() {
+            const section = document.getElementById('billing-subscription-section');
+            if (!section) return;
+            section.innerHTML = `<div class="text-center py-3"><div class="spinner-border spinner-border-sm text-primary"></div> Refreshing…</div>`;
+            const fresh = await apiGetSubscription();
+            if (fresh?.status === 'success') {
+                state.subscription = fresh.data.subscription;
+                state.billingOptions = fresh.data.billing_options;
+                renderSubscriptionCard(section, fresh.data);
+            } else {
+                section.innerHTML = `<div class="alert alert-warning">Could not reload subscription data.</div>`;
+            }
+        }
+
+        // Bind actions
+        el.querySelectorAll('.btn-cycle-opt:not([disabled])').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const cycle = btn.dataset.cycle;
+                if (!confirm(`Change billing cycle to ${cycle}? The new rate will apply at your next renewal.`)) return;
+                setLoading(btn, true);
+                const result = await apiChangeBillingCycle(cycle);
+                setLoading(btn, false);
+                if (result?.status === 'success') {
+                    showToast(result.message, 'success');
+                    await refreshSubscriptionCard();
+                } else {
+                    showToast(result?.message || 'Failed to change billing cycle.', 'danger');
+                }
+            });
         });
+
+        document.getElementById('btn-pay-now')?.addEventListener('click', () => startCheckout());
+
+        document.getElementById('btn-cancel-sub')?.addEventListener('click', async () => {
+            const reason = prompt('Optional: Why are you cancelling?');
+            if (reason === null) return; // user clicked Cancel in prompt
+            const result = await apiCancelSubscription(reason);
+            if (result?.status === 'success') {
+                showToast(result.message, 'success');
+                await refreshSubscriptionCard();
+            } else {
+                showToast(result?.message || 'Failed to cancel.', 'danger');
+            }
+        });
+
+            document.getElementById('btn-request-linked-hoa')?.addEventListener('click', () => {
+                // Remove any existing modal
+                document.getElementById('modal-linked-hoa-request')?.remove();
+
+                const modalHtml = `
+                <div class="modal fade" id="modal-linked-hoa-request" tabindex="-1" aria-labelledby="linkedHoaModalLabel" aria-hidden="true">
+                    <div class="modal-dialog modal-dialog-centered">
+                        <div class="modal-content">
+                            <div class="modal-header">
+                                <h5 class="modal-title fw-semibold" id="linkedHoaModalLabel"><i class="bi bi-buildings me-2"></i>Request New Linked HOA</h5>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                            </div>
+                            <div class="modal-body">
+                                <p class="text-muted small mb-3">Our team will provision a new HOA instance and link it to your Community plan account. We will reach out within 1-2 business days.</p>
+                                <div class="mb-3">
+                                    <label class="form-label fw-semibold small">HOA Name <span class="text-danger">*</span></label>
+                                    <input type="text" class="form-control" id="linked-hoa-name" placeholder="e.g. Nuvista Phase 2" maxlength="200">
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label fw-semibold small">Your Name (Optional)</label>
+                                    <input type="text" class="form-control" id="linked-hoa-contact-name" placeholder="e.g. Juan dela Cruz" maxlength="100">
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label fw-semibold small">Contact Email (Optional)</label>
+                                    <input type="email" class="form-control" id="linked-hoa-contact-email" placeholder="e.g. juan@example.com" maxlength="200">
+                                </div>
+                                <div id="linked-hoa-form-error" class="alert alert-danger d-none"></div>
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                                <button type="button" class="btn btn-dark" id="btn-submit-linked-hoa">
+                                    <i class="bi bi-send me-1"></i>Submit Request
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>`;
+                document.body.insertAdjacentHTML('beforeend', modalHtml);
+
+                const modalEl = document.getElementById('modal-linked-hoa-request');
+                const bsModal = new bootstrap.Modal(modalEl);
+                bsModal.show();
+
+                modalEl.addEventListener('hidden.bs.modal', () => modalEl.remove());
+
+                document.getElementById('btn-submit-linked-hoa').addEventListener('click', async () => {
+                    const hoaName     = inputEl('linked-hoa-name').value.trim();
+                    const contactName = inputEl('linked-hoa-contact-name').value.trim();
+                    const contactEmail = inputEl('linked-hoa-contact-email').value.trim();
+                    const errEl = document.getElementById('linked-hoa-form-error');
+
+                    if (!hoaName || hoaName.length < 2) {
+                        errEl.textContent = 'Please enter a valid HOA name (at least 2 characters).';
+                        errEl.classList.remove('d-none');
+                        return;
+                    }
+                    errEl.classList.add('d-none');
+
+                    const submitBtn = document.getElementById('btn-submit-linked-hoa');
+                    setLoading(submitBtn, true);
+                    const result = await apiRequestLinkedHoa(hoaName, contactName, contactEmail);
+                    setLoading(submitBtn, false);
+
+                    if (result?.status === 'success') {
+                        bsModal.hide();
+                        showToast(result.message || 'Request submitted! We will be in touch soon.', 'success');
+                    } else {
+                        errEl.textContent = result?.message || 'Failed to submit request. Please try again.';
+                        errEl.classList.remove('d-none');
+                    }
+                });
+            });
+    }
+
+    async function startCheckout(invoiceId = 0, plan = '', cycle = '') {
+        showToast('Preparing your subscription…', 'warning');
+        const result = await apiCreateCheckout(invoiceId, plan, cycle);
+        if (result?.status === 'success') {
+            // Migration credit fully covered the subscription — no checkout needed.
+            if (result.data?.paid_by_credit) {
+                showToast(result.data?.message || 'Subscription activated using your migration credit!', 'success');
+                globalThis.setTimeout(() => {
+                    globalThis.location.hash = '#billing';
+                    globalThis.location.reload();
+                }, 1500);
+                return;
+            }
+            // Standard path — redirect to PayMongo for QR Ph payment.
+            if (result.data?.checkout_url) {
+                globalThis.location.href = result.data.checkout_url;
+                return;
+            }
+        }
+        showToast(result?.message || 'Could not create checkout session.', 'danger');
+    }
+
+    function renderInvoicesCard(el, data) {
+        const invoices = data.invoices || [];
+        if (invoices.length === 0) {
+            el.innerHTML = `
+            <div class="card border-0 shadow-sm">
+                <div class="card-body p-4">
+                    <h5 class="fw-semibold mb-2"><i class="bi bi-receipt me-2"></i>Invoices</h5>
+                    <p class="text-muted mb-0">No invoices yet.</p>
+                </div>
+            </div>`;
+            return;
+        }
+
+        const statusBadge = (s) => {
+            const map = { draft: 'secondary', pending: 'warning', paid: 'success',
+                          overdue: 'danger', cancelled: 'secondary', refunded: 'info', void: 'secondary' };
+            return `<span class="badge bg-${map[s] || 'secondary'}">${sanitizeHTML(s)}</span>`;
+        };
+
+        const rows = invoices.map(inv => `
+            <tr>
+                <td class="small">${sanitizeHTML(inv.invoice_number)}</td>
+                <td>${formatCurrency(inv.amount)}</td>
+                <td>${statusBadge(inv.status)}</td>
+                <td class="small">${formatDate(inv.billing_period_start)} — ${formatDate(inv.billing_period_end)}</td>
+                <td class="small">${formatDate(inv.due_date)}</td>
+                <td class="small">${inv.paid_at ? formatDate(inv.paid_at) : '—'}</td>
+                <td>
+                    ${inv.status === 'pending' || inv.status === 'overdue'
+                        ? `<button class="btn btn-sm btn-primary btn-pay-invoice" data-id="${inv.id}">Pay</button>`
+                        : ''}
+                    ${inv.status === 'paid'
+                        ? `<button class="btn btn-sm btn-outline-danger btn-refund-invoice" data-id="${inv.id}">Refund</button>`
+                        : ''}
+                </td>
+            </tr>`).join('');
+
+        el.innerHTML = `
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-4">
+                <h5 class="fw-semibold mb-3"><i class="bi bi-receipt me-2"></i>Invoices</h5>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th scope="col">Invoice #</th>
+                                <th scope="col">Amount</th>
+                                <th scope="col">Status</th>
+                                <th scope="col">Period</th>
+                                <th scope="col">Due</th>
+                                <th scope="col">Paid</th>
+                                <th scope="col"></th>
+                            </tr>
+                        </thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                </div>
+            </div>
+        </div>`;
+
+        el.querySelectorAll('.btn-pay-invoice').forEach(btn => {
+            btn.addEventListener('click', () => startCheckout(Number.parseInt(btn.dataset.id, 10)));
+        });
+
+        el.querySelectorAll('.btn-refund-invoice').forEach(btn => {
+            btn.addEventListener('click', () => openRefundModal(Number.parseInt(btn.dataset.id, 10)));
+        });
+    }
+
+    async function openRefundModal(invoiceId) {
+        // Remove any existing modal
+        document.getElementById('refund-modal')?.remove();
+
+        // Show loading modal
+        document.body.insertAdjacentHTML('beforeend', `
+        <div class="modal fade" id="refund-modal" tabindex="-1" data-bs-backdrop="static">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content">
+                    <div class="modal-header border-0">
+                        <h5 class="modal-title fw-semibold"><i class="bi bi-arrow-counterclockwise me-2"></i>Request Refund</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body text-center py-4">
+                        <div class="spinner-border text-primary" role="status"></div>
+                        <p class="text-muted mt-2 small">Calculating refund amount…</p>
+                    </div>
+                </div>
+            </div>
+        </div>`);
+        const modalEl = document.getElementById('refund-modal');
+        const modal = new bootstrap.Modal(modalEl);
+        modal.show();
+
+        const result = await apiGetRefundEstimate(invoiceId);
+        if (result?.status !== 'success') {
+            modalEl.querySelector('.modal-body').innerHTML = `
+                <div class="alert alert-danger mb-0">
+                    <i class="bi bi-exclamation-triangle me-1"></i>
+                    ${sanitizeHTML(result?.message || 'Could not calculate refund.')}
+                </div>`;
+            return;
+        }
+
+        const d = result.data;
+        const isFullRefund = d.refund_type === 'full';
+
+        modalEl.querySelector('.modal-body').innerHTML = `
+            <div class="text-start">
+                ${isFullRefund
+                    ? `<div class="alert alert-success border-0 mb-3">
+                           <i class="bi bi-check-circle me-1"></i>
+                           Payment was made less than 48 hours ago — <strong>full refund</strong> applies.
+                       </div>`
+                    : `<div class="alert alert-warning border-0 mb-3">
+                           <i class="bi bi-info-circle me-1"></i>
+                           You have used <strong>${d.days_used} of ${d.total_days} days</strong> in this billing period.
+                           A prorated deduction applies.
+                       </div>`}
+                <dl class="row mb-0">
+                    <dt class="col-6 text-muted">Original Amount</dt>
+                    <dd class="col-6 text-end">${formatCurrency(d.original_amount)}</dd>
+
+                    ${isFullRefund ? '' : `
+                    <dt class="col-6 text-muted">Days Used</dt>
+                    <dd class="col-6 text-end">${d.days_used} / ${d.total_days} days</dd>
+
+                    <dt class="col-6 text-muted">Deduction</dt>
+                    <dd class="col-6 text-end text-danger">-${formatCurrency((Number.parseFloat(d.original_amount) - Number.parseFloat(d.refund_amount)).toFixed(2))}</dd>
+                    `}
+
+                    <dt class="col-6 fw-bold border-top pt-2">Refund Amount</dt>
+                    <dd class="col-6 text-end fw-bold fs-5 text-success border-top pt-2">${formatCurrency(d.refund_amount)}</dd>
+                </dl>
+
+                <div class="mt-3">
+                    <label class="form-label fw-semibold small">Reason</label>
+                    <select class="form-select form-select-sm" id="refund-reason">
+                        <option value="requested_by_customer" selected>Requested by me</option>
+                        <option value="duplicate">Duplicate payment</option>
+                        <option value="others">Other</option>
+                    </select>
+                </div>
+                <div class="mt-2">
+                    <label class="form-label fw-semibold small">Notes <span class="text-muted">(optional)</span></label>
+                    <textarea class="form-control form-control-sm" id="refund-notes" rows="2" maxlength="255"
+                              placeholder="Any additional details…"></textarea>
+                </div>
+
+                <div class="alert alert-secondary border-0 mt-3 mb-0 small">
+                    <i class="bi bi-exclamation-circle me-1"></i>
+                    Requesting a refund will <strong>cancel your subscription</strong> immediately.
+                    This action cannot be undone.
+                </div>
+            </div>`;
+
+        // Add footer buttons
+        modalEl.querySelector('.modal-content').insertAdjacentHTML('beforeend', `
+            <div class="modal-footer border-0">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-danger" id="btn-confirm-refund">
+                    <i class="bi bi-arrow-counterclockwise me-1"></i>Confirm Refund
+                </button>
+            </div>`);
+
+        document.getElementById('btn-confirm-refund')?.addEventListener('click', async () => {
+            const btn = document.getElementById('btn-confirm-refund');
+            const reason = inputEl('refund-reason')?.value || 'requested_by_customer';
+            const notes  = inputEl('refund-notes')?.value || '';
+
+            setLoading(btn, true);
+            const refResult = await apiRequestRefund(invoiceId, reason, notes);
+            setLoading(btn, false);
+
+            if (refResult?.status === 'success') {
+                modal.hide();
+                showToast(refResult.message, 'success');
+                // Refresh billing page sections
+                const [invRes, payRes, subRes] = await Promise.all([
+                    apiGetInvoices(), apiGetPayments(), apiGetSubscription()
+                ]);
+                if (invRes?.status === 'success') {
+                    renderInvoicesCard(document.getElementById('billing-invoices-section'), invRes.data);
+                }
+                if (payRes?.status === 'success') {
+                    renderPaymentsCard(document.getElementById('billing-payments-section'), payRes.data);
+                }
+                if (subRes?.status === 'success') {
+                    state.subscription = subRes.data.subscription;
+                    renderSubscriptionCard(document.getElementById('billing-subscription-section'), subRes.data);
+                }
+            } else {
+                showToast(refResult?.message || 'Refund failed.', 'danger');
+            }
+        });
+
+        modalEl.addEventListener('hidden.bs.modal', () => modalEl.remove());
+    }
+
+    function renderPaymentMethodsCard(el, data) {
+        const methods = data.payment_methods || [];
+        if (methods.length === 0) {
+            el.innerHTML = '';
+            return;
+        }
+
+        const brandIcons = {
+            visa: 'bi-credit-card-2-front', mastercard: 'bi-credit-card-2-front',
+            jcb: 'bi-credit-card', amex: 'bi-credit-card-2-back',
+        };
+
+        const rows = methods.map(m => {
+            const icon = brandIcons[(m.brand || '').toLowerCase()] || 'bi-credit-card';
+            const isDefault = Number.parseInt(m.is_default) === 1;
+            const isLocked = Number.parseInt(m.is_locked) === 1;
+            const exp = m.exp_month && m.exp_year ? `${String(m.exp_month).padStart(2, '0')}/${m.exp_year}` : '';
+
+            let actions = '';
+            if (!isDefault) {
+                actions += `<button class="btn btn-sm btn-outline-primary btn-set-default-pm" data-id="${m.id}" title="Set as default"><i class="bi bi-star"></i></button> `;
+            }
+            if (!isLocked) {
+                actions += `<button class="btn btn-sm btn-outline-danger btn-remove-pm" data-id="${m.id}" title="Remove"><i class="bi bi-trash"></i></button>`;
+            }
+
+            return `
+            <div class="d-flex align-items-center justify-content-between p-3 ${isDefault ? 'bg-primary bg-opacity-10 border border-primary border-opacity-25' : 'bg-light border'} rounded-3 mb-2">
+                <div class="d-flex align-items-center gap-3">
+                    <i class="bi ${icon} fs-4 text-primary"></i>
+                    <div>
+                        <div class="fw-semibold small">${sanitizeHTML(m.label || 'Card')}</div>
+                        <div class="text-muted" style="font-size:0.75rem">
+                            ${exp ? `Exp ${exp}` : ''}
+                            ${isDefault ? ' <span class="badge bg-primary ms-1">Default</span>' : ''}
+                            ${isLocked ? ' <span class="badge bg-warning text-dark ms-1">Locked</span>' : ''}
+                        </div>
+                    </div>
+                </div>
+                <div class="d-flex gap-1">${actions}</div>
+            </div>`;
+        }).join('');
+
+        el.innerHTML = `
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-4">
+                <h5 class="fw-semibold mb-3"><i class="bi bi-wallet2 me-2"></i>Payment Methods</h5>
+                ${rows}
+            </div>
+        </div>`;
+
+        // Bind remove buttons
+        el.querySelectorAll('.btn-remove-pm').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                if (!confirm('Remove this payment method?')) return;
+                setLoading(btn, true);
+                const result = await apiRemovePaymentMethod(Number.parseInt(btn.dataset.id, 10));
+                setLoading(btn, false);
+                if (result?.status === 'success') {
+                    showToast('Payment method removed.', 'success');
+                    const fresh = await apiGetPaymentMethods();
+                    if (fresh?.status === 'success') renderPaymentMethodsCard(el, fresh.data);
+                } else {
+                    showToast(result?.message || 'Failed to remove.', 'danger');
+                }
+            });
+        });
+
+        // Bind set-default buttons
+        el.querySelectorAll('.btn-set-default-pm').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                setLoading(btn, true);
+                const result = await apiSetDefaultPaymentMethod(Number.parseInt(btn.dataset.id, 10));
+                setLoading(btn, false);
+                if (result?.status === 'success') {
+                    showToast('Default payment method updated.', 'success');
+                    const fresh = await apiGetPaymentMethods();
+                    if (fresh?.status === 'success') renderPaymentMethodsCard(el, fresh.data);
+                } else {
+                    showToast(result?.message || 'Failed to update.', 'danger');
+                }
+            });
+        });
+    }
+
+    function renderPaymentsCard(el, data) {
+        const payments = data.payments || [];
+        if (payments.length === 0) {
+            el.innerHTML = `
+            <div class="card border-0 shadow-sm">
+                <div class="card-body p-4">
+                    <h5 class="fw-semibold mb-2"><i class="bi bi-cash-stack me-2"></i>Payment History</h5>
+                    <p class="text-muted mb-0">No payments recorded yet.</p>
+                </div>
+            </div>`;
+            return;
+        }
+
+        const methodIcons = {
+            card: 'bi-credit-card', gcash: 'bi-phone', maya: 'bi-phone',
+            grab_pay: 'bi-phone', bank_transfer: 'bi-bank', over_the_counter: 'bi-shop',
+            manual: 'bi-pencil-square'
+        };
+        const statusBadge = (s) => {
+            const map = { pending: 'warning', processing: 'info', paid: 'success',
+                          failed: 'danger', refunded: 'secondary' };
+            return `<span class="badge bg-${map[s] || 'secondary'}">${sanitizeHTML(s)}</span>`;
+        };
+
+        const rows = payments.map(p => `
+            <tr>
+                <td class="small">${formatDate(p.paid_at || p.created_at)}</td>
+                <td>${formatCurrency(p.amount)}</td>
+                <td><i class="bi ${methodIcons[p.payment_method] || 'bi-cash'} me-1"></i>${sanitizeHTML(p.payment_method)}</td>
+                <td>${statusBadge(p.status)}</td>
+                <td class="small">${p.invoice_number ? sanitizeHTML(p.invoice_number) : '—'}</td>
+                <td>${p.receipt_url ? `<a href="${sanitizeHTML(p.receipt_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary"><i class="bi bi-receipt"></i></a>` : ''}</td>
+            </tr>`).join('');
+
+        el.innerHTML = `
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-4">
+                <h5 class="fw-semibold mb-3"><i class="bi bi-cash-stack me-2"></i>Payment History</h5>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th scope="col">Date</th>
+                                <th scope="col">Amount</th>
+                                <th scope="col">Method</th>
+                                <th scope="col">Status</th>
+                                <th scope="col">Invoice</th>
+                                <th scope="col"></th>
+                            </tr>
+                        </thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                </div>
+            </div>
+        </div>`;
     }
 
     // ─── API layer ──────────────────────────────────────────────────────────
 
     const API_BASE = 'php/api.php';
 
-    /**
-     * Core API call. All requests go through here — never raw fetch().
-     *
-     * @param {string} action   The ?action= value
-     * @param {object} payload  Body (POST) or query params (GET)
-     * @param {string} method   'POST' or 'GET'
-     * @returns {Promise<object|null>}
-     */
     async function apiCall(action, payload = {}, method = 'POST') {
         try {
             let url = `${API_BASE}?action=${encodeURIComponent(action)}`;
-            const opts = {
-                method,
-                credentials: 'same-origin',
-                headers: {},
-            };
-
+            const opts = { method, credentials: /** @type {RequestCredentials} */ ('same-origin'), headers: {} };
             if (method === 'POST') {
                 opts.headers['Content-Type'] = 'application/json';
-                // Attach CSRF token on protected POST actions
                 if (state.csrfToken) {
                     opts.headers['X-CSRF-Token'] = state.csrfToken;
                     payload.csrf_token = state.csrfToken;
@@ -788,16 +2529,12 @@ const SaasApp = (() => {
                 const qs = new URLSearchParams(payload).toString();
                 if (qs) url += '&' + qs;
             }
-
             const resp = await fetch(url, opts);
             const data = await resp.json();
-
-            // Handle 429 (rate limited) globally
             if (resp.status === 429) {
                 showToast(data?.message || 'Too many requests. Please wait a moment.', 'warning');
                 return data;
             }
-
             return data;
         } catch (err) {
             console.error('API error:', action, err);
@@ -805,17 +2542,332 @@ const SaasApp = (() => {
         }
     }
 
+    // Auth APIs
     async function apiRegister(data)   { return apiCall('register', data, 'POST'); }
     async function apiLogin(data)      { return apiCall('login', data, 'POST'); }
     async function apiResend(email)    { return apiCall('resend_verification', { email }, 'POST'); }
     async function apiLogout()         { return apiCall('logout', {}, 'POST'); }
+    async function apiVerify(token)    { return apiCall('verify_email', { token }, 'GET'); }
+    async function apiGetDashboard()   { return apiCall('get_dashboard', {}, 'GET'); }
 
-    async function apiVerify(token) {
-        return apiCall('verify_email', { token }, 'GET');
+    // Billing APIs
+    async function apiGetSubscription()          { return apiCall('get_subscription', {}, 'GET'); }
+    async function apiGetInvoices(page = 1)      { return apiCall('get_invoices', { page }, 'GET'); }
+    async function apiGetPayments(page = 1)      { return apiCall('get_payments', { page }, 'GET'); }
+    async function apiGetPaymentMethods()        { return apiCall('get_payment_methods', {}, 'GET'); }
+    async function apiRemovePaymentMethod(id)     { return apiCall('remove_payment_method', { payment_method_id: id }, 'POST'); }
+    async function apiSetDefaultPaymentMethod(id) { return apiCall('set_default_payment_method', { payment_method_id: id }, 'POST'); }
+    async function apiChangeBillingCycle(cycle)  { return apiCall('change_billing_cycle', { billing_cycle: cycle }, 'POST'); }
+    async function apiCancelSubscription(reason) { return apiCall('cancel_subscription', { reason }, 'POST'); }
+    async function apiApplyMigrationCredit(code) { return apiCall('apply_migration_credit', { code }, 'POST'); }
+        async function apiRequestLinkedHoa(hoaName, contactName, contactEmail) {
+            return apiCall('request_linked_hoa', { hoa_name: hoaName, contact_name: contactName, contact_email: contactEmail }, 'POST');
+        }
+    async function apiCreateCheckout(invoiceId, plan, cycle) {
+        const params = { invoice_id: invoiceId || 0 };
+        if (plan)  params.plan = plan;
+        if (cycle) params.billing_cycle = cycle;
+        return apiCall('create_checkout', params, 'POST');
+    }
+    async function apiValidateCard(plan, cycle) {
+        return apiCall('validate_card', { plan, billing_cycle: cycle }, 'POST');
+    }
+    async function apiGetRefundEstimate(invoiceId) { return apiCall('get_refund_estimate', { invoice_id: invoiceId }, 'GET'); }
+    async function apiRequestRefund(invoiceId, reason, notes) {
+        return apiCall('request_refund', { invoice_id: invoiceId, reason, notes }, 'POST');
     }
 
-    async function apiGetDashboard() {
-        return apiCall('get_dashboard', {}, 'GET');
+    // Account APIs
+    async function apiTogglePortal(enabled)    { return apiCall('toggle_portal', { enabled }, 'POST'); }
+    async function apiDeleteAccount(password)  { return apiCall('delete_account', { password }, 'POST'); }
+
+    // ─── Account page ────────────────────────────────────────────────────────
+
+    async function renderAccountPage(container) { // NOSONAR — large render function
+        if (!state.user) {
+            container.innerHTML = `
+            <div class="saas-auth-bg">
+                <div class="container py-5 text-center">
+                    <div class="spinner-border text-primary" role="status"></div>
+                    <p class="text-muted mt-3">Loading account…</p>
+                </div>
+            </div>`;
+            const ok = await ensureDashboardData();
+            if (!ok) { navigate('login'); return; }
+        }
+
+        const safeName = sanitizeHTML(state.user.full_name);
+        const safeEmail = sanitizeHTML(state.user.email);
+        const safeHoa = sanitizeHTML(state.tenant?.hoa_name || '');
+        const safePlan = sanitizeHTML(state.tenant?.plan || 'trial');
+        const safeRole = sanitizeHTML(state.user.role);
+        const tenantStatus = state.tenant?.status || '';
+        const isActive = tenantStatus === 'active';
+        const isOwner = state.user.role === 'owner';
+        const instanceUrl = sanitizeHTML(state.tenant?.instance_url || '');
+        const portalEnabled = state.dashboardData?.portal_enabled !== false;
+
+        const memberSince = state.tenant?.created_at
+            ? new Date(state.tenant.created_at).toLocaleDateString('en-PH', { year:'numeric', month:'long', day:'numeric' })
+            : '—';
+
+        // Check if subscription blocks deletion
+        const sub = state.dashboardData?.subscription_summary;
+        const hasActiveSub = sub && ['trialing', 'active', 'past_due'].includes(sub.status);
+
+        // Pre-compute portal card values
+        const portalBadgeClass = portalEnabled ? 'bg-success' : 'bg-secondary';
+        const portalLabel = portalEnabled ? 'Published' : 'Unpublished';
+        const portalChecked = portalEnabled ? 'checked' : '';
+        const portalUrl = instanceUrl ? `${instanceUrl}/portal/` : '';
+        const portalUrlHTML = portalUrl
+            ? `Your portal is at <a href="${portalUrl}" target="_blank" rel="noopener" class="text-primary">${portalUrl}</a>`
+            : 'Your portal URL will be available when your account is active.';
+        const deleteDisabledClass = hasActiveSub ? 'disabled' : '';
+        const deleteSubWarning = hasActiveSub
+            ? `<div class="alert alert-warning border-0 py-2 px-3 mt-2 small mb-0">
+                                    <i class="bi bi-info-circle me-1"></i>
+                                    You must cancel your subscription before deleting your account.
+                                    <a href="#billing" class="alert-link">Go to Billing</a>
+                                </div>`
+            : '';
+
+        container.innerHTML = `
+        <div class="saas-dashboard-bg">
+            ${renderDashboardNav(safeName, 'account')}
+            <div class="container py-4 py-md-5" style="max-width:800px">
+                <h4 class="fw-bold mb-4"><i class="bi bi-gear me-2"></i>Account Settings</h4>
+
+                <!-- Account Details -->
+                <div class="dash-card mb-4">
+                    <div class="dash-card-header">
+                        <h6><i class="bi bi-person-circle me-2 text-primary"></i>Account Details</h6>
+                    </div>
+                    <div class="dash-card-body">
+                        <div class="row">
+                            <div class="col-sm-6">
+                                <div class="dash-info-row">
+                                    <span class="label">Full Name</span>
+                                    <span class="value">${safeName}</span>
+                                </div>
+                                <div class="dash-info-row">
+                                    <span class="label">Email</span>
+                                    <span class="value">${safeEmail}</span>
+                                </div>
+                                <div class="dash-info-row">
+                                    <span class="label">Role</span>
+                                    <span class="value text-capitalize">${safeRole}</span>
+                                </div>
+                            </div>
+                            <div class="col-sm-6">
+                                <div class="dash-info-row">
+                                    <span class="label">HOA Name</span>
+                                    <span class="value">${safeHoa}</span>
+                                </div>
+                                <div class="dash-info-row">
+                                    <span class="label">Plan</span>
+                                    <span class="value text-capitalize">${safePlan}</span>
+                                </div>
+                                <div class="dash-info-row">
+                                    <span class="label">Member Since</span>
+                                    <span class="value">${memberSince}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Portal Toggle -->
+                ${isActive && hasActiveSub ? `
+                <div class="dash-card mb-4">
+                    <div class="dash-card-header">
+                        <h6><i class="bi bi-globe me-2 text-success"></i>HOA Portal</h6>
+                    </div>
+                    <div class="dash-card-body">
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
+                            <div>
+                                <h6 class="mb-1">Portal Visibility</h6>
+                                <p class="text-muted small mb-0">
+                                    ${portalUrlHTML}
+                                </p>
+                                <p class="text-muted small mb-0 mt-1">
+                                    When unpublished, visitors will see a maintenance page instead of your HOA portal.
+                                </p>
+                            </div>
+                            <div class="d-flex align-items-center gap-2">
+                                <span id="portal-status-label" class="badge ${portalBadgeClass}">
+                                    ${portalLabel}
+                                </span>
+                                <div class="form-check form-switch mb-0">
+                                    <input class="form-check-input" type="checkbox" role="switch"
+                                           id="portal-toggle" ${portalChecked}
+                                           style="width:3rem;height:1.5rem;cursor:pointer">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>` : `
+                <div class="dash-card mb-4">
+                    <div class="dash-card-header">
+                        <h6><i class="bi bi-globe me-2 text-muted"></i>HOA Portal</h6>
+                    </div>
+                    <div class="dash-card-body text-center py-4">
+                        <i class="bi bi-globe fs-1 text-muted d-block mb-2"></i>
+                        <p class="text-muted small mb-0">Portal management is available after subscribing to a plan. <a href="#billing" class="text-primary">View Plans</a></p>
+                    </div>
+                </div>`}
+
+                <!-- Danger Zone -->
+                ${isOwner ? `
+                <div class="dash-card border-danger border-opacity-50">
+                    <div class="dash-card-header" style="background:rgba(220,53,69,0.05)">
+                        <h6 class="text-danger"><i class="bi bi-exclamation-triangle me-2"></i>Danger Zone</h6>
+                    </div>
+                    <div class="dash-card-body">
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
+                            <div>
+                                <h6 class="mb-1">Delete Account</h6>
+                                <p class="text-muted small mb-0">
+                                    Permanently delete your HOA account, database, and all associated data.
+                                    <strong>This action cannot be undone.</strong>
+                                </p>
+                                ${deleteSubWarning}
+                            </div>
+                            <button class="btn btn-outline-danger ${deleteDisabledClass}"
+                                    id="delete-account-btn" ${deleteDisabledClass}>
+                                <i class="bi bi-trash3 me-1"></i>Delete Account
+                            </button>
+                        </div>
+                    </div>
+                </div>` : `
+                <div class="dash-card border-secondary border-opacity-25">
+                    <div class="dash-card-header">
+                        <h6 class="text-muted"><i class="bi bi-info-circle me-2"></i>Account Deletion</h6>
+                    </div>
+                    <div class="dash-card-body">
+                        <p class="text-muted small mb-0">Only the account owner can delete the account.</p>
+                    </div>
+                </div>`}
+            </div>
+        </div>
+
+        <!-- Delete Account Confirmation Modal -->
+        <div class="modal fade" id="deleteAccountModal" tabindex="-1" data-bs-backdrop="static">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content">
+                    <div class="modal-header border-0 pb-0">
+                        <h5 class="modal-title text-danger fw-bold">
+                            <i class="bi bi-exclamation-triangle me-2"></i>Delete Account
+                        </h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="alert alert-danger border-0">
+                            <strong>This will permanently delete:</strong>
+                            <ul class="mb-0 mt-2">
+                                <li>Your HOA database and all its data</li>
+                                <li>All properties, owners, billing records</li>
+                                <li>All uploaded files and documents</li>
+                                <li>Your SaaS account and payment history</li>
+                            </ul>
+                        </div>
+                        <p class="fw-medium mb-2">Enter your password to confirm:</p>
+                        <input type="password" class="form-control" id="delete-confirm-password"
+                               placeholder="Your current password" autocomplete="current-password">
+                        <div id="delete-error" class="text-danger small mt-2 d-none"></div>
+                    </div>
+                    <div class="modal-footer border-0 pt-0">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                        <button type="button" class="btn btn-danger" id="confirm-delete-btn">
+                            <i class="bi bi-trash3 me-1"></i>Permanently Delete
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>`;
+
+        bindLogout();
+        bindAccountEvents();
+    }
+
+    function bindAccountEvents() {
+        // Portal toggle
+        const portalToggle = /** @type {HTMLInputElement} */ (document.getElementById('portal-toggle'));
+        if (portalToggle) {
+            portalToggle.addEventListener('change', async (e) => {
+                const newValue = /** @type {HTMLInputElement} */ (e.target).checked;
+                const label = document.getElementById('portal-status-label');
+                portalToggle.disabled = true;
+
+                const res = await apiTogglePortal(newValue);
+                portalToggle.disabled = false;
+
+                if (res?.status === 'success') {
+                    if (label) {
+                        label.textContent = newValue ? 'Published' : 'Unpublished';
+                        label.className = 'badge ' + (newValue ? 'bg-success' : 'bg-secondary');
+                    }
+                    if (state.dashboardData) {
+                        state.dashboardData.portal_enabled = newValue;
+                    }
+                    showToast(res.message || (newValue ? 'Portal published.' : 'Portal unpublished.'), 'success');
+                } else {
+                    // Revert toggle on failure
+                    portalToggle.checked = !newValue;
+                    showToast(res?.message || 'Failed to update portal status.', 'danger');
+                }
+            });
+        }
+
+        // Delete account button → open modal
+        const deleteBtn = /** @type {HTMLButtonElement} */ (document.getElementById('delete-account-btn'));
+        if (deleteBtn && !deleteBtn.disabled) {
+            deleteBtn.addEventListener('click', () => {
+                const modal = new bootstrap.Modal(document.getElementById('deleteAccountModal'));
+                inputEl('delete-confirm-password').value = '';
+                document.getElementById('delete-error').classList.add('d-none');
+                modal.show();
+            });
+        }
+
+        // Confirm delete
+        const confirmBtn = /** @type {HTMLButtonElement} */ (document.getElementById('confirm-delete-btn'));
+        if (confirmBtn) {
+            confirmBtn.addEventListener('click', async () => {
+                const passwordInput = inputEl('delete-confirm-password');
+                const errorEl = document.getElementById('delete-error');
+                const password = passwordInput?.value?.trim() || '';
+
+                if (!password) {
+                    errorEl.textContent = 'Please enter your password.';
+                    errorEl.classList.remove('d-none');
+                    return;
+                }
+
+                confirmBtn.disabled = true;
+                confirmBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Deleting…';
+                errorEl.classList.add('d-none');
+
+                const res = await apiDeleteAccount(password);
+
+                if (res?.status === 'success') {
+                    // Account deleted — redirect to login with message
+                    state.user = null;
+                    state.tenant = null;
+                    state.csrfToken = null;
+                    state.dashboardData = null;
+                    state.subscription = null;
+                    bootstrap.Modal.getInstance(document.getElementById('deleteAccountModal'))?.hide();
+                    navigate('login');
+                    showToast('Your account has been permanently deleted.', 'success');
+                } else {
+                    confirmBtn.disabled = false;
+                    confirmBtn.innerHTML = '<i class="bi bi-trash3 me-1"></i>Permanently Delete';
+                    errorEl.textContent = res?.message || 'Failed to delete account.';
+                    errorEl.classList.remove('d-none');
+                }
+            });
+        }
     }
 
     // ─── Public API ──────────────────────────────────────────────────────────

@@ -40,7 +40,9 @@ function handle_get_tenants(PDO $pdo, array $data): array
         $params[] = $status;
     }
     if ($plan !== '') {
-        $allowed_plans = ['trial', 'standard', 'professional', 'enterprise'];
+        // Community is the only active plan; legacy values still accepted as filters
+        // so historical rows remain queryable from the platform admin UI.
+        $allowed_plans = ['community', 'trial', 'standard', 'professional', 'enterprise'];
         if (!in_array($plan, $allowed_plans, true)) {
             http_response_code(400);
             return ['status' => 'error', 'message' => 'Invalid plan filter.'];
@@ -180,10 +182,15 @@ function handle_update_tenant(PDO $pdo, array $data): array
 
     // Plan change
     if (isset($data['plan'])) {
-        $allowed = ['trial', 'standard', 'professional', 'enterprise'];
+        // Single Community plan in production; 'trial' permitted for in-flight
+        // tenants. Legacy values silently rewritten to 'community' on save.
+        $allowed = ['community', 'trial', 'standard', 'professional', 'enterprise'];
         if (!in_array($data['plan'], $allowed, true)) {
             http_response_code(400);
             return ['status' => 'error', 'message' => 'Invalid plan.'];
+        }
+        if (in_array($data['plan'], ['standard', 'professional', 'enterprise'], true)) {
+            $data['plan'] = 'community';
         }
         $updates[] = 'plan = ?';
         $params[]  = $data['plan'];
@@ -211,13 +218,12 @@ function handle_update_tenant(PDO $pdo, array $data): array
 
     // If plan changed, also update max_properties in the tenant's own DB
     if (isset($data['plan'])) {
+        // Single Community plan grants the platform-wide max; trial keeps a small cap.
         $plan_limits = [
-            'trial'        => 50,
-            'standard'     => 100,
-            'professional' => 300,
-            'enterprise'   => 1500,
+            'trial'     => 50,
+            'community' => 999999,
         ];
-        $max = $plan_limits[$data['plan']] ?? 100;
+        $max = $plan_limits[$data['plan']] ?? 999999;
 
         $stmt = $pdo->prepare('SELECT db_name FROM saas_tenants WHERE id = ?');
         $stmt->execute([$tenant_id]);
@@ -240,6 +246,8 @@ function handle_update_tenant(PDO $pdo, array $data): array
                          ->execute([(string) $max]);
                     $tpdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = 'saas_plan'")
                          ->execute([$data['plan']]);
+
+                    // Single-plan model: nothing to disable on plan change.
                 } catch (\Throwable $e) {
                     error_log('Platform admin: failed to update tenant DB settings for tenant ' . $tenant_id . ': ' . $e->getMessage());
                 }

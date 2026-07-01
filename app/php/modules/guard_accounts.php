@@ -238,3 +238,108 @@ function handle_get_gate_log(PDO $pdo, array $data, int $user_id, string $role, 
             return ['status' => 'error', 'message' => 'Invalid gate log type.'];
     }
 }
+
+/**
+ * Legacy alias used by the deployed guard admin page.
+ */
+function handle_get_gate_vehicle_logs(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
+    $_GET['type'] = 'vehicle_logs';
+    return handle_get_gate_log($pdo, $data, $user_id, $role, $granted);
+}
+
+/**
+ * Legacy alias used by the deployed guard admin page.
+ */
+function handle_get_gate_visitors(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
+    $_GET['type'] = 'visitors';
+    return handle_get_gate_log($pdo, $data, $user_id, $role, $granted);
+}
+
+/**
+ * Legacy alias used by the deployed guard admin page.
+ */
+function handle_get_gate_incidents(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
+    $_GET['type'] = 'incidents';
+    return handle_get_gate_log($pdo, $data, $user_id, $role, $granted);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+function handle_get_gate_warnings(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
+    $limit  = min((int)($_GET['limit'] ?? 100), 500);
+    $offset = max((int)($_GET['offset'] ?? 0), 0);
+    $stmt = $pdo->prepare(
+        "SELECT gw.*, p.block, p.lot,
+                CONCAT(o.first_name, ' ', o.last_name) AS owner_name,
+                u.username AS guard_username
+         FROM gate_delinquent_warnings gw
+         LEFT JOIN properties p ON gw.property_id = p.id
+         LEFT JOIN owners o ON p.owner_id = o.id
+         LEFT JOIN users u ON gw.issued_by_user_id = u.id
+         ORDER BY gw.warning_date DESC LIMIT ? OFFSET ?"
+    );
+    $stmt->execute([$limit, $offset]);
+    $countStmt = $pdo->query("SELECT COUNT(*) FROM gate_delinquent_warnings");
+    return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC), 'total' => (int)$countStmt->fetchColumn()];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+function handle_get_gate_shift_notes(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
+    $limit  = min((int)($_GET['limit'] ?? 100), 500);
+    $offset = max((int)($_GET['offset'] ?? 0), 0);
+    $stmt = $pdo->prepare(
+        "SELECT gs.*, u.username AS guard_username,
+                CONCAT(u.first_name, ' ', u.last_name) AS guard_name
+         FROM gate_shift_notes gs
+         LEFT JOIN users u ON gs.guard_user_id = u.id
+         ORDER BY gs.shift_date DESC, gs.created_at DESC LIMIT ? OFFSET ?"
+    );
+    $stmt->execute([$limit, $offset]);
+    $countStmt = $pdo->query("SELECT COUNT(*) FROM gate_shift_notes");
+    return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC), 'total' => (int)$countStmt->fetchColumn()];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+function handle_get_gate_watchlist(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
+    $limit  = min((int)($_GET['limit'] ?? 100), 500);
+    $offset = max((int)($_GET['offset'] ?? 0), 0);
+    $stmt = $pdo->prepare(
+        "SELECT gw.*, u.username AS guard_username
+         FROM gate_watchlist gw
+         LEFT JOIN users u ON gw.added_by_user_id = u.id
+         ORDER BY gw.created_at DESC LIMIT ? OFFSET ?"
+    );
+    $stmt->execute([$limit, $offset]);
+    $countStmt = $pdo->query("SELECT COUNT(*) FROM gate_watchlist");
+    return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC), 'total' => (int)$countStmt->fetchColumn()];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+function handle_get_gate_messages(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
+    $property_id = (int)($_GET['property_id'] ?? 0);
+    if ($property_id > 0) {
+        $stmt = $pdo->prepare(
+            "SELECT gm.*, p.block, p.lot,
+                    CONCAT(o.first_name, ' ', o.last_name) AS owner_name
+             FROM gate_messages gm
+             LEFT JOIN properties p ON gm.property_id = p.id
+             LEFT JOIN owners o ON p.owner_id = o.id
+             WHERE gm.property_id = ? ORDER BY gm.created_at ASC"
+        );
+        $stmt->execute([$property_id]);
+    } else {
+        $stmt = $pdo->prepare(
+            "SELECT gm.property_id, p.block, p.lot,
+                    CONCAT(o.first_name, ' ', o.last_name) AS owner_name,
+                    COUNT(*) AS message_count,
+                    MAX(gm.created_at) AS last_message_at,
+                    SUM(CASE WHEN gm.is_read = 0 AND gm.sender_type = 'homeowner' THEN 1 ELSE 0 END) AS unread_count
+             FROM gate_messages gm
+             LEFT JOIN properties p ON gm.property_id = p.id
+             LEFT JOIN owners o ON p.owner_id = o.id
+             GROUP BY gm.property_id, p.block, p.lot, owner_name
+             ORDER BY last_message_at DESC LIMIT 100"
+        );
+        $stmt->execute();
+    }
+    return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
+}

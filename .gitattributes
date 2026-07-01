@@ -22,6 +22,12 @@
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
 
+# Must stay LF regardless of platform (Apache config + POSIX git hooks).
+.htaccess text eol=lf
+**/.htaccess text eol=lf
+scripts/hooks/* text eol=lf
+.gitleaks.toml text eol=lf
+
 # Binary assets (no EOL normalization)
 *.png binary
 *.jpg binary

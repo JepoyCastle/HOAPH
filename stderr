@@ -1,0 +1,5 @@
+[04-May-2026 17:29:41 Europe/Berlin] PHP Fatal error:  Uncaught ErrorException: Undefined array key "id" in C:\xampp\htdocs\hoaph\tests\test_construction_permits_pipeline.php:1022
+Stack trace:
+#0 C:\xampp\htdocs\hoaph\tests\test_construction_permits_pipeline.php(1022): {closure}(2, 'Undefined array...', 'C:\\xampp\\htdocs...', 1022)
+#1 {main}
+  thrown in C:\xampp\htdocs\hoaph\tests\test_construction_permits_pipeline.php on line 1022

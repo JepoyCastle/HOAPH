@@ -1,0 +1,36 @@
+-- Rollback for migration 018
+-- Removes only the keys this migration introduced. Existing tenant overrides for keys
+-- the wizard already inserted will also be removed; treat with care.
+DELETE FROM settings WHERE setting_key IN (
+    'module_invoices_enabled','module_payment_proofs_enabled','module_expenses_enabled',
+    'module_budget_enabled','module_refunds_enabled','module_bookings_enabled',
+    'module_violations_enabled','module_concerns_enabled','module_construction_permits_enabled',
+    'module_chart_of_accounts_enabled','module_journal_entries_enabled','module_fund_transfers_enabled',
+    'module_transaction_history_enabled','module_financial_reports_enabled','module_announcements_enabled',
+    'module_communications_enabled','module_events_enabled','module_stickers_enabled',
+    'module_maintenance_enabled','module_rentals_enabled','module_inventory_enabled',
+    'module_property_transfer_enabled','module_neighborhood_map_enabled','module_facilities_enabled',
+    'module_gate_passes_enabled','module_dhsud_reports_enabled','module_discount_rules_enabled',
+    'module_tenants_enabled','module_bonds_enabled','module_fines_enabled',
+    'module_letter_templates_enabled','module_portal_users_enabled','module_guard_accounts_enabled',
+    'mod_payments_default_method','mod_payments_require_reference','mod_payments_allow_backdate',
+    'mod_payments_max_backdate_days','mod_payments_or_prefix','mod_payments_or_pad_width',
+    'mod_bookings_advance_days','mod_bookings_allow_same_day','mod_bookings_auto_approve',
+    'mod_bookings_max_duration_hours','mod_bookings_min_advance_hours','mod_bookings_cancellation_hours',
+    'mod_bookings_quiet_hours_start','mod_bookings_quiet_hours_end',
+    'mod_violations_require_photo','mod_violations_default_fine','mod_violations_auto_escalate_days',
+    'mod_violations_grace_period_days','mod_maintenance_sla_urgent','mod_maintenance_sla_high',
+    'mod_maintenance_sla_medium','mod_maintenance_sla_low','mod_gatepass_validity_hours',
+    'mod_gatepass_require_homeowner_approval','mod_gatepass_max_per_day','mod_stickers_validity_months',
+    'mod_stickers_max_per_property','mod_announcements_default_priority','mod_announcements_auto_expire_days',
+    'mod_announcements_require_category','mod_events_allow_recurring','mod_events_default_category',
+    'mod_events_require_end_date','mod_events_max_rsvp_default','mod_inventory_low_stock_threshold',
+    'mod_inventory_track_depreciation','mod_expenses_require_receipt','mod_expenses_budget_warning_pct',
+    'mod_comms_auto_archive_days','mod_reports_auto_generate','mod_reports_generate_day',
+    'mod_arrears_grace_period_days','mod_arrears_late_fee_mode','mod_arrears_late_fee_pct',
+    'mod_arrears_late_fee_flat','mod_arrears_compounding','mod_invoices_due_day',
+    'mod_invoices_auto_generate_day','mod_permits_max_duration_days','mod_permits_require_neighbor_consent',
+    'mod_permits_working_hours_start','mod_permits_working_hours_end','mod_bonds_refund_after_days',
+    'mod_bonds_inspection_required','mod_portal_show_balance','mod_portal_allow_online_payment',
+    'mod_good_standing_max_arrears_months'
+);

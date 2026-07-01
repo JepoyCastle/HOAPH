@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>For HOA Boards — HOA PH</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #065f46;
+            --primary-light: #d1fae5;
+            --primary-dark: #022c22;
+            --accent: #b45309;
+            --accent-light: #fef3c7;
+            --text: #1e293b;
+            --text-muted: #64748b;
+            --bg: #ffffff;
+            --bg-alt: #f8fafc;
+            --border: #e2e8f0;
+            --gradient-1: linear-gradient(135deg, #064e3b 0%, #065f46 50%, #059669 100%);
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: var(--text); line-height: 1.7; background: var(--bg); }
+
+        .top-nav { background: rgba(255,255,255,0.95); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); padding: 0.75rem 0; position: sticky; top: 0; z-index: 100; }
+        .top-nav a:not(.btn) { color: var(--text-muted); text-decoration: none; font-size: 0.85rem; font-weight: 600; padding: 0.4rem 1rem; border-radius: 8px; transition: all 0.2s ease; }
+        .top-nav a:not(.btn):hover { color: var(--primary); background: var(--primary-light); }
+
+        .page-hero { background: var(--gradient-1); color: white; padding: 4.5rem 0 3.5rem; }
+        .page-hero h1 { font-size: 2.6rem; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 1rem; }
+        .page-hero .lead { font-size: 1.1rem; opacity: 0.9; max-width: 580px; margin-bottom: 2rem; }
+        .hero-check { display: flex; align-items: center; gap: 0.6rem; font-size: 0.9rem; font-weight: 600; opacity: 0.95; }
+
+        section { padding: 5rem 0; }
+        section:nth-child(even):not([class*="hero"]):not(.footer-panel) { background: var(--bg-alt); }
+        .section-label { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 2px; color: var(--primary); margin-bottom: 0.5rem; }
+        .section-title { font-size: 2rem; font-weight: 800; margin-bottom: 0.75rem; color: var(--text); }
+        .section-subtitle { font-size: 1.05rem; color: var(--text-muted); max-width: 650px; }
+
+        /* Module cards */
+        .module-card { background: white; border-radius: 18px; padding: 2rem; height: 100%; border: 1px solid var(--border); transition: all 0.3s ease; }
+        .module-card:hover { transform: translateY(-4px); box-shadow: 0 20px 40px rgba(0,0,0,0.08); border-color: var(--primary); }
+        .module-card .icon-wrap { width: 56px; height: 56px; border-radius: 14px; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; margin-bottom: 1.25rem; background: var(--primary-light); color: var(--primary); }
+        .module-card h5 { font-weight: 700; margin-bottom: 0.5rem; }
+        .module-card p { color: var(--text-muted); font-size: 0.88rem; margin-bottom: 0.75rem; }
+        .module-card ul { list-style: none; padding: 0; margin: 0; }
+        .module-card ul li { font-size: 0.85rem; color: var(--text-muted); padding: 0.2rem 0 0.2rem 1.25rem; position: relative; }
+        .module-card ul li::before { content: '✓'; color: var(--primary); position: absolute; left: 0; font-weight: 800; }
+
+        /* Pain points */
+        .pain-vs { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+        @media (max-width: 576px) { .pain-vs { grid-template-columns: 1fr; } }
+        .pain-col { border-radius: 14px; padding: 1.5rem; }
+        .pain-col.before { background: #fef2f2; border: 1px solid #fecaca; }
+        .pain-col.after { background: var(--primary-light); border: 1px solid #6ee7b7; }
+        .pain-col h6 { font-weight: 700; margin-bottom: 1rem; }
+        .pain-col.before h6 { color: #dc2626; }
+        .pain-col.after h6 { color: var(--primary); }
+        .pain-col ul { list-style: none; padding: 0; margin: 0; }
+        .pain-col ul li { font-size: 0.87rem; padding: 0.3rem 0 0.3rem 1.4rem; position: relative; }
+        .pain-col.before ul li { color: #7f1d1d; }
+        .pain-col.after ul li { color: var(--primary-dark); }
+        .pain-col.before ul li::before { content: '✗'; color: #dc2626; position: absolute; left: 0; font-weight: 800; }
+        .pain-col.after ul li::before { content: '✓'; color: var(--primary); position: absolute; left: 0; font-weight: 800; }
+
+        /* Steps */
+        .step-item { display: flex; gap: 1.5rem; padding: 1.5rem 0; border-bottom: 1px solid var(--border); }
+        .step-item:last-child { border-bottom: none; }
+        .step-num { width: 44px; height: 44px; border-radius: 50%; background: var(--gradient-1); color: white; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 1rem; flex-shrink: 0; }
+        .step-item h5 { font-weight: 700; margin-bottom: 0.25rem; }
+        .step-item p { color: var(--text-muted); font-size: 0.9rem; margin: 0; }
+    </style>
+    <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
+</head>
+<body>
+
+<nav class="top-nav" aria-label="Main navigation">
+    <div class="container d-flex justify-content-between align-items-center">
+        <a href="/" class="text-dark fw-bold text-decoration-none"><i class="bi bi-buildings me-1"></i> HOA PH</a>
+        <div class="d-flex align-items-center gap-2">
+            <div class="d-none d-md-flex gap-1 me-2">
+                <a href="/#features">Features</a>
+                <a href="/#automation">Automation</a>
+                <a href="/#portals">Portals</a>
+                <a href="/pricing.html">Pricing</a>
+                <a href="/roadmap.html">Roadmap</a>
+                <a href="/contact.html">Contact</a>
+            </div>
+            <div class="nav-auth-btns">
+                <a href="/#login" class="btn btn-sm btn-outline-secondary">Log In</a>
+                <a href="/#register" class="btn btn-sm btn-primary">Get Started</a>
+            </div>
+        </div>
+    </div>
+</nav>
+
+<!-- Hero -->
+<section class="page-hero">
+    <div class="container">
+        <div class="row align-items-center">
+            <div class="col-lg-8">
+                <div class="d-inline-block px-3 py-1 mb-3 rounded-pill" style="background:rgba(255,255,255,0.25);border:1px solid rgba(255,255,255,0.5);font-size:0.85rem;font-weight:700;color:#fff">
+                    <i class="bi bi-shield-check me-1"></i> For HOA Boards
+                </div>
+                <h1>Run Your HOA<br>Like a Pro</h1>
+                <p class="lead">Replace spreadsheets, group chats, and manual ledgers with a complete HOA management platform built specifically for Philippine HOA officers and boards.</p>
+                <div class="d-flex flex-column gap-2 mb-3">
+                    <div class="hero-check"><i class="bi bi-check-circle-fill"></i> Automated billing with penalty computation</div>
+                    <div class="hero-check"><i class="bi bi-check-circle-fill"></i> DHSUD-compliant financial reporting</div>
+                    <div class="hero-check"><i class="bi bi-check-circle-fill"></i> 8 management modules in one platform</div>
+                </div>
+                <div class="d-flex gap-3 flex-wrap mt-2">
+                    <a href="/#register" class="btn btn-light text-success fw-bold" style="border-radius:10px;padding:0.65rem 1.75rem;">Get Started Free <i class="bi bi-arrow-right ms-1"></i></a>
+                    <a href="/pricing.html" class="btn btn-outline-light fw-bold" style="border-radius:10px;padding:0.65rem 1.75rem;">View Pricing</a>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Before / After -->
+<section>
+    <div class="container">
+        <div class="text-center mb-5">
+            <div class="section-label">The Transformation</div>
+            <h2 class="section-title">Before vs. After HOA PH</h2>
+            <p class="section-subtitle mx-auto">The contrast is stark. This is the everyday reality that HOA PH is built to solve.</p>
+        </div>
+        <div class="pain-vs" style="max-width:800px;margin:0 auto;">
+            <div class="pain-col before">
+                <h6><i class="bi bi-x-circle me-1"></i>Before HOA PH</h6>
+                <ul>
+                    <li>Dues tracked in Excel or notebooks</li>
+                    <li>SOAs computed manually, prone to errors</li>
+                    <li>Payment receipts lost or unrecorded</li>
+                    <li>Delinquency list updated once a month (maybe)</li>
+                    <li>Financial reports reformatted by hand for DHSUD</li>
+                    <li>Homeowners call officers for their balance</li>
+                    <li>Gate passes written on paper slips</li>
+                    <li>Maintenance requests sent via group chat</li>
+                    <li>Construction permits tracked in folders</li>
+                    <li>No single source of truth for anything</li>
+                </ul>
+            </div>
+            <div class="pain-col after">
+                <h6><i class="bi bi-check-circle me-1"></i>After HOA PH</h6>
+                <ul>
+                    <li>Billing auto-generated per property</li>
+                    <li>SOAs computed instantly, zero errors</li>
+                    <li>Every payment logged and timestamped</li>
+                    <li>Delinquency list updates in real time</li>
+                    <li>DHSUD reports export with one click</li>
+                    <li>Homeowners check their portal 24/7</li>
+                    <li>QR gate passes generated from the app</li>
+                    <li>Maintenance requests tracked with status</li>
+                    <li>Construction permit pipeline in the system</li>
+                    <li>One platform, all departments, one truth</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Modules -->
+<section>
+    <div class="container">
+        <div class="text-center mb-5">
+            <div class="section-label">8 Management Modules</div>
+            <h2 class="section-title">Everything Your Board Needs</h2>
+            <p class="section-subtitle mx-auto">Each module is purpose-built for Philippine HOA operations — not generic project management repurposed for HOAs.</p>
+        </div>
+        <div class="row g-4">
+            <div class="col-md-6 col-lg-4">
+                <div class="module-card">
+                    <div class="icon-wrap"><i class="bi bi-calculator"></i></div>
+                    <h5>Billing &amp; Dues Engine</h5>
+                    <p>Automated monthly billing with configurable rates, penalty computation, and consolidated lot support.</p>
+                    <ul>
+                        <li>Per-property billing with tiered rates</li>
+                        <li>Auto-penalty after due date</li>
+                        <li>Bulk billing with one click</li>
+                        <li>Special assessment support</li>
+                    </ul>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-4">
+                <div class="module-card">
+                    <div class="icon-wrap"><i class="bi bi-bar-chart-line"></i></div>
+                    <h5>Financial Reporting</h5>
+                    <p>DHSUD-compliant receipts &amp; disbursements reports, balance sheets, and fund summaries — exported in seconds.</p>
+                    <ul>
+                        <li>Quarterly DHSUD report format</li>
+                        <li>Collections vs. expenses breakdown</li>
+                        <li>CSV and PDF export</li>
+                        <li>Audit-ready transaction log</li>
+                    </ul>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-4">
+                <div class="module-card">
+                    <div class="icon-wrap"><i class="bi bi-people"></i></div>
+                    <h5>Member &amp; Property Management</h5>
+                    <p>Complete homeowner registry with lot assignments, contact details, and consolidated lot tracking.</p>
+                    <ul>
+                        <li>Property and homeowner profiles</li>
+                        <li>Consolidated lot management</li>
+                        <li>Delinquency list (real-time)</li>
+                        <li>Role-based access per resident</li>
+                    </ul>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-4">
+                <div class="module-card">
+                    <div class="icon-wrap"><i class="bi bi-hammer"></i></div>
+                    <h5>Construction Permit Pipeline</h5>
+                    <p>End-to-end permit request tracking from homeowner submission to board approval — with bond management.</p>
+                    <ul>
+                        <li>Online permit applications</li>
+                        <li>Stage-by-stage approval workflow</li>
+                        <li>Bond computation and tracking</li>
+                        <li>Permit validity monitoring</li>
+                    </ul>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-4">
+                <div class="module-card">
+                    <div class="icon-wrap"><i class="bi bi-calendar-event"></i></div>
+                    <h5>Facility Calendar</h5>
+                    <p>Community facility booking with conflict prevention, reservation management, and usage history.</p>
+                    <ul>
+                        <li>Clubhouse, court, and venue booking</li>
+                        <li>Conflict detection</li>
+                        <li>Deposit and fee management</li>
+                        <li>Booking approval workflow</li>
+                    </ul>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-4">
+                <div class="module-card">
+                    <div class="icon-wrap"><i class="bi bi-qr-code"></i></div>
+                    <h5>QR Gate Pass System</h5>
+                    <p>Digital visitor management with QR code passes, guard-side scanning, and access log.</p>
+                    <ul>
+                        <li>Homeowner-generated visitor passes</li>
+                        <li>Time-limited QR codes</li>
+                        <li>Guard scan portal (tablet-friendly)</li>
+                        <li>Full entry/exit audit log</li>
+                    </ul>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-4">
+                <div class="module-card">
+                    <div class="icon-wrap"><i class="bi bi-tools"></i></div>
+                    <h5>Maintenance Dashboard</h5>
+                    <p>Track and manage all maintenance requests from homeowners with status updates and priority queues.</p>
+                    <ul>
+                        <li>Centralized request inbox</li>
+                        <li>Priority and status management</li>
+                        <li>Photo attachments from homeowners</li>
+                        <li>Resolution tracking and history</li>
+                    </ul>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-4">
+                <div class="module-card">
+                    <div class="icon-wrap"><i class="bi bi-megaphone"></i></div>
+                    <h5>Announcements &amp; Notifications</h5>
+                    <p>Broadcast community-wide announcements instantly — events, advisories, meeting notices, and emergency alerts.</p>
+                    <ul>
+                        <li>Categorized broadcast system</li>
+                        <li>Emergency alert flag</li>
+                        <li>Push notification delivery</li>
+                        <li>Announcement archive</li>
+                    </ul>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-4">
+                <div class="module-card">
+                    <div class="icon-wrap"><i class="bi bi-graph-up"></i></div>
+                    <h5>Analytics Dashboard</h5>
+                    <p>At-a-glance KPIs — collection rates, pending dues, maintenance status, and community health metrics.</p>
+                    <ul>
+                        <li>Collection rate tracking</li>
+                        <li>Outstanding arrears overview</li>
+                        <li>Maintenance response times</li>
+                        <li>Property count and growth</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Getting Started Steps -->
+<section>
+    <div class="container">
+        <div class="row justify-content-center">
+            <div class="col-lg-8">
+                <div class="text-center mb-4">
+                    <div class="section-label">Onboarding</div>
+                    <h2 class="section-title">Getting Your HOA Set Up</h2>
+                    <p class="section-subtitle mx-auto">From sign-up to fully operational in under a week. No IT team required.</p>
+                </div>
+                <div class="step-item">
+                    <div class="step-num">1</div>
+                    <div>
+                        <h5>Register Your HOA</h5>
+                        <p>Sign up with your HOA's name and basic details. Your account is provisioned instantly with a 30-day free trial — no credit card required.</p>
+                    </div>
+                </div>
+                <div class="step-item">
+                    <div class="step-num">2</div>
+                    <div>
+                        <h5>Import Your Property Registry</h5>
+                        <p>Upload your existing property and homeowner list via CSV, or enter them manually. Our template makes migration easy even from Excel.</p>
+                    </div>
+                </div>
+                <div class="step-item">
+                    <div class="step-num">3</div>
+                    <div>
+                        <h5>Configure Billing Rules</h5>
+                        <p>Set your monthly dues rates, penalty rules, and due dates. HOA PH will handle the math automatically from your first billing cycle.</p>
+                    </div>
+                </div>
+                <div class="step-item">
+                    <div class="step-num">4</div>
+                    <div>
+                        <h5>Invite Your Team &amp; Homeowners</h5>
+                        <p>Add board members, the secretary, guards, and homeowners with role-appropriate access. Everyone gets just what they need, nothing they shouldn't.</p>
+                    </div>
+                </div>
+                <div class="step-item">
+                    <div class="step-num">5</div>
+                    <div>
+                        <h5>You're Running on HOA PH</h5>
+                        <p>Send your first batch of SOAs, accept online payments, and start using the full platform. Support is available if you need help with anything.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- CTA -->
+<section style="background:var(--gradient-1);color:white;text-align:center;">
+    <div class="container">
+        <h2 style="font-size:1.9rem;font-weight:800;margin-bottom:0.75rem;">Ready to Modernize Your HOA?</h2>
+        <p style="opacity:0.85;max-width:500px;margin:0 auto 1.75rem;font-size:1.05rem;">Start your free trial today. No credit card. No commitment. Cancel anytime.</p>
+        <div class="d-flex gap-3 justify-content-center flex-wrap">
+            <a href="/#register" class="btn btn-light text-success fw-bold" style="border-radius:10px;padding:0.65rem 1.75rem;">Start Free Trial</a>
+            <a href="/contact.html" class="btn btn-outline-light fw-bold" style="border-radius:10px;padding:0.65rem 1.75rem;">Talk to Us First</a>
+        </div>
+    </div>
+</section>
+
+<footer class="marketing-footer" id="contact">
+    <div class="container footer-shell">
+        <div class="footer-grid">
+            <section class="footer-panel footer-brand-panel" aria-labelledby="footer-brand-title">
+                <a href="/" class="footer-brand" aria-label="HOA PH home">
+                    <span class="footer-brand-icon"><i class="bi bi-buildings"></i></span>
+                    <span>
+                        <span class="footer-brand-name" id="footer-brand-title">HOA PH</span>
+                        <span class="footer-brand-sub">HOA Management System</span>
+                    </span>
+                </a>
+                <p class="footer-tagline">The operating system for modern Philippine HOAs to bill faster, communicate clearly, and run every department from one platform.</p>
+                <nav class="footer-socials" aria-label="Social media links">
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on Facebook"><i class="bi bi-facebook"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on LinkedIn"><i class="bi bi-linkedin"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on X"><i class="bi bi-twitter-x"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on YouTube"><i class="bi bi-youtube"></i></a>
+                </nav>
+            </section>
+            <section class="footer-panel" aria-labelledby="footer-company-title">
+                <h2 class="footer-heading" id="footer-company-title">Company</h2>
+                <ul class="footer-links">
+                    <li><a href="/about.html">About Us</a></li>
+                    <li><a href="/mission.html">Mission &amp; Vision</a></li>
+                    <li><a href="/careers.html">Careers</a></li>
+                </ul>
+            </section>
+            <section class="footer-panel" aria-labelledby="footer-solutions-title">
+                <h2 class="footer-heading" id="footer-solutions-title">Solutions / Audience</h2>
+                <ul class="footer-links">
+                    <li><a href="/homeowners.html">For Homeowners</a></li>
+                    <li><a href="/boards.html">For HOA Boards</a></li>
+                    <li><a href="/developers.html">For Developers (API / Integrations)</a></li>
+                </ul>
+            </section>
+            <section class="footer-panel" aria-labelledby="footer-support-title">
+                <h2 class="footer-heading" id="footer-support-title">Support &amp; Contact</h2>
+                <ul class="footer-links">
+                    <li><a href="/#faq-accordion">Help Center / FAQ</a></li>
+                    <li><a href="/contact.html">Contact Us</a></li>
+                    <li><a href="/status.html">System Status</a></li>
+                </ul>
+                <div class="footer-meta">
+                    <a href="mailto:hoamsph@gmail.com">hoamsph@gmail.com</a>
+                    <span class="footer-status"><span class="footer-status-dot" aria-hidden="true"></span>All systems operational</span>
+                </div>
+            </section>
+        </div>
+        <hr class="footer-divider">
+        <div class="footer-bottom">
+            <p class="footer-bottom-copy">&copy; 2026 HOA PH. All rights reserved.</p>
+            <p class="footer-bottom-credit">Designed with <span class="footer-heart" aria-hidden="true">&#10084;&#65039;</span> by Jefferyl Castillo</p>
+            <nav class="footer-legal" aria-label="Legal links">
+                <a href="/privacy.html">Privacy Statement</a>
+                <a href="/terms.html">Terms of Service</a>
+                <a href="/cookies.html">Cookie Policy</a>
+            </nav>
+        </div>
+    </div>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

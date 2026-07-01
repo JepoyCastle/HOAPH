@@ -41,11 +41,21 @@ coverage/
 *.dump
 *.bak
 
-# Temporary operational outputs (keep scripts, ignore generated outputs)
-temp/*.tmp
-temp/*.out
-temp/*_out.txt
-temp/cleanup_out.txt
+# Operational / one-off / dev scripts — must NEVER be committed or web-served.
+# (Phase 0 containment: several of these held live credentials.)
+temp/
+!temp/.htaccess
+
+# Local database backups and their access-guard.
+backups/
+!backups/.htaccess
+
+# Root data exports / PII (financial reports, DHSUD filings, undertakings, code screenshots).
+*.xlsx
+*.csv
+BNRS-*.pdf
+DHSUD_*.pdf
+code_*.jpg
 
 # Local uploads / generated files
 uploads/

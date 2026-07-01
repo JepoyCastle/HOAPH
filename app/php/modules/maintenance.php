@@ -70,18 +70,37 @@ function handle_create_maintenance_request(PDO $pdo, array $data, int $user_id, 
         return ['status' => 'error', 'message' => 'Property ID required.'];
     }
 
+    // mod_maintenance_sla_* — derive sla_hours and due_date from the
+    // configured SLA for the chosen priority. Priorities map: emergency &
+    // urgent → urgent SLA, normal → high/medium fallback, low → low.
+    $priority = (string)($data['priority'] ?? 'medium');
+    $slaMap = [
+        'emergency' => (int)(get_setting($pdo, 'mod_maintenance_sla_urgent') ?: 4),
+        'urgent'    => (int)(get_setting($pdo, 'mod_maintenance_sla_urgent') ?: 4),
+        'high'      => (int)(get_setting($pdo, 'mod_maintenance_sla_high')   ?: 24),
+        'medium'    => (int)(get_setting($pdo, 'mod_maintenance_sla_medium') ?: 72),
+        'normal'    => (int)(get_setting($pdo, 'mod_maintenance_sla_medium') ?: 72),
+        'low'       => (int)(get_setting($pdo, 'mod_maintenance_sla_low')    ?: 168),
+    ];
+    $slaHours = $slaMap[$priority] ?? 72;
+    $dueDate  = date('Y-m-d', strtotime("+{$slaHours} hours"));
+
     $stmt = $pdo->prepare(
-        "INSERT INTO maintenance_requests (property_id, title, description, category, priority, status, reported_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NOW())"
+        "INSERT INTO maintenance_requests
+            (property_id, title, description, category, priority, status,
+             reported_by, sla_hours, due_date, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())"
     );
     $stmt->execute([
         $propertyId,
         $data['title'] ?? 'Maintenance Request',
         $data['description'] ?? '',
         $data['category'] ?? 'general',
-        $data['priority'] ?? 'medium',
+        $priority,
         $data['status'] ?? 'pending',
         $user_id,
+        $slaHours,
+        $dueDate,
     ]);
     $mrId = (int)$pdo->lastInsertId();
     log_action($pdo, $user_id, 'MAINTENANCE_CREATE', "Created maintenance request {$mrId} for property {$propertyId}");
@@ -137,7 +156,109 @@ function handle_update_maintenance_request(PDO $pdo, array $data, int $user_id, 
         ->execute($params);
     log_action($pdo, $user_id, 'MAINTENANCE_UPDATE', "Updated maintenance request {$id}");
 
+    // ─── M5: Auto-post expense + JE when status → completed/resolved ──────
+    // Only fires when (a) the request was just transitioned to a terminal
+    // state, (b) actual_cost > 0, and (c) we have not already linked an
+    // expense (linked_expense_id audit FK on maintenance_requests).
+    try {
+        maintenance_autopost_expense_if_completed($pdo, $id, $user_id);
+    } catch (\Throwable $e) {
+        // Non-critical: log but do not fail the user-facing update.
+        error_log('maintenance autopost expense failed: ' . $e->getMessage());
+    }
+
     return ['status' => 'success', 'message' => 'Maintenance request updated.'];
+}
+
+/**
+ * M5: When a maintenance request is in a completed state with a non-zero
+ * actual_cost, create an expenses row + journal entry exactly once.
+ * Idempotent via the linked_expense_id audit FK.
+ */
+function maintenance_autopost_expense_if_completed(PDO $pdo, int $request_id, int $user_id): void
+{
+    // Detect the audit column (migration 029) — if absent, refuse to post
+    // because we cannot guarantee idempotency.
+    $hasLinkCol = (bool)$pdo->query(
+        "SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'maintenance_requests'
+            AND COLUMN_NAME = 'linked_expense_id' LIMIT 1"
+    )->fetchColumn();
+    if (!$hasLinkCol) {
+        return;
+    }
+
+    $cols = "id, request_id, title, status, category, actual_cost, "
+          . "actual_completion_date, linked_expense_id";
+    $stmt = $pdo->prepare("SELECT {$cols} FROM maintenance_requests WHERE id = ?");
+    $stmt->execute([$request_id]);
+    $mr = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$mr) {
+        return;
+    }
+    if (!empty($mr['linked_expense_id'])) {
+        return; // already posted
+    }
+    $status = strtolower((string)($mr['status'] ?? ''));
+    $terminalStatuses = ['completed', 'resolved', 'closed'];
+    if (!in_array($status, $terminalStatuses, true)) {
+        return;
+    }
+    $cost = (string)($mr['actual_cost'] ?? '0');
+    if ($cost === '' || bccomp($cost, '0.01', 2) < 0) {
+        return;
+    }
+
+    $expenseDate = $mr['actual_completion_date'] ?: date('Y-m-d');
+    $category    = (string)($mr['category'] ?: 'maintenance');
+    $description = "Maintenance #{$mr['request_id']}: " . ($mr['title'] ?? '');
+    $vendor      = null;
+
+    // Insert expense (status default 'active'). Wrap in our own savepoint
+    // so a JE failure later doesn't leave an orphan expense.
+    $needsTx = !$pdo->inTransaction();
+    if ($needsTx) {
+        $pdo->beginTransaction();
+    }
+    try {
+        $pdo->prepare(
+            "INSERT INTO expenses
+                (expense_date, category, amount, description, vendor, status, created_by_user_id)
+             VALUES (?, ?, ?, ?, ?, 'active', ?)"
+        )->execute([$expenseDate, $category, bcadd($cost, '0', 2), $description, $vendor, $user_id]);
+        $expenseId = (int)$pdo->lastInsertId();
+
+        // Link the audit FK on the maintenance request.
+        $pdo->prepare(
+            "UPDATE maintenance_requests SET linked_expense_id = ? WHERE id = ?"
+        )->execute([$expenseId, $request_id]);
+
+        // Auto-JE: DR expense account (per category), CR cash 1100.
+        // Defensive: a JE failure (missing COA accounts, missing expense_categories)
+        // must NOT roll back the expense itself — the expense ledger is the
+        // source of truth; the JE is a derived double-entry view.
+        if (function_exists('create_expense_journal_entry')) {
+            try {
+                create_expense_journal_entry(
+                    $pdo, $expenseId, $category, bcadd($cost, '0', 2),
+                    $expenseDate, $vendor, $description, $user_id
+                );
+            } catch (\Throwable $jeErr) {
+                error_log('maintenance autopost JE skipped: ' . $jeErr->getMessage());
+            }
+        }
+
+        if ($needsTx) {
+            $pdo->commit();
+        }
+        log_action($pdo, $user_id, 'MAINTENANCE_AUTOPOST_EXPENSE',
+            "Auto-posted expense #{$expenseId} (₱{$cost}) for maintenance #{$mr['request_id']}");
+    } catch (\Throwable $e) {
+        if ($needsTx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -167,14 +288,14 @@ function handle_get_maintenance_board(PDO $pdo, array $data, int $user_id, strin
     $assigned_to = isset($data['assigned_to']) ? (int)$data['assigned_to'] : null;
 
     $sql = "SELECT mr.id, mr.title, mr.category, mr.priority, mr.status,
-                   mr.property_id, mr.assigned_to, mr.due_date, mr.created_at,
+                   mr.property_id, mr.assigned_to_user_id AS assigned_to, mr.due_date, mr.created_at,
                    mr.sla_hours,
                    CONCAT('Blk ', p.block, ' Lot ', p.lot) AS property_label,
                    CONCAT(u.first_name, ' ', u.last_name) AS assignee_name,
                    (SELECT COUNT(*) FROM maintenance_activities ma WHERE ma.request_id = mr.id) AS activity_count
             FROM maintenance_requests mr
             LEFT JOIN properties p ON mr.property_id = p.id
-            LEFT JOIN users u ON mr.assigned_to = u.id
+            LEFT JOIN users u ON mr.assigned_to_user_id = u.id
             WHERE mr.status NOT IN ('closed', 'cancelled')";
     $params = [];
 
@@ -183,7 +304,7 @@ function handle_get_maintenance_board(PDO $pdo, array $data, int $user_id, strin
         $params[] = $category;
     }
     if ($assigned_to) {
-        $sql    .= ' AND mr.assigned_to = ?';
+        $sql    .= ' AND mr.assigned_to_user_id = ?';
         $params[] = $assigned_to;
     }
 

@@ -24,6 +24,65 @@ const GATE_PASS_TYPES = ['visitor', 'delivery', 'contractor', 'move_in', 'move_o
 /** Types that require manual admin approval before activation. */
 const GATE_PASS_MANUAL_APPROVE_TYPES = ['contractor', 'move_in', 'move_out'];
 
+/** Default pass types whose use is restricted when the host property is delinquent (M2). */
+const GATE_PASS_DEFAULT_RESTRICTED_TYPES = ['contractor', 'move_in', 'move_out'];
+
+/**
+ * Resolve the configured set of restrictable pass types from settings (CSV whitelist).
+ * Falls back to {@see GATE_PASS_DEFAULT_RESTRICTED_TYPES}.
+ *
+ * @return list<string>
+ */
+function gatepass_restricted_types(PDO $pdo): array
+{
+    $csv = (string)(get_setting($pdo, 'mod_gatepass_restrict_types') ?: '');
+    if ($csv === '') {
+        return GATE_PASS_DEFAULT_RESTRICTED_TYPES;
+    }
+    $list = array_filter(array_map('trim', explode(',', strtolower($csv))));
+    return $list ?: GATE_PASS_DEFAULT_RESTRICTED_TYPES;
+}
+
+/**
+ * M2: Reject if the host property exceeds the good-standing arrears threshold
+ * AND the pass type is in the restrictable whitelist.
+ *
+ * @return array{ok:bool,message?:string}
+ */
+function gatepass_enforce_standing(PDO $pdo, int $property_id, string $pass_type): array
+{
+    $restricted = gatepass_restricted_types($pdo);
+    if (!in_array($pass_type, $restricted, true)) {
+        return ['ok' => true];
+    }
+
+    $threshold = (int)(get_setting($pdo, 'mod_good_standing_max_arrears_months') ?: 0);
+    if ($threshold <= 0) {
+        $threshold = (int)(get_setting($pdo, 'delinquency_unpaid_months_threshold') ?: 4);
+    }
+
+    $stmt = $pdo->prepare(
+        "SELECT COUNT(*) AS unpaid_months, COALESCE(SUM(amount), 0) AS balance
+           FROM arrears
+          WHERE property_id = ?
+            AND status = 'unpaid'
+            AND type IN ('dues','penalty','fine')"
+    );
+    $stmt->execute([$property_id]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    $unpaid  = (int)($row['unpaid_months'] ?? 0);
+    $balance = (string)($row['balance'] ?? '0');
+
+    if ($unpaid >= $threshold && bccomp($balance, '0.01', 2) >= 0) {
+        return [
+            'ok'      => false,
+            'message' => "Property is delinquent ({$unpaid} unpaid months, threshold {$threshold}). "
+                       . "Restricted pass type '{$pass_type}' is blocked until arrears are settled.",
+        ];
+    }
+    return ['ok' => true];
+}
+
 // ─── 1. Create Gate Pass ──────────────────────────────────────────────────────
 
 /**
@@ -96,6 +155,16 @@ function handle_create_gate_pass(PDO $pdo, array $data, int $user_id, string $ro
         return ['status' => 'error', 'message' => 'valid_until must be after valid_from.'];
     }
 
+    // ── Behavior: enforce mod_gatepass_validity_hours cap ────────────────────
+    $maxHours = (int)(get_setting($pdo, 'mod_gatepass_validity_hours') ?: 0);
+    if ($maxHours > 0) {
+        $diffSec = strtotime($valid_until) - strtotime($valid_from);
+        if ($diffSec > $maxHours * 3600) {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => "Gate pass duration cannot exceed {$maxHours} hours."];
+        }
+    }
+
     if ($max_entries < 0) {
         $max_entries = 0; // 0 = unlimited
     }
@@ -108,6 +177,36 @@ function handle_create_gate_pass(PDO $pdo, array $data, int $user_id, string $ro
         return ['status' => 'error', 'message' => 'Property not found.'];
     }
 
+    // ── M2: Block restrictable pass types when host property is delinquent ──
+    $standing = gatepass_enforce_standing($pdo, $property_id, $pass_type);
+    if (!$standing['ok']) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => $standing['message']];
+    }
+
+    // ── Behavior: enforce mod_gatepass_max_per_day per requester/property ────
+    // Counts passes whose valid_from falls on the same calendar day. Requested
+    // by the same user OR for the same property — prevents both flooding by a
+    // single user and "round-tripping" by spreading requests across users.
+    $maxPerDay = (int)(get_setting($pdo, 'mod_gatepass_max_per_day') ?: 0);
+    if ($maxPerDay > 0) {
+        $dayKey = substr($valid_from, 0, 10);
+        $cnt = $pdo->prepare(
+            "SELECT COUNT(*) FROM gate_passes
+             WHERE DATE(valid_from) = ?
+               AND status NOT IN ('revoked','expired')
+               AND (requested_by = ? OR property_id = ?)"
+        );
+        $cnt->execute([$dayKey, $user_id, $property_id]);
+        if ((int)$cnt->fetchColumn() >= $maxPerDay) {
+            http_response_code(400);
+            return [
+                'status'  => 'error',
+                'message' => "Daily gate-pass limit reached ({$maxPerDay} per homeowner per day).",
+            ];
+        }
+    }
+
     // ── Determine initial status ──────────────────────────────────────────────
     // Respect per-tenant setting overrides for auto-approve types
     $settings = get_all_settings($pdo);
@@ -115,6 +214,14 @@ function handle_create_gate_pass(PDO $pdo, array $data, int $user_id, string $ro
     $auto_approve_types = array_map('trim', explode(',', $auto_approve_csv));
 
     $initial_status = in_array($pass_type, $auto_approve_types, true) ? 'active' : 'pending';
+
+    // mod_gatepass_require_homeowner_approval — when ON, force every visitor
+    // pass into "pending" regardless of the auto_approve_types list, so the
+    // homeowner must explicitly approve from the portal.
+    $requireApproval = get_setting($pdo, 'mod_gatepass_require_homeowner_approval') === '1';
+    if ($requireApproval && $pass_type === 'visitor') {
+        $initial_status = 'pending';
+    }
 
     // ── Generate unique pass code ─────────────────────────────────────────────
     $pass_code = bin2hex(random_bytes(32));
@@ -146,6 +253,14 @@ function handle_create_gate_pass(PDO $pdo, array $data, int $user_id, string $ro
 
     log_action($pdo, $user_id, 'GATE_PASS_CREATE',
         "Created {$pass_type} gate pass #{$pass_id} for property #{$property_id} – {$visitor_name} (status: {$initial_status})");
+
+    // Workflow Engine bridge: if a workflow is mapped for gate_pass and the
+    // pass requires approval (i.e. starts as 'pending'), kick off an instance.
+    // No-op when engine is disabled, no mapping exists, or pass auto-activated.
+    if ($initial_status === 'pending') {
+        require_once dirname(__DIR__) . '/workflow_bridge.php';
+        wf_bridge_start($pdo, 'gate_pass', $pass_id, $user_id);
+    }
 
     return [
         'status'    => 'success',
@@ -317,6 +432,20 @@ function handle_approve_gate_pass(PDO $pdo, array $data, int $user_id, string $r
         return ['status' => 'error', 'message' => "Only pending passes can be approved. Current status: '{$pass['status']}'."];
     }
 
+    // Workflow Engine bridge: if a managed instance exists, advance it. The
+    // legacy 'active' status is only mirrored once the workflow completes.
+    require_once dirname(__DIR__) . '/workflow_bridge.php';
+    $wf = wf_bridge_advance($pdo, 'gate_pass', $id, $user_id, $role, (string)($data['notes'] ?? ''));
+    if (!empty($wf['error'])) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => $wf['error']];
+    }
+    if ($wf['handled'] && empty($wf['completed'])) {
+        // Intermediate step approved — legacy status stays 'pending'.
+        log_action($pdo, $user_id, 'GATE_PASS_APPROVE_STEP', "Workflow step advanced for gate pass #{$id}");
+        return ['status' => 'success', 'message' => 'Workflow step approved. Pass remains pending until final step.'];
+    }
+
     $pdo->prepare(
         "UPDATE gate_passes SET status = 'active', approved_by = ?, updated_at = NOW() WHERE id = ?"
     )->execute([$user_id, $id]);
@@ -360,6 +489,15 @@ function handle_revoke_gate_pass(PDO $pdo, array $data, int $user_id, string $ro
     if (in_array($pass['status'], ['revoked', 'expired', 'used'], true)) {
         http_response_code(409);
         return ['status' => 'error', 'message' => "Gate pass is already '{$pass['status']}'."];
+    }
+
+    // Workflow Engine bridge: reject any open instance before mirroring
+    // the legacy revoked status. Engine off / no mapping is a no-op.
+    require_once dirname(__DIR__) . '/workflow_bridge.php';
+    $wf = wf_bridge_reject($pdo, 'gate_pass', $id, $user_id, $role, $reason !== '' ? $reason : null);
+    if (!empty($wf['error'])) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => $wf['error']];
     }
 
     $pdo->prepare(
@@ -451,6 +589,11 @@ function handle_scan_gate_pass(PDO $pdo, array $data, int $user_id, string $role
         return ['status' => 'error', 'message' => 'This pass has already been fully used.', 'scan_result' => 'used'];
     }
 
+    if ($pass['status'] === 'expired') {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'This pass has expired.', 'scan_result' => 'expired'];
+    }
+
     if ($now < $pass['valid_from']) {
         http_response_code(403);
         return [
@@ -478,6 +621,19 @@ function handle_scan_gate_pass(PDO $pdo, array $data, int $user_id, string $role
             'message'     => "Maximum entries ({$max}) reached for this pass.",
             'scan_result' => 'max_entries_reached',
         ];
+    }
+
+    // ── M2: Block restrictable pass scans when host property is delinquent ──
+    if ($scan_type === 'entry') {
+        $standing = gatepass_enforce_standing($pdo, (int)$pass['property_id'], (string)$pass['pass_type']);
+        if (!$standing['ok']) {
+            http_response_code(403);
+            return [
+                'status'      => 'error',
+                'message'     => $standing['message'],
+                'scan_result' => 'delinquent',
+            ];
+        }
     }
 
     // ── Record scan ───────────────────────────────────────────────────────────
@@ -615,4 +771,34 @@ function handle_get_gate_pass_qr(PDO $pdo, array $data, int $user_id, string $ro
     }
 
     return ['status' => 'success', 'data' => $pass];
+}
+
+// ─── L1 Helper: batch-revoke gate passes on delinquency ──────────────────────
+
+/**
+ * Revoke all active/pending contractor and move_in gate passes for a
+ * delinquent property.  Called by the delinquency snapshot generator.
+ *
+ * Only pass types that represent ongoing access risk ('contractor','move_in')
+ * are revoked; visitor passes expire naturally within hours and are left alone.
+ *
+ * @param  int $property_id  The delinquent property.
+ * @param  int $revoked_by   User ID that triggered the delinquency snapshot.
+ * @return int               Number of passes revoked.
+ */
+function revoke_gate_passes_for_delinquent_property(PDO $pdo, int $property_id, int $revoked_by): int
+{
+    $stmt = $pdo->prepare(
+        "UPDATE gate_passes
+         SET status        = 'revoked',
+             revoked_by    = ?,
+             revoked_reason = 'standing_change',
+             updated_at    = NOW()
+         WHERE property_id = ?
+           AND pass_type   IN ('contractor', 'move_in')
+           AND status      IN ('active', 'pending')"
+    );
+    $stmt->execute([$revoked_by, $property_id]);
+
+    return $stmt->rowCount();
 }

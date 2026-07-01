@@ -9,7 +9,7 @@ declare(strict_types=1);
 
 // ── PHPMailer bootstrap ───────────────────────────────────────────────────────
 if (!class_exists('PHPMailer\PHPMailer\PHPMailer')) {
-    $pm = '/var/www/hoaph-demo/PHPMailer/';
+    $pm = '/var/www/hoaph-app/PHPMailer/';
     require_once $pm . 'Exception.php';
     require_once $pm . 'PHPMailer.php';
     require_once $pm . 'SMTP.php';
@@ -55,34 +55,6 @@ function ensure_unique_slug(PDO $pdo, string $base): string
         $slug = $base . '-' . $i++;
     }
     return $slug;
-}
-
-/**
- * Recursively copy a directory tree from $src to $dst.
- *
- * @param string $src Source directory
- * @param string $dst Destination directory
- * @return void
- */
-function recursive_copy(string $src, string $dst): void
-{
-    if (!is_dir($dst)) {
-        mkdir($dst, 0750, true);
-    }
-    $iter = new \RecursiveIteratorIterator(
-        new \RecursiveDirectoryIterator($src, \RecursiveDirectoryIterator::SKIP_DOTS),
-        \RecursiveIteratorIterator::SELF_FIRST
-    );
-    foreach ($iter as $item) {
-        $target = $dst . DIRECTORY_SEPARATOR . $iter->getSubPathName();
-        if ($item->isDir()) {
-            if (!is_dir($target)) {
-                mkdir($target, 0750, true);
-            }
-        } else {
-            copy($item->getPathname(), $target);
-        }
-    }
 }
 
 /**
@@ -152,7 +124,7 @@ function send_verification_email(string $to_email, string $to_name, string $toke
 }
 
 /**
- * Provision a dedicated HOA database and file instance for a tenant.
+ * Provision a dedicated HOA database plus tenant-scoped config and uploads.
  * Called after email verification succeeds.
  *
  * @param PDO $saas_pdo Active connection to hoaph_saas_db
@@ -261,14 +233,60 @@ function provision_tenant(PDO $saas_pdo, int $tenant_id, int $saas_user_id): voi
         )->execute([$tenant['email']]);
 
         // ── Write plan property limit into tenant settings ────────────────────
-        $plan_limits = ['standard' => 150, 'professional' => 500, 'enterprise' => 0];
-        $max_props = $plan_limits[$tenant['plan'] ?? 'standard'] ?? 150;
+        // Single Community plan: cap at the platform-wide maximum (999,999).
+        $max_props = 999999;
         $tenant_pdo->prepare(
             "INSERT INTO settings (setting_key, setting_value) VALUES ('max_properties', ?) ON DUPLICATE KEY UPDATE setting_value = ?"
         )->execute([(string) $max_props, (string) $max_props]);
         $tenant_pdo->prepare(
-            "INSERT INTO settings (setting_key, setting_value) VALUES ('saas_plan', ?) ON DUPLICATE KEY UPDATE setting_value = ?"
-        )->execute([$tenant['plan'] ?? 'standard', $tenant['plan'] ?? 'standard']);
+            "INSERT INTO settings (setting_key, setting_value) VALUES ('saas_plan', 'community') ON DUPLICATE KEY UPDATE setting_value = 'community'"
+        )->execute();
+
+        // ── Seed Chart of Accounts (Apr 25, 2026) ────────────────────────────
+        // New HOAs ship with a starter CoA so Accounting works on day 1.
+        // Mirrors handle_seed_chart_of_accounts() in setup_wizard_ext.php.
+        // INSERT IGNORE = idempotent if the schema dump ever pre-seeds CoA.
+        // Failures are logged and swallowed so they never block provisioning.
+        try {
+            $coa_starter = [
+                ['1000', 'Operating Cash on Hand',     'asset',     'debit',  10,  'Petty cash and undeposited collections.'],
+                ['1100', 'Bank — Operating Account',   'asset',     'debit',  20,  'Primary HOA bank account.'],
+                ['1200', 'Reserve Fund',               'asset',     'debit',  30,  'Funds set aside for capital projects (RA 9904).'],
+                ['1300', 'Dues Receivable',            'asset',     'debit',  40,  'Outstanding monthly dues from homeowners.'],
+                ['1400', 'Bond Receivable',            'asset',     'debit',  50,  'Construction bonds collected and refundable.'],
+                ['1500', 'Prepaid Expenses',           'asset',     'debit',  60,  'Insurance, retainer fees, and similar prepayments.'],
+                ['2000', 'Accounts Payable',           'liability', 'credit', 110, 'Outstanding vendor and contractor bills.'],
+                ['2100', 'Construction Bond Liability','liability', 'credit', 120, 'Refundable construction bonds held in trust.'],
+                ['2200', 'Withheld Taxes Payable',     'liability', 'credit', 130, 'BIR creditable withholding tax owed.'],
+                ['2300', 'Tenant Deposits',            'liability', 'credit', 140, 'Refundable deposits from tenants/lessees.'],
+                ['3000', 'Homeowners Equity',          'equity',    'credit', 210, 'Accumulated members equity.'],
+                ['3100', 'Retained Surplus',           'equity',    'credit', 220, 'Cumulative surplus carried over from prior years.'],
+                ['4000', 'Dues Revenue',               'revenue',   'credit', 310, 'Monthly homeowner dues collected.'],
+                ['4100', 'Penalty Revenue',            'revenue',   'credit', 320, 'Late-payment penalties collected.'],
+                ['4200', 'Membership Fee Revenue',     'revenue',   'credit', 330, 'One-time membership fees collected.'],
+                ['4300', 'Facility Booking Revenue',   'revenue',   'credit', 340, 'Clubhouse / amenity booking fees.'],
+                ['4400', 'Sticker / Permit Revenue',   'revenue',   'credit', 350, 'Vehicle stickers and construction permits.'],
+                ['4900', 'Other Income',               'revenue',   'credit', 390, 'Bank interest and miscellaneous income.'],
+                ['5000', 'Security Services Expense',  'expense',   'debit',  410, 'Guard contracts and security operations.'],
+                ['5100', 'Maintenance & Repairs',      'expense',   'debit',  420, 'Facilities, roads, drainage and equipment upkeep.'],
+                ['5200', 'Utilities Expense',          'expense',   'debit',  430, 'Electricity, water and internet for common areas.'],
+                ['5300', 'Office & Administrative',    'expense',   'debit',  440, 'Supplies, printing, software subscriptions.'],
+                ['5400', 'Professional Fees',          'expense',   'debit',  450, 'Legal, audit, and consultancy retainers.'],
+                ['5500', 'Bank & Payment Charges',     'expense',   'debit',  460, 'Bank fees and online payment processing.'],
+                ['5600', 'Beautification & Greenery',  'expense',   'debit',  470, 'Landscaping, planting, and common-area aesthetics.'],
+            ];
+            $coa_stmt = $tenant_pdo->prepare(
+                "INSERT IGNORE INTO chart_of_accounts
+                    (code, name, account_type, normal_balance, is_header, is_active,
+                     is_system, opening_balance, description, sort_order)
+                 VALUES (?, ?, ?, ?, 0, 1, 0, '0.00', ?, ?)"
+            );
+            foreach ($coa_starter as [$code, $name, $type, $balance, $sort, $desc]) {
+                $coa_stmt->execute([$code, $name, $type, $balance, $desc, $sort]);
+            }
+        } catch (\Throwable $coa_e) {
+            error_log('[provision_tenant] CoA seed failed for tenant ' . $tenant_id . ': ' . $coa_e->getMessage());
+        }
 
         unset($tenant_pdo);
     }
@@ -290,8 +308,9 @@ function provision_tenant(PDO $saas_pdo, int $tenant_id, int $saas_user_id): voi
     chmod($config_path, 0640);
 
     // ── Create tenant uploads directory ───────────────────────────────────────
-    // All tenants share one codebase (/var/www/hoaph-demo). Only uploads are
-    // tenant-specific, stored at /var/www/hoaph-data/{slug}/uploads/.
+    // All wildcard tenant hosts are served from the shared tenant app codebase
+    // at /var/www/hoaph-app. Only uploads are tenant-specific, stored at
+    // /var/www/hoaph-data/{slug}/uploads/.
     $uploads_dir = '/var/www/hoaph-data/' . $tenant['slug'] . '/uploads';
     $subdirs = ['avatars', 'documents', 'violations', 'proofs', 'backups', 'construction_docs'];
     if (!is_dir($uploads_dir)) {
@@ -313,12 +332,8 @@ function provision_tenant(PDO $saas_pdo, int $tenant_id, int $saas_user_id): voi
     );
     $upd->execute([$db_name, $db_user, $instance_url, 'active', $trial_ends, $tenant_id]);
 
-    // ── Create trial subscription ─────────────────────────────────────────────
-    // Require saas_billing for create_trial_subscription() if not already loaded
-    if (!function_exists('create_trial_subscription')) {
-        require_once __DIR__ . '/saas_billing.php';
-    }
-    create_trial_subscription($saas_pdo, $tenant_id, $tenant['plan'] ?? 'standard');
+    // No auto-subscription. User must add a payment method via PayMongo
+    // card validation before subscribing. Trial runs on tenant.trial_ends_at only.
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -362,14 +377,15 @@ function handle_saas_register(PDO $pdo, array $data): array
     $token_hash    = hash('sha256', $token);          // store hash, send raw token in email
     $expires_at    = date('Y-m-d H:i:s', strtotime('+24 hours'));
 
-    // Check email uniqueness — return generic success to prevent enumeration
+    // Check email uniqueness
     $stmt = $pdo->prepare('SELECT id FROM saas_users WHERE email = ? LIMIT 1');
     $stmt->execute([$email]);
     if ($stmt->fetch()) {
-        // Silent: return same message as success to prevent email enumeration
+        http_response_code(409);
         return [
-            'status'  => 'success',
-            'message' => 'Account created! Please check your email to verify your address.',
+            'status'  => 'error',
+            'field'   => 'email',
+            'message' => 'An account with this email already exists. Please log in instead.',
         ];
     }
 
@@ -499,6 +515,14 @@ function handle_saas_login(PDO $pdo, array $data): array
 
     $pdo->prepare('UPDATE saas_users SET last_login_at = NOW() WHERE id = ?')
         ->execute([$user['id']]);
+
+    // Optional "Remember me" — issue a long-lived rotating cookie token.
+    // Requires the user to have explicitly accepted cookies (consent flag in payload)
+    // AND opted in via the remember checkbox.
+    $remember = !empty($data['remember']) && !empty($data['cookie_consent']);
+    if ($remember) {
+        saas_issue_remember_token($pdo, (int) $user['id']);
+    }
 
     return [
         'status'     => 'success',
@@ -657,6 +681,11 @@ function handle_saas_resend_verification(PDO $pdo, array $data): array
  */
 function handle_saas_logout(): array
 {
+    // Clear remember-me token first (needs DB + current cookie)
+    if (function_exists('get_saas_db_connection')) {
+        try { saas_clear_remember_cookie(get_saas_db_connection()); } catch (\Throwable $e) {}
+    }
+
     $_SESSION = [];
     if (ini_get('session.use_cookies')) {
         $p = session_get_cookie_params();
@@ -667,6 +696,139 @@ function handle_saas_logout(): array
     }
     session_destroy();
     return ['status' => 'success'];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Remember-me persistent login (selector + validator pattern)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const SAAS_REMEMBER_COOKIE   = 'hoaph_saas_remember';
+const SAAS_REMEMBER_LIFETIME = 60 * 60 * 24 * 30; // 30 days
+
+/**
+ * Issue a new remember-me cookie for the given user.
+ * Cookie format: "<selector>:<validator>" where selector is a public lookup key
+ * and validator is hashed before storage (so DB compromise can't replay cookies).
+ */
+function saas_issue_remember_token(PDO $pdo, int $user_id): void
+{
+    $selector  = bin2hex(random_bytes(12));        // 24 hex chars, fits CHAR(24)
+    $validator = bin2hex(random_bytes(32));        // 64 hex chars
+    $hash      = hash('sha256', $validator);
+    $expires   = date('Y-m-d H:i:s', time() + SAAS_REMEMBER_LIFETIME);
+    $ua        = substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
+    $ip        = substr((string) ($_SERVER['REMOTE_ADDR']    ?? ''), 0, 45);
+
+    $stmt = $pdo->prepare(
+        'INSERT INTO saas_remember_tokens
+            (user_id, selector, validator_hash, user_agent, ip_address, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    $stmt->execute([$user_id, $selector, $hash, $ua, $ip, $expires]);
+
+    $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+
+    setcookie(SAAS_REMEMBER_COOKIE, $selector . ':' . $validator, [
+        'expires'  => time() + SAAS_REMEMBER_LIFETIME,
+        'path'     => '/',
+        'domain'   => '',
+        'secure'   => $secure,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
+
+/**
+ * If the request carries a valid remember cookie, restore the session.
+ * Rotates the validator on every successful use to mitigate replay.
+ * Called from api.php BEFORE the auth guard for protected actions.
+ */
+function saas_try_remember_login(PDO $pdo): void
+{
+    if (!empty($_SESSION['saas_user_id'])) return;
+    $raw = $_COOKIE[SAAS_REMEMBER_COOKIE] ?? '';
+    if ($raw === '' || strpos($raw, ':') === false) return;
+
+    [$selector, $validator] = explode(':', $raw, 2);
+    if (!preg_match('/^[a-f0-9]{24}$/', $selector) || !preg_match('/^[a-f0-9]{64}$/', $validator)) {
+        return;
+    }
+
+    $stmt = $pdo->prepare(
+        'SELECT t.id, t.user_id, t.validator_hash, t.expires_at,
+                u.tenant_id
+         FROM saas_remember_tokens t
+         JOIN saas_users u ON u.id = t.user_id
+         WHERE t.selector = ? LIMIT 1'
+    );
+    $stmt->execute([$selector]);
+    $row = $stmt->fetch();
+    if (!$row) return;
+
+    if (strtotime($row['expires_at']) < time()) {
+        $pdo->prepare('DELETE FROM saas_remember_tokens WHERE id = ?')->execute([$row['id']]);
+        saas_clear_remember_cookie_only();
+        return;
+    }
+
+    if (!hash_equals($row['validator_hash'], hash('sha256', $validator))) {
+        // Possible theft — invalidate the entire family by user.
+        $pdo->prepare('DELETE FROM saas_remember_tokens WHERE user_id = ?')->execute([$row['user_id']]);
+        saas_clear_remember_cookie_only();
+        return;
+    }
+
+    // Authenticate
+    session_regenerate_id(true);
+    $_SESSION['saas_user_id']   = (int) $row['user_id'];
+    $_SESSION['saas_tenant_id'] = (int) $row['tenant_id'];
+    if (empty($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+
+    // Rotate validator
+    $newValidator = bin2hex(random_bytes(32));
+    $newHash      = hash('sha256', $newValidator);
+    $pdo->prepare('UPDATE saas_remember_tokens SET validator_hash = ?, last_used_at = NOW() WHERE id = ?')
+        ->execute([$newHash, $row['id']]);
+
+    $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+    setcookie(SAAS_REMEMBER_COOKIE, $selector . ':' . $newValidator, [
+        'expires'  => time() + SAAS_REMEMBER_LIFETIME,
+        'path'     => '/',
+        'domain'   => '',
+        'secure'   => $secure,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
+
+/** Delete remember row referenced by the current cookie, then clear the cookie. */
+function saas_clear_remember_cookie(PDO $pdo): void
+{
+    $raw = $_COOKIE[SAAS_REMEMBER_COOKIE] ?? '';
+    if ($raw !== '' && strpos($raw, ':') !== false) {
+        [$selector] = explode(':', $raw, 2);
+        if (preg_match('/^[a-f0-9]{24}$/', $selector)) {
+            $pdo->prepare('DELETE FROM saas_remember_tokens WHERE selector = ?')->execute([$selector]);
+        }
+    }
+    saas_clear_remember_cookie_only();
+}
+
+function saas_clear_remember_cookie_only(): void
+{
+    setcookie(SAAS_REMEMBER_COOKIE, '', [
+        'expires'  => time() - 3600,
+        'path'     => '/',
+        'domain'   => '',
+        'secure'   => false,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+    unset($_COOKIE[SAAS_REMEMBER_COOKIE]);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

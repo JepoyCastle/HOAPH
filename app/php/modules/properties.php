@@ -321,7 +321,9 @@ function handle_save_property(PDO $pdo, array $data, int $user_id, string $role,
         // Change-event logging
         if ($old['status'] !== $newStatus) {
             log_property_event(
-                $pdo, $id, 'STATUS_CHANGE',
+                $pdo,
+                $id,
+                'STATUS_CHANGE',
                 "Status changed from '{$old['status']}' to '{$newStatus}'",
                 $user_id
             );
@@ -338,12 +340,32 @@ function handle_save_property(PDO $pdo, array $data, int $user_id, string $role,
         }
         if (((int)($old['acquired_by_developer'] ?? 0)) !== $newDevAcq) {
             $devText = $newDevAcq ? 'Yes' : 'No';
-            log_property_event($pdo, $id, 'DEVELOPER_ACQUIRED_CHANGE', "Acquired by Developer changed to: {$devText}", $user_id);
+            log_property_event(
+                $pdo,
+                $id,
+                'DEVELOPER_ACQUIRED_CHANGE',
+                "Acquired by Developer changed to: {$devText}",
+                $user_id
+            );
         }
 
         $pdo->commit();
         log_action($pdo, $user_id, 'PROPERTY_UPDATE', "Updated property ID: {$id}");
         gsheets_queue_sync($pdo, $user_id, 'properties', $id, 'update');
+
+        // Auto-backfill missing monthly arrears whenever the property has a
+        // valid owner + buyers_acceptance_date.  Idempotent — already-existing
+        // arrear rows are skipped by the helper.
+        if ($newOwnerId !== null && !empty($data['buyers_acceptance_date'])) {
+            require_once __DIR__ . '/arrears.php';
+            if (function_exists('backfill_arrears_for_property')) {
+                try {
+                    backfill_arrears_for_property($pdo, $id, $user_id);
+                } catch (\Throwable $e) {
+                    error_log('[save_property] backfill failed for property ' . $id . ': ' . $e->getMessage());
+                }
+            }
+        }
 
         return ['status' => 'success', 'message' => 'Property updated successfully.'];
     } catch (\Exception $e) {
@@ -412,7 +434,8 @@ function handle_get_property_vehicles(PDO $pdo, array $data, int $user_id, strin
  *              is_pasalo?: bool, assumed_by_name?: string, acquired_by_developer?: bool} $data
  * @return array{status: string, message: string, property_id?: int, arrears_generated?: int, arrears_total?: string}
  */
-function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
+function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
     if (!$granted) {
         http_response_code(403);
         return ['status' => 'error', 'message' => 'Permission denied.'];
@@ -440,7 +463,10 @@ function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, 
     $status      = trim($data['status'] ?? 'Active');
 
     // Validate status against lookup values
-    $status_stmt = $pdo->prepare("SELECT COUNT(*) FROM lookup_values WHERE category = 'property_status' AND lookup_key = ?");
+    $status_stmt = $pdo->prepare(
+        "SELECT COUNT(*) FROM lookup_values
+         WHERE category = 'property_status' AND lookup_key = ?"
+    );
     $status_stmt->execute([$status]);
     if ((int)$status_stmt->fetchColumn() === 0) {
         // Fallback: allow 'Active' as default even if lookup not seeded
@@ -510,7 +536,11 @@ function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, 
         if ($limit['max'] > 0 && $limit['remaining'] <= 0) {
             $pdo->rollBack();
             http_response_code(409);
-            return ['status' => 'error', 'message' => "Property limit reached ({$limit['max']}). Upgrade your plan to add more."];
+            return [
+                'status' => 'error',
+                'message' => "Property limit reached ({$limit['max']})."
+                    . ' Upgrade your plan to add more.',
+            ];
         }
 
         $stmt = $pdo->prepare(
@@ -525,8 +555,19 @@ function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, 
         ]);
         $property_id = (int)$pdo->lastInsertId();
 
-        log_property_event($pdo, $property_id, 'PROPERTY_CREATED', "Property Block {$block} Lot {$lot} created", $user_id);
-        log_action($pdo, $user_id, 'PROPERTY_CREATE', "Created property Block {$block} Lot {$lot} (ID: {$property_id})");
+        log_property_event(
+            $pdo,
+            $property_id,
+            'PROPERTY_CREATED',
+            "Property Block {$block} Lot {$lot} created",
+            $user_id
+        );
+        log_action(
+            $pdo,
+            $user_id,
+            'PROPERTY_CREATE',
+            "Created property Block {$block} Lot {$lot} (ID: {$property_id})"
+        );
 
         // Auto-generate arrears if acceptance date is set
         $arrears_generated = 0;
@@ -542,7 +583,8 @@ function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, 
 
         $msg = "Property Block {$block} Lot {$lot} created successfully.";
         if ($arrears_generated > 0) {
-            $msg .= " {$arrears_generated} month(s) of arrears generated (₱" . number_format((float)$arrears_total, 2) . ").";
+            $msg .= " {$arrears_generated} month(s) of arrears generated (₱"
+                . number_format((float)$arrears_total, 2) . ').';
         }
 
         return [
@@ -564,9 +606,13 @@ function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, 
  * Preview arrears that would be generated for a new property (read-only, no INSERT).
  *
  * @param array{lot_area: float, buyers_acceptance_date: string} $data
- * @return array{status: string, data: array{month_count: int, total_amount: string, monthly_amount: string, first_month_amount: string|null}}
+ * @return array{
+ *     status: string,
+ *     data: array{month_count: int, total_amount: string, monthly_amount: string, first_month_amount: string|null}
+ * }
  */
-function handle_preview_property_arrears(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
+function handle_preview_property_arrears(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
     if (!$granted) {
         http_response_code(403);
         return ['status' => 'error', 'message' => 'Permission denied.'];
@@ -576,10 +622,27 @@ function handle_preview_property_arrears(PDO $pdo, array $data, int $user_id, st
     $bad      = trim($data['buyers_acceptance_date'] ?? '');
 
     if (empty($bad) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $bad)) {
-        return ['status' => 'success', 'data' => ['month_count' => 0, 'total_amount' => '0.00', 'monthly_amount' => '0.00', 'first_month_amount' => null]];
+        return [
+            'status' => 'success',
+            'data' => [
+                'month_count' => 0, 'total_amount' => '0.00',
+                'monthly_amount' => '0.00', 'first_month_amount' => null,
+            ],
+        ];
     }
 
-    $preview = preview_arrears_for_property($pdo, $lot_area, $bad);
+    try {
+        $preview = preview_arrears_for_property($pdo, $lot_area, $bad);
+    } catch (\RuntimeException $e) {
+        return [
+            'status' => 'success',
+            'data' => [
+                'month_count' => 0, 'total_amount' => '0.00',
+                'monthly_amount' => '0.00', 'first_month_amount' => null,
+                'notice' => $e->getMessage(),
+            ],
+        ];
+    }
 
     return ['status' => 'success', 'data' => $preview];
 }
@@ -591,7 +654,13 @@ function handle_get_property_history(PDO $pdo, array $data, int $user_id, string
     if (!$property_id) {
         return ['status' => 'error', 'message' => 'Property ID required.'];
     }
-    $s = $pdo->prepare("SELECT pe.*, u.username FROM property_events pe LEFT JOIN users u ON pe.user_id = u.id WHERE pe.property_id = ? ORDER BY event_date DESC");
+    $s = $pdo->prepare(
+        "SELECT pe.*, u.username
+         FROM property_events pe
+         LEFT JOIN users u ON pe.user_id = u.id
+         WHERE pe.property_id = ?
+         ORDER BY event_date DESC"
+    );
     $s->execute([$property_id]);
     return ['status' => 'success', 'data' => $s->fetchAll(PDO::FETCH_ASSOC)];
 }
@@ -601,55 +670,121 @@ function handle_get_payment_behavior(PDO $pdo, array $data, int $user_id, string
 {
     $property_id = isset($data['property_id']) ? (int)$data['property_id'] : null;
 
-    $sql_a = "SELECT a.property_id, a.year, a.month, a.status FROM arrears a JOIN properties p ON a.property_id=p.id WHERE a.status != 'voided' AND (p.model IS NULL OR p.model NOT LIKE '%CONSOLIDATED%') AND p.consolidated_with_id IS NULL";
-    $sql_p = "SELECT property_id, payment_date FROM payments WHERE LOWER(payment_type) IN ('monthly_dues','monthly dues')";
-    if ($property_id) { $sql_a .= " AND a.property_id=?"; $sql_p .= " AND property_id=?"; }
+    $sql_a = "SELECT a.property_id, a.year, a.month, a.status"
+        . " FROM arrears a JOIN properties p ON a.property_id=p.id"
+        . " WHERE a.status != 'voided'"
+        . " AND (p.model IS NULL OR p.model NOT LIKE '%CONSOLIDATED%')"
+        . " AND p.consolidated_with_id IS NULL";
+    $sql_p = "SELECT property_id, payment_date FROM payments"
+        . " WHERE LOWER(payment_type) IN ('monthly_dues','monthly dues')";
+    if ($property_id) {
+        $sql_a .= " AND a.property_id=?";
+        $sql_p .= " AND property_id=?";
+    }
     $sql_a .= " ORDER BY a.property_id, a.year, a.month";
 
-    $sa = $pdo->prepare($sql_a); $sa->execute($property_id ? [$property_id] : []);
-    $sp = $pdo->prepare($sql_p); $sp->execute($property_id ? [$property_id] : []);
+    $sa = $pdo->prepare($sql_a);
+    $sa->execute($property_id ? [$property_id] : []);
+    $sp = $pdo->prepare($sql_p);
+    $sp->execute($property_id ? [$property_id] : []);
 
     $arrears_by_prop = [];
-    foreach ($sa->fetchAll(PDO::FETCH_ASSOC) as $row) { $arrears_by_prop[$row['property_id']][] = $row; }
+    foreach ($sa->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $arrears_by_prop[$row['property_id']][] = $row;
+    }
     $payments_by_prop = [];
-    foreach ($sp->fetchAll(PDO::FETCH_ASSOC) as $row) { $payments_by_prop[$row['property_id']][] = $row['payment_date']; }
+    foreach ($sp->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $payments_by_prop[$row['property_id']][] = $row['payment_date'];
+    }
 
     $result = [];
     foreach ($arrears_by_prop as $pid => $arr_rows) {
         $totalBilled = count($arr_rows);
-        if ($totalBilled < 1) { continue; }
+        if ($totalBilled < 1) {
+            continue;
+        }
         $paidDates = $payments_by_prop[$pid] ?? [];
-        $paidCount = 0; $unpaidCount = 0; $paidOnTime = 0;
+        $paidCount = 0;
+        $unpaidCount = 0;
+        $paidOnTime = 0;
         foreach ($arr_rows as $ar) {
-            if ($ar['status'] === 'paid') { $paidCount++; } else { $unpaidCount++; }
+            if ($ar['status'] === 'paid') {
+                $paidCount++;
+            } else {
+                $unpaidCount++;
+            }
         }
         // Calculate on-time: paid before 17th of billed month
         foreach ($paidDates as $pd) {
-            if (date('j', strtotime($pd)) <= 17) { $paidOnTime++; }
+            if (date('j', strtotime($pd)) <= 17) {
+                $paidOnTime++;
+            }
         }
         $onTimeRate = $totalBilled > 0 ? round(($paidOnTime / $totalBilled) * 100, 1) : 0;
 
         // Streak and episodes
         $statuses = array_column($arr_rows, 'status');
-        $currentStreak = 0; $longestUnpaidStreak = 0; $runStreak = 0; $delinqEpisodes = 0;
-        $inEpisode = false; $episodeLen = 0;
+        $currentStreak = 0;
+        $longestUnpaidStreak = 0;
+        $runStreak = 0;
+        $delinqEpisodes = 0;
+        $inEpisode = false;
+        $episodeLen = 0;
         foreach (array_reverse($statuses) as $i => $st) {
-            if ($i === 0 && $st === 'unpaid') { $currentStreak++; } elseif ($currentStreak > 0 && $st === 'unpaid') { $currentStreak++; } else { if ($i > 0 && $currentStreak > 0) break; }
+            if ($i === 0 && $st === 'unpaid') {
+                $currentStreak++;
+            } elseif ($currentStreak > 0 && $st === 'unpaid') {
+                $currentStreak++;
+            } else {
+                if ($i > 0 && $currentStreak > 0) {
+                    break;
+                }
+            }
         }
         foreach ($statuses as $st) {
-            if ($st === 'unpaid') { $runStreak++; $episodeLen++; if ($runStreak > $longestUnpaidStreak) $longestUnpaidStreak = $runStreak; }
-            else { if ($episodeLen >= 4) { $delinqEpisodes++; $inEpisode = false; } $episodeLen = 0; $runStreak = 0; }
+            if ($st === 'unpaid') {
+                $runStreak++;
+                $episodeLen++;
+                if ($runStreak > $longestUnpaidStreak) {
+                    $longestUnpaidStreak = $runStreak;
+                }
+            } else {
+                if ($episodeLen >= 4) {
+                    $delinqEpisodes++;
+                    $inEpisode = false;
+                } $episodeLen = 0;
+                $runStreak = 0;
+            }
         }
-        if ($episodeLen >= 4) $delinqEpisodes++;
+        if ($episodeLen >= 4) {
+            $delinqEpisodes++;
+        }
 
-        if ($totalBilled < 3) $behavior = 'New';
-        elseif ($delinqEpisodes >= 3) $behavior = 'Chronic';
-        elseif ($delinqEpisodes >= 2) $behavior = 'Habitual';
-        elseif ($delinqEpisodes >= 1 || $longestUnpaidStreak >= 3) $behavior = 'At Risk';
-        elseif ($onTimeRate >= 90) $behavior = 'Excellent';
-        else $behavior = 'Good';
+        if ($totalBilled < 3) {
+            $behavior = 'New';
+        } elseif ($delinqEpisodes >= 3) {
+            $behavior = 'Chronic';
+        } elseif ($delinqEpisodes >= 2) {
+            $behavior = 'Habitual';
+        } elseif ($delinqEpisodes >= 1 || $longestUnpaidStreak >= 3) {
+            $behavior = 'At Risk';
+        } elseif ($onTimeRate >= 90) {
+            $behavior = 'Excellent';
+        } else {
+            $behavior = 'Good';
+        }
 
-        $result[$pid] = ['delinqEpisodes' => $delinqEpisodes, 'behavior' => $behavior, 'totalBilled' => $totalBilled, 'paidCount' => $paidCount, 'unpaidCount' => $unpaidCount, 'currentStreak' => $currentStreak, 'longestUnpaidStreak' => $longestUnpaidStreak, 'onTimeRate' => $onTimeRate, 'paidOnTime' => $paidOnTime];
+        $result[$pid] = [
+            'delinqEpisodes' => $delinqEpisodes,
+            'behavior' => $behavior,
+            'totalBilled' => $totalBilled,
+            'paidCount' => $paidCount,
+            'unpaidCount' => $unpaidCount,
+            'currentStreak' => $currentStreak,
+            'longestUnpaidStreak' => $longestUnpaidStreak,
+            'onTimeRate' => $onTimeRate,
+            'paidOnTime' => $paidOnTime,
+        ];
     }
 
     if ($property_id) {
@@ -666,7 +801,14 @@ function handle_get_payment_terms(PDO $pdo, array $data, int $user_id, string $r
         $s = $pdo->prepare("SELECT * FROM payment_terms WHERE property_id=? ORDER BY start_date DESC");
         $s->execute([$property_id]);
     } else {
-        $s = $pdo->query("SELECT pt.*, p.block, p.lot, CONCAT(o.first_name,' ',o.last_name) as owner_name FROM payment_terms pt JOIN properties p ON pt.property_id=p.id LEFT JOIN owners o ON p.owner_id=o.id ORDER BY pt.created_at DESC");
+        $s = $pdo->query(
+            "SELECT pt.*, p.block, p.lot,"
+            . " CONCAT(o.first_name,' ',o.last_name) as owner_name"
+            . " FROM payment_terms pt"
+            . " JOIN properties p ON pt.property_id=p.id"
+            . " LEFT JOIN owners o ON p.owner_id=o.id"
+            . " ORDER BY pt.created_at DESC"
+        );
     }
     return ['status' => 'success', 'data' => $s->fetchAll(PDO::FETCH_ASSOC)];
 }
@@ -681,21 +823,42 @@ function handle_save_payment_term(PDO $pdo, array $data, int $user_id, string $r
     $allowed_statuses = ['active', 'completed', 'cancelled', 'defaulted'];
     $term_type = $data['term_type'] ?? '';
     $status    = $data['status'] ?? 'active';
-    if (!in_array($term_type, $allowed_types))    { return ['status' => 'error', 'message' => 'Invalid term type.']; }
-    if (!in_array($status, $allowed_statuses))     { return ['status' => 'error', 'message' => 'Invalid status.']; }
+    if (!in_array($term_type, $allowed_types)) {
+        return ['status' => 'error', 'message' => 'Invalid term type.'];
+    }
+    if (!in_array($status, $allowed_statuses)) {
+        return ['status' => 'error', 'message' => 'Invalid status.'];
+    }
 
     $id = !empty($data['id']) ? (int)$data['id'] : null;
     $fields = [
         'property_id'       => (int)($data['property_id'] ?? 0),
         'term_type'         => $term_type,
         'custom_months'     => !empty($data['custom_months']) ? (int)$data['custom_months'] : null,
-        'start_date'        => $data['start_date'] ?: null,
-        'end_date'          => $data['end_date'] ?: null,
+        'start_date'        => preg_match('/^\d{4}-\d{2}-\d{2}$/', $data['start_date'] ?? '')
+            ? $data['start_date'] : null,
+        'end_date'          => preg_match('/^\d{4}-\d{2}-\d{2}$/', $data['end_date'] ?? '')
+            ? $data['end_date'] : null,
         'amount_per_period' => (float)($data['amount_per_period'] ?? 0),
         'status'            => $status,
         'notes'             => $data['notes'] ?? null,
     ];
-    if (!$fields['property_id']) { return ['status' => 'error', 'message' => 'Property ID required.']; }
+    if (!$fields['property_id']) {
+        return ['status' => 'error', 'message' => 'Property ID required.'];
+    }
+
+    // Enforce 1 payment term per property (new inserts only)
+    if (!$id) {
+        $existing = $pdo->prepare("SELECT COUNT(*) FROM payment_terms WHERE property_id = ?");
+        $existing->execute([$fields['property_id']]);
+        if ((int)$existing->fetchColumn() > 0) {
+            return [
+                'status' => 'error',
+                'message' => 'This property already has a payment term.'
+                    . ' Edit or delete the existing one first.',
+            ];
+        }
+    }
 
     if ($id) {
         $sets = implode(',', array_map(fn($k) => "{$k}=?", array_keys($fields)));
@@ -705,8 +868,20 @@ function handle_save_payment_term(PDO $pdo, array $data, int $user_id, string $r
         $phs  = implode(',', array_fill(0, count($fields), '?'));
         $pdo->prepare("INSERT INTO payment_terms ({$cols}) VALUES ({$phs})")->execute(array_values($fields));
         $id = (int)$pdo->lastInsertId();
+
+        // Fire email notification to homeowner about the new payment term
+        try {
+            send_payment_term_created_email($pdo, $id, $fields, $user_id);
+        } catch (\Throwable $e) {
+            error_log('Payment term created email failed: ' . $e->getMessage());
+        }
     }
-    log_action($pdo, $user_id, 'PAYMENT_TERM_SAVE', "Saved payment term ID {$id} for property {$fields['property_id']}");
+    log_action(
+        $pdo,
+        $user_id,
+        'PAYMENT_TERM_SAVE',
+        "Saved payment term ID {$id} for property {$fields['property_id']}"
+    );
     return ['status' => 'success', 'message' => 'Payment term saved.', 'id' => $id];
 }
 
@@ -717,10 +892,314 @@ function handle_delete_payment_term(PDO $pdo, array $data, int $user_id, string 
         return ['status' => 'error', 'message' => 'Permission denied.'];
     }
     $id = (int)($data['id'] ?? 0);
-    if (!$id) { return ['status' => 'error', 'message' => 'ID required.']; }
+    if (!$id) {
+        return ['status' => 'error', 'message' => 'ID required.'];
+    }
     $pdo->prepare("DELETE FROM payment_terms WHERE id=?")->execute([$id]);
     log_action($pdo, $user_id, 'PAYMENT_TERM_DELETE', "Deleted payment term ID {$id}");
     return ['status' => 'success', 'message' => 'Payment term deleted.'];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PAYMENT TERM EMAIL HELPERS
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Send "term created" notification email to the homeowner.
+ *
+ * Called after a new payment term is inserted. Records the send in
+ * payment_term_reminders for audit trail. Non-fatal — caller wraps in
+ * try/catch so email failure never blocks the save.
+ */
+function send_payment_term_created_email(PDO $pdo, int $term_id, array $fields, int $user_id): void
+{
+    if (!class_exists('PHPMailer\PHPMailer\PHPMailer')) {
+        return;
+    }
+
+    $settings = get_all_settings($pdo);
+    if (empty($settings['smtp_host']) || empty($settings['smtp_user']) || empty($settings['smtp_pass'])) {
+        return;
+    }
+
+    $stmt = $pdo->prepare(
+        "SELECT o.email, o.first_name, o.last_name, p.block, p.lot
+         FROM properties p
+         JOIN owners o ON p.owner_id = o.id
+         WHERE p.id = ?"
+    );
+    $stmt->execute([$fields['property_id']]);
+    $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+    if (!$row || empty($row['email'])) {
+        return;
+    }
+
+    $term_type_map = [
+        'quarterly'   => 'Quarterly (every 3 months)',
+        'semi_annual' => 'Semi-Annual (every 6 months)',
+        'annual'      => 'Annual (every 12 months)',
+        'custom'      => 'Custom (' . ($fields['custom_months'] ?? '?') . ' months)',
+    ];
+    $type_label = $term_type_map[$fields['term_type']] ?? htmlspecialchars($fields['term_type'], ENT_QUOTES, 'UTF-8');
+    $owner_name = htmlspecialchars(trim($row['first_name'] . ' ' . $row['last_name']), ENT_QUOTES, 'UTF-8');
+    $block      = htmlspecialchars((string)$row['block'], ENT_QUOTES, 'UTF-8');
+    $lot        = htmlspecialchars((string)$row['lot'], ENT_QUOTES, 'UTF-8');
+    $company    = htmlspecialchars($settings['company_name'] ?? 'HOA Management', ENT_QUOTES);
+    $amount     = number_format((float)$fields['amount_per_period'], 2);
+    $start      = $fields['start_date'] ?? 'TBD';
+    $end        = $fields['end_date'] ?? 'Ongoing';
+
+    $tdh = "padding:8px 12px;border:1px solid #ddd;font-weight:bold;background:#f8f9fa";
+    $tdd = "padding:8px 12px;border:1px solid #ddd";
+
+    $body = "
+        <p>Dear <strong>{$owner_name}</strong>,</p>
+        <p>This is to inform you that a <strong>Payment Arrangement</strong> has been set up
+           for your property at <strong>Block {$block}, Lot {$lot}</strong>.</p>
+        <table style='border-collapse:collapse;width:100%;
+            max-width:450px;margin:15px 0;'>
+            <tr><td style='{$tdh}'>Type</td>
+                <td style='{$tdd}'>{$type_label}</td></tr>
+            <tr><td style='{$tdh}'>Amount per Period</td>
+                <td style='{$tdd}'>₱{$amount}</td></tr>
+            <tr><td style='{$tdh}'>Start Date</td>
+                <td style='{$tdd}'>{$start}</td></tr>
+            <tr><td style='{$tdh}'>End Date</td>
+                <td style='{$tdd}'>{$end}</td></tr>
+        </table>
+        <p>You will receive a reminder email before each payment period is due.
+           Please ensure timely payments to maintain good standing.</p>
+        <p>If you have questions about this arrangement, please contact the {$company} office.</p>
+        <p>Thank you for your cooperation.</p>
+    ";
+
+    $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+    $mail->setFrom($settings['smtp_user'], $company);
+    $mail->addAddress($row['email'], $owner_name);
+    $mail->isHTML(true);
+    $mail->Subject = "Payment Arrangement Notice – Blk {$block} Lot {$lot}";
+    $mail->Body    = get_email_template($mail->Subject, $body, $settings);
+    send_mail_with_fallback($mail, $settings);
+
+    // Record in audit table
+    $pdo->prepare(
+        "INSERT INTO payment_term_reminders (payment_term_id, property_id, reminder_type, sent_by)
+         VALUES (?, ?, 'term_created', ?)"
+    )->execute([$term_id, $fields['property_id'], $user_id]);
+
+    log_action($pdo, $user_id, 'PAYMENT_TERM_EMAIL', "Sent term-created email for property #{$fields['property_id']}");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Check all active payment terms and send reminder emails for upcoming due dates.
+ *
+ * For each active term, calculates the next payment due date based on term_type
+ * and start_date, then sends a reminder if that date is within the configured
+ * look-ahead window (payment_term_reminder_days setting, default 7).
+ *
+ * Deduplication: skips if a 'payment_due' reminder already exists for the same
+ * term + due_date combination.
+ *
+ * @return array{status: string, message: string, sent: int, skipped: int, errors: string[]}
+ */
+function handle_check_payment_term_reminders(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if (!in_array($role, ['admin', 'superadmin']) && !$granted) {
+        return ['status' => 'error', 'message' => 'Permission denied.'];
+    }
+
+    $settings = get_all_settings($pdo);
+    if (empty($settings['smtp_host']) || empty($settings['smtp_user']) || empty($settings['smtp_pass'])) {
+        return ['status' => 'error', 'message' => 'SMTP not configured. Set up email in Settings first.'];
+    }
+
+    // Rate limit: at most once per 5 minutes per user (compared in DB to avoid PHP/DB timezone drift)
+    $last_run = $pdo->prepare(
+        "SELECT 1 FROM payment_term_reminders
+         WHERE reminder_type = 'payment_due' AND sent_by = ?
+           AND sent_at > DATE_SUB(NOW(), INTERVAL 5 MINUTE)
+         LIMIT 1"
+    );
+    $last_run->execute([$user_id]);
+    if ($last_run->fetchColumn()) {
+        return ['status' => 'error', 'message' => 'Reminder check was run recently. Please wait a few minutes.'];
+    }
+
+    $remind_days = max(1, (int)($settings['payment_term_reminder_days'] ?? 7));
+    $today       = new \DateTimeImmutable('today');
+    $horizon     = $today->modify("+{$remind_days} days");
+
+    // Fetch all active payment terms with owner info in a single query
+    $stmt = $pdo->prepare(
+        "SELECT pt.id AS term_id, pt.property_id, pt.term_type, pt.custom_months,
+                pt.start_date, pt.end_date, pt.amount_per_period,
+                p.block, p.lot,
+                o.email, o.first_name, o.last_name
+         FROM payment_terms pt
+         JOIN properties p ON pt.property_id = p.id
+         JOIN owners o ON p.owner_id = o.id
+         WHERE pt.status = 'active'
+           AND o.email IS NOT NULL AND o.email != ''
+         ORDER BY pt.start_date"
+    );
+    $stmt->execute();
+    $terms = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+
+    $sent = 0;
+    $skipped = 0;
+    $errors = [];
+
+    $term_type_months = [
+        'quarterly'   => 3,
+        'semi_annual' => 6,
+        'annual'      => 12,
+    ];
+
+    $company = htmlspecialchars($settings['company_name'] ?? 'HOA Management', ENT_QUOTES);
+
+    foreach ($terms as $t) {
+        $interval_months = $t['term_type'] === 'custom'
+            ? max(1, (int)$t['custom_months'])
+            : ($term_type_months[$t['term_type']] ?? 3);
+
+        $start = new \DateTimeImmutable($t['start_date']);
+        $end   = !empty($t['end_date']) ? new \DateTimeImmutable($t['end_date']) : null;
+
+        // Walk from start forward in interval steps to find the next due date
+        $due = $start;
+        while ($due < $today) {
+            $due = $due->modify("+{$interval_months} months");
+        }
+
+        // If end_date is set and due date exceeds it, skip this term
+        if ($end !== null && $due > $end) {
+            continue;
+        }
+
+        // Only send if due date is within the look-ahead window
+        if ($due > $horizon) {
+            continue;
+        }
+
+        $due_str = $due->format('Y-m-d');
+
+        // Deduplication: check if reminder already sent for this term + due date
+        $chk = $pdo->prepare(
+            "SELECT id FROM payment_term_reminders
+             WHERE payment_term_id = ? AND reminder_type = 'payment_due' AND due_date = ?"
+        );
+        $chk->execute([(int)$t['term_id'], $due_str]);
+        if ($chk->fetchColumn()) {
+            $skipped++;
+            continue;
+        }
+
+        $owner_name = htmlspecialchars(trim($t['first_name'] . ' ' . $t['last_name']), ENT_QUOTES, 'UTF-8');
+        $block      = htmlspecialchars((string)$t['block'], ENT_QUOTES, 'UTF-8');
+        $lot        = htmlspecialchars((string)$t['lot'], ENT_QUOTES, 'UTF-8');
+        $amount     = number_format((float)$t['amount_per_period'], 2);
+        $days_until = (int)$today->diff($due)->days;
+        $days_text  = $days_until === 0 ? '<strong>today</strong>' : "in <strong>{$days_until} day(s)</strong>";
+
+        $tdh = 'padding:8px 12px;border:1px solid #ddd;'
+            . 'font-weight:bold;background:#f8f9fa';
+        $tdd = 'padding:8px 12px;border:1px solid #ddd';
+
+        $body = "
+            <p>Dear <strong>{$owner_name}</strong>,</p>
+            <p>This is a friendly reminder that your next payment under your
+               <strong>Payment Arrangement</strong> for property
+               <strong>Block {$block}, Lot {$lot}</strong>
+               is due {$days_text} on <strong>{$due_str}</strong>.</p>
+            <table style='border-collapse:collapse;width:100%;
+                max-width:400px;margin:15px 0;'>
+                <tr><td style='{$tdh}'>Due Date</td>
+                    <td style='{$tdd}'>{$due_str}</td></tr>
+                <tr><td style='{$tdh}'>Amount Due</td>
+                    <td style='{$tdd}'>₱{$amount}</td></tr>
+            </table>
+            <p>Please arrange your payment before the due date to stay in good standing.</p>
+            <p>If you have already made this payment, please disregard this notice.</p>
+            <p>Thank you,<br>{$company}</p>
+        ";
+
+        try {
+            $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+            $mail->setFrom($settings['smtp_user'], $company);
+            $mail->addAddress($t['email'], $owner_name);
+            $mail->isHTML(true);
+            $mail->Subject = "Payment Reminder – Blk {$block} Lot {$lot} – Due {$due_str}";
+            $mail->Body    = get_email_template($mail->Subject, $body, $settings);
+            send_mail_with_fallback($mail, $settings);
+
+            $pdo->prepare(
+                "INSERT INTO payment_term_reminders (payment_term_id, property_id, reminder_type, due_date, sent_by)
+                 VALUES (?, ?, 'payment_due', ?, ?)"
+            )->execute([(int)$t['term_id'], (int)$t['property_id'], $due_str, $user_id]);
+
+            $sent++;
+        } catch (\Throwable $e) {
+            error_log("Payment term reminder failed for term #{$t['term_id']}: " . $e->getMessage());
+            $errors[] = "Blk {$t['block']} Lot {$t['lot']}: Email delivery failed.";
+        }
+    }
+
+    log_action(
+        $pdo,
+        $user_id,
+        'PAYMENT_TERM_REMINDERS',
+        "Checked term reminders: sent={$sent}, skipped={$skipped}"
+    );
+    return [
+        'status'  => 'success',
+        'message' => "Reminders sent: {$sent}, already sent: {$skipped}"
+            . (count($errors) ? ', errors: ' . count($errors) : ''),
+        'sent'    => $sent,
+        'skipped' => $skipped,
+        'errors'  => $errors,
+    ];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Get payment term reminder history, optionally filtered by property_id.
+ *
+ * @return array{status: string, data: array}
+ */
+function handle_get_payment_term_reminders(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if (!$granted && !in_array($role, ['admin', 'superadmin'], true)) {
+        return ['status' => 'error', 'message' => 'Permission denied.'];
+    }
+
+    $property_id = isset($data['property_id']) ? (int)$data['property_id'] : null;
+
+    if ($property_id) {
+        $stmt = $pdo->prepare(
+            "SELECT ptr.*, p.block, p.lot
+             FROM payment_term_reminders ptr
+             JOIN properties p ON ptr.property_id = p.id
+             WHERE ptr.property_id = ?
+             ORDER BY ptr.sent_at DESC
+             LIMIT 50"
+        );
+        $stmt->execute([$property_id]);
+    } else {
+        $stmt = $pdo->query(
+            "SELECT ptr.*, p.block, p.lot,
+                    CONCAT(o.first_name, ' ', o.last_name) AS owner_name
+             FROM payment_term_reminders ptr
+             JOIN properties p ON ptr.property_id = p.id
+             LEFT JOIN owners o ON p.owner_id = o.id
+             ORDER BY ptr.sent_at DESC
+             LIMIT 100"
+        );
+    }
+
+    return ['status' => 'success', 'data' => $stmt->fetchAll(\PDO::FETCH_ASSOC)];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

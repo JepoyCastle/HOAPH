@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -449,6 +449,40 @@
 
         .nav-auth-btns { display: flex; align-items: center; gap: 0.5rem; }
 
+        /* ── Cookie consent banner ── */
+        #saas-cookie-banner {
+            position: fixed;
+            inset: auto 0 0 0;
+            z-index: 10000;
+            display: flex;
+            justify-content: center;
+            padding: 0.75rem 1rem 1rem;
+            pointer-events: none;
+        }
+        .saas-cookie-card {
+            pointer-events: auto;
+            max-width: 880px;
+            width: 100%;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 14px;
+            padding: 0.9rem 1.1rem;
+        }
+        .saas-cookie-icon {
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #f0fdf4, #dcfce7);
+            color: #047857;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.25rem;
+        }
+        @media (max-width: 600px) {
+            .saas-cookie-card { padding: 0.85rem; border-radius: 12px; }
+        }
+
         /* ── Professional Dashboard Styles ──── */
         .dash-welcome {
             background: var(--gradient-1);
@@ -631,6 +665,7 @@
             .dash-stat-card { padding: 1.1rem; }
         }
     </style>
+    <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
 </head>
 <body>
 
@@ -652,10 +687,9 @@
                 <a href="#features">Features</a>
                 <a href="#automation">Automation</a>
                 <a href="#portals">Portals</a>
-                <a href="#pricing">Pricing</a>
-                <a href="#comparison">Compare</a>
-                <a href="#roadmap">Roadmap</a>
-                <a href="#contact">Contact</a>
+                <a href="/pricing.html">Pricing</a>
+                <a href="/roadmap.html">Roadmap</a>
+                <a href="/contact.html">Contact</a>
             </div>
             <div class="nav-auth-btns">
                 <a href="#login" class="btn btn-sm btn-outline-secondary">Log In</a>
@@ -674,7 +708,7 @@
                 <h1>The Complete HOA<br>Management Platform</h1>
                 <p class="lead mb-4">Automate billing, enforce late penalties, run double-entry accounting, generate financial reports, track payments, manage properties, communicate with homeowners, and run your HOA like a professional enterprise — all from one system, already live and proven in daily use.</p>
                 <div class="d-flex gap-3 flex-wrap">
-                    <a href="#pricing" class="btn btn-primary-custom btn-lg"><i class="bi bi-tag me-1"></i> View Pricing</a>
+                    <a href="/pricing.html" class="btn btn-primary-custom btn-lg"><i class="bi bi-tag me-1"></i> View Pricing</a>
                     <a href="#features" class="btn btn-outline-custom btn-lg"><i class="bi bi-grid me-1"></i> Explore Features</a>
                 </div>
             </div>
@@ -1162,7 +1196,7 @@
                 <div class="feature-card text-center" style="border-top: 4px solid var(--primary)">
                     <div class="display-3 mb-3">🏢</div>
                     <h5>HOA Management System</h5>
-                    <p class="small text-muted mb-1"><i class="bi bi-globe me-1"></i> yourhoa.hoams.site</p>
+                    <p class="small text-muted mb-1"><i class="bi bi-globe me-1"></i> yourhoa.hoaph.site</p>
                     <p>The main system for HOA officers, cashiers, auditors, and admin staff — live and in production.</p>
                     <span class="badge bg-success rounded-pill mb-3" style="font-size:0.7rem">✓ Live</span>
                     <ul class="text-start">
@@ -1179,7 +1213,7 @@
                 <div class="feature-card text-center" style="border-top: 4px solid #2563eb">
                     <div class="display-3 mb-3">🏠</div>
                     <h5>Homeowner Portal</h5>
-                    <p class="small text-muted mb-1"><i class="bi bi-globe me-1"></i> yourhoa.hoams.site/portal</p>
+                    <p class="small text-muted mb-1"><i class="bi bi-globe me-1"></i> yourhoa.hoaph.site/portal</p>
                     <p>Self-service portal where homeowners view their account, balance, and communicate with the HOA.</p>
                     <span class="badge bg-success rounded-pill mb-3" style="font-size:0.7rem">✓ Live</span>
                     <ul class="text-start">
@@ -1196,7 +1230,7 @@
                 <div class="feature-card text-center" style="border-top: 4px solid #ea580c">
                     <div class="display-3 mb-3">🛡️</div>
                     <h5>Guard Gate Portal</h5>
-                    <p class="small text-muted mb-1"><i class="bi bi-globe me-1"></i> yourhoa.hoams.site/guardportal</p>
+                    <p class="small text-muted mb-1"><i class="bi bi-globe me-1"></i> yourhoa.hoaph.site/guardportal</p>
                     <p>Gate security portal for instant vehicle lookup, visitor check-in, incident reporting, and shift handover.</p>
                     <span class="badge bg-success rounded-pill mb-3" style="font-size:0.7rem">✓ Live</span>
                     <ul class="text-start">
@@ -1207,527 +1241,6 @@
                         <li>Incident reporting &amp; watchlist</li>
                         <li>Shift handover notes</li>
                     </ul>
-                </div>
-            </div>
-        </div>
-    </div>
-</section>
-
-<!-- ═══════════════ PRICING ═══════════════ -->
-<section id="pricing" style="background: var(--bg-alt)">
-    <div class="container">
-        <div class="text-center mb-5">
-            <div class="section-label">Flexible Plans</div>
-            <h2 class="section-title">Choose What Works for Your HOA</h2>
-            <p class="section-subtitle mx-auto">Whether you prefer a low monthly fee or want to try before you commit, we have a plan that fits. All plans include cloud hosting, SSL, backups, and free updates.</p>
-        </div>
-
-        <!-- Plan Toggle Tabs -->
-        <div class="d-flex justify-content-center mb-4">
-            <div class="btn-group rounded-pill shadow-sm" role="group" style="border:1px solid var(--border)">
-                <button class="btn px-4 py-2 fw-bold active" data-plan-tab="saas" style="border-radius:50px 0 0 50px;border:none;background:var(--primary);color:white" onclick="switchPlanTab('saas')"><i class="bi bi-arrow-repeat me-1"></i> Monthly SaaS</button>
-                <button class="btn px-4 py-2 fw-bold" data-plan-tab="pilot" style="border-radius:0 50px 50px 0;border:none;background:white;color:var(--text)" onclick="switchPlanTab('pilot')"><i class="bi bi-rocket-takeoff me-1"></i> Free Pilot</button>
-            </div>
-        </div>
-
-        <!-- ── PLAN A: SaaS ── -->
-        <div class="plan-content" id="plan-saas">
-            <div class="text-center mb-4">
-                <span class="badge rounded-pill py-2 px-3" style="background:var(--primary-light);color:var(--primary);font-size:0.85rem"><i class="bi bi-star-fill me-1"></i> Most Popular — Best Long-Term Value</span>
-            </div>
-            <div class="row g-4 justify-content-center">
-                <!-- Starter -->
-                <div class="col-lg-4">
-                    <div class="pricing-card">
-                        <div class="text-center mb-3">
-                            <h5 class="fw-bold">Starter</h5>
-                            <p class="text-muted small mb-2">Core HOA toolkit for any community size</p>
-                            <div class="price-amount">₱12</div>
-                            <div class="price-period">per property / month</div>
-                            <div class="mt-2 small text-muted"><strong>Up to 100 properties</strong> &nbsp;|&nbsp; 101–300: <strong>₱10</strong> &nbsp;|&nbsp; 301–1,500: <strong>₱8</strong></div>
-                        </div>
-                        <ul>
-                            <li><i class="bi bi-check-circle-fill"></i> Property &amp; owner management</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Automated billing &amp; invoicing</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Payment recording &amp; POS</li>
-                            <li><i class="bi bi-check-circle-fill"></i> SOA generation &amp; bulk email</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Delinquency tracking</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Homeowner Portal</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Announcements &amp; messaging</li>
-                            <li><i class="bi bi-check-circle-fill"></i> User roles &amp; permissions</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Cloud hosting, SSL &amp; weekly backups</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Email support</li>
-                            <li><i class="bi bi-x-circle"></i> <span class="text-muted">Financial accounting suite</span></li>
-                            <li><i class="bi bi-x-circle"></i> <span class="text-muted">Guard gate portal</span></li>
-                        </ul>
-                        <div class="mt-auto">
-                            <a href="#contact" class="btn btn-outline-dark w-100 rounded-3 fw-bold">Get Started</a>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Professional (Featured) -->
-                <div class="col-lg-4">
-                    <div class="pricing-card featured">
-                        <div class="text-center mb-3">
-                            <h5 class="fw-bold">Professional</h5>
-                            <p class="text-muted small mb-2">Full-featured platform with accounting &amp; guard portal</p>
-                            <div class="price-amount">₱20</div>
-                            <div class="price-period">per property / month</div>
-                            <div class="mt-2 small text-muted"><strong>Up to 300 properties</strong> &nbsp;|&nbsp; 301–1,500: <strong>₱16</strong></div>
-                        </div>
-                        <ul>
-                            <li><i class="bi bi-check-circle-fill"></i> <strong>Everything in Starter</strong></li>
-                            <li><i class="bi bi-check-circle-fill"></i> <strong>Full accounting suite</strong> (Chart of Accounts, journal entries, auto-bridge)</li>
-                            <li><i class="bi bi-check-circle-fill"></i> <strong>12 financial reports</strong> (P&amp;L, Balance Sheet, Cash Flow, Aging)</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Guard Gate Portal</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Automatic late penalties</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Concerns &amp; ticket system</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Expense &amp; budget management</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Violations &amp; fines</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Construction bonds &amp; refunds</li>
-                            <li><i class="bi bi-check-circle-fill"></i> AI-powered insights</li>
-                            <li><i class="bi bi-check-circle-fill"></i> <strong>Daily backups</strong></li>
-                            <li><i class="bi bi-check-circle-fill"></i> <strong>Priority support</strong></li>
-                        </ul>
-                        <div class="mt-auto">
-                            <a href="#contact" class="btn btn-primary-custom w-100">Get Started</a>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Enterprise -->
-                <div class="col-lg-4">
-                    <div class="pricing-card">
-                        <div class="text-center mb-3">
-                            <h5 class="fw-bold">Enterprise</h5>
-                            <p class="text-muted small mb-2">For large or multi-phase subdivisions needing white-label branding, priority support, and a dedicated account contact.</p>
-                            <div class="price-amount">₱28</div>
-                            <div class="price-period">per property / month</div>
-                            <div class="mt-2 small text-muted"><strong>Up to 1,500 properties</strong> &nbsp;|&nbsp; 101–300: <strong>₱26</strong> &nbsp;|&nbsp; 301–1,500: <strong>₱24</strong></div>
-                        </div>
-                        <ul>
-                            <li><i class="bi bi-check-circle-fill"></i> <strong>Everything in Professional</strong></li>
-                            <li><i class="bi bi-check-circle-fill"></i> Up to 5 linked HOAs under one account</li>
-                            <li><i class="bi bi-check-circle-fill"></i> White-label portal (your logo &amp; colors)</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Priority email &amp; chat support</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Quarterly account review call</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Early access to new modules</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Assisted data migration</li>
-                            <li><i class="bi bi-check-circle-fill"></i> Custom report templates</li>
-                            <li><i class="bi bi-check-circle-fill"></i> <strong>Dedicated account manager (remote)</strong></li>
-                        </ul>
-                        <div class="mt-auto">
-                            <a href="#contact" class="btn btn-outline-dark w-100 rounded-3 fw-bold">Contact Sales</a>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Add-Ons & Services -->
-            <div class="row mt-5 justify-content-center">
-                <div class="col-lg-10">
-                    <div class="card border-0 shadow-sm p-4 rounded-4">
-                        <h5 class="fw-bold mb-1"><i class="bi bi-plus-circle me-1 text-primary"></i> Add-Ons &amp; Services</h5>
-                        <p class="text-muted small mb-4">Available on top of any SaaS plan. Mix and match what your HOA needs.</p>
-                        <div class="row g-3">
-
-                            <!-- Map Integration -->
-                            <div class="col-md-6">
-                                <div class="border rounded-3 p-3 h-100">
-                                    <div class="d-flex justify-content-between align-items-start mb-2">
-                                        <div><i class="bi bi-map text-primary me-2"></i><strong>Map Integration</strong></div>
-                                        <span class="badge bg-success-subtle text-success border border-success-subtle">One-Time</span>
-                                    </div>
-                                    <p class="text-muted small mb-2">We digitize your subdivision into an interactive SVG lot map — delinquency, balance heat, aging, and concern overlays. Requires 3–5 days of lot mapping depending on subdivision size.</p>
-                                    <div class="fw-bold text-success">₱3,000 – ₱5,000 <span class="text-muted fw-normal small">one-time</span></div>
-                                </div>
-                            </div>
-
-                            <!-- Data Migration -->
-                            <div class="col-md-6">
-                                <div class="border rounded-3 p-3 h-100">
-                                    <div class="d-flex justify-content-between align-items-start mb-2">
-                                        <div><i class="bi bi-database-up text-success me-2"></i><strong>Data Migration</strong></div>
-                                        <span class="badge bg-success-subtle text-success border border-success-subtle">One-Time</span>
-                                    </div>
-                                    <p class="text-muted small mb-2">We import your existing property records, owner list, payment history, and dues data from spreadsheets or your current system. Scope depends on volume.</p>
-                                    <div class="fw-bold text-success">₱5,000 – ₱15,000 <span class="text-muted fw-normal small">one-time</span></div>
-                                </div>
-                            </div>
-
-                            <!-- System Setup -->
-                            <div class="col-md-6">
-                                <div class="border rounded-3 p-3 h-100">
-                                    <div class="d-flex justify-content-between align-items-start mb-2">
-                                        <div><i class="bi bi-gear-wide-connected text-warning me-2"></i><strong>System Setup &amp; Configuration</strong></div>
-                                        <span class="badge bg-warning-subtle text-warning border border-warning-subtle">One-Time</span>
-                                    </div>
-                                    <p class="text-muted small mb-2">HOAs can configure the system themselves via the built-in setup wizard. Prefer to have us do it? We'll handle your HOA settings, dues rates, lot areas, SOA schedule, SMTP, roles, and portal branding — fully operational within one week.</p>
-                                    <div class="fw-bold" style="color:#d97706">₱15,000 <span class="text-muted fw-normal small">one-time</span></div>
-                                </div>
-                            </div>
-
-                        </div>
-
-                        <!-- Map preview -->
-                        <div id="map-addon-preview" class="mt-4 p-3 rounded-3 border" style="background:#f8fafc">
-                            <div class="d-flex justify-content-between align-items-center mb-2">
-                                <strong class="small"><i class="bi bi-map me-1 text-primary"></i>Map Integration Preview</strong>
-                                <span class="badge bg-light text-dark border" id="map-preview-total">0 lots</span>
-                            </div>
-                            <div id="map-addon-preview-canvas" style="height:clamp(260px,42vw,420px);overflow:hidden;border:1px solid #e2e8f0;border-radius:.5rem;background:#fff"></div>
-                            <div class="d-flex flex-wrap gap-2 mt-2 small">
-                                <span class="badge text-bg-success" id="map-preview-good">Good: 0</span>
-                                <span class="badge text-bg-danger" id="map-preview-delinquent">Delinquent: 0</span>
-                                <span class="badge text-bg-warning" id="map-preview-terms">On Terms: 0</span>
-                                <span class="badge text-bg-secondary" id="map-preview-vacant">Vacant: 0</span>
-                                <span class="badge text-bg-dark" id="map-preview-concerns">With Concerns: 0</span>
-                            </div>
-                        </div>
-
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- ── PLAN B: Pilot ── -->
-        <div class="plan-content" id="plan-pilot" style="display:none">
-            <div class="text-center mb-4">
-                <span class="badge rounded-pill py-2 px-3" style="background:#dcfce7;color:#15803d;font-size:0.85rem"><i class="bi bi-controller me-1"></i> Live Demo Access — No Pilot Program</span>
-            </div>
-            <div class="row justify-content-center">
-                <div class="col-lg-8">
-                    <div class="pricing-card featured" style="border-color:#22c55e">
-                        <div class="text-center mb-4">
-                            <h5 class="fw-bold">Explore the Live Demo Environment</h5>
-                            <p class="text-muted small mb-3">Use our existing demo data and test all three sites directly. No paid pilot offer is being sold on this page.</p>
-                        </div>
-
-                        <div class="row g-3 mb-4">
-                            <div class="col-md-4">
-                                <div class="p-3 rounded-3 h-100" style="background:#f0fdf4;border:1px solid #bbf7d0">
-                                    <div class="fw-semibold mb-1"><i class="bi bi-window-stack me-1 text-success"></i> HOA System</div>
-                                    <p class="small text-muted mb-2">Officer dashboard, billing, accounting, and operations.</p>
-                                    <a href="https://demo.hoaph.site" target="_blank" rel="noopener" class="small fw-semibold">https://demo.hoaph.site</a>
-                                </div>
-                            </div>
-                            <div class="col-md-4">
-                                <div class="p-3 rounded-3 h-100" style="background:#eff6ff;border:1px solid #bfdbfe">
-                                    <div class="fw-semibold mb-1"><i class="bi bi-house-door me-1 text-primary"></i> HOA Portal</div>
-                                    <p class="small text-muted mb-2">Homeowner self-service portal for balances and requests.</p>
-                                    <a href="https://demo.hoaph.site/portal" target="_blank" rel="noopener" class="small fw-semibold">https://demo.hoaph.site/portal</a>
-                                </div>
-                            </div>
-                            <div class="col-md-4">
-                                <div class="p-3 rounded-3 h-100" style="background:#f8fafc;border:1px solid #cbd5e1">
-                                    <div class="fw-semibold mb-1"><i class="bi bi-shield-check me-1 text-dark"></i> HOA Guard</div>
-                                    <p class="small text-muted mb-2">Gate operations, visitor logging, and quick lot checks.</p>
-                                    <a href="https://demo.hoaph.site/guardportal" target="_blank" rel="noopener" class="small fw-semibold">https://demo.hoaph.site/guardportal</a>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="row g-4">
-                            <div class="col-md-6">
-                                <h6 class="fw-bold mb-3"><i class="bi bi-key-fill text-success me-1"></i> Shared Demo Credentials</h6>
-                                <ul class="list-unstyled">
-                                    <li class="py-1"><i class="bi bi-person-badge text-success me-1"></i> Officer: <strong>demo_officer</strong> / <strong>Demo@1234</strong></li>
-                                    <li class="py-1"><i class="bi bi-house text-success me-1"></i> Homeowner: <strong>demo_homeowner</strong> / <strong>Demo@1234</strong></li>
-                                    <li class="py-1"><i class="bi bi-shield text-success me-1"></i> Guard: <strong>demo_guard</strong> / <strong>Demo@1234</strong></li>
-                                    <li class="py-1"><i class="bi bi-arrow-repeat text-success me-1"></i> Demo data refreshes periodically, so records may reset.</li>
-                                </ul>
-                            </div>
-                            <div class="col-md-6">
-                                <h6 class="fw-bold mb-3"><i class="bi bi-list-check text-primary me-1"></i> What You Can Test Right Away</h6>
-                                <ul class="list-unstyled">
-                                    <li class="py-1"><i class="bi bi-check text-primary me-1"></i> End-to-end dues workflow and SOA generation</li>
-                                    <li class="py-1"><i class="bi bi-check text-primary me-1"></i> Delinquency monitoring and payment history</li>
-                                    <li class="py-1"><i class="bi bi-check text-primary me-1"></i> Homeowner concerns, announcements, and requests</li>
-                                    <li class="py-1"><i class="bi bi-check text-primary me-1"></i> Guard-side lot lookup and visitor flow</li>
-                                </ul>
-                                <div class="mt-3 p-3 rounded-3" style="background:#ecfeff;border:1px solid #bae6fd">
-                                    <strong class="small" style="color:#0c4a6e"><i class="bi bi-info-circle me-1"></i> Evaluation Tip:</strong>
-                                    <p class="small text-muted mb-0 mt-1">Open the same lot in officer, homeowner, and guard views to validate data consistency across all three experiences.</p>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div id="pilot-map-preview" class="mt-4 p-3 rounded-3 border" style="background:#f8fafc">
-                            <div class="d-flex justify-content-between align-items-center mb-2">
-                                <strong class="small"><i class="bi bi-map me-1 text-primary"></i>Demo Neighborhood Map (Live Data)</strong>
-                                <span class="badge bg-light text-dark border" id="pilot-map-total">0 lots</span>
-                            </div>
-                            <div id="pilot-map-preview-canvas" style="height:clamp(240px,40vw,360px);overflow:hidden;border:1px solid #e2e8f0;border-radius:.5rem;background:#fff"></div>
-                            <div class="d-flex flex-wrap gap-2 mt-2" style="font-size:.8rem">
-                                <span class="badge text-bg-success" id="pilot-map-good">Good: 0</span>
-                                <span class="badge text-bg-danger" id="pilot-map-delinquent">Delinquent: 0</span>
-                                <span class="badge text-bg-warning" id="pilot-map-terms">On Terms: 0</span>
-                                <span class="badge text-bg-secondary" id="pilot-map-vacant">Vacant: 0</span>
-                                <span class="badge text-bg-dark" id="pilot-map-concerns">With Concerns: 0</span>
-                            </div>
-                        </div>
-
-                        <div class="text-center mt-4">
-                            <a href="https://demo.hoaph.site" target="_blank" rel="noopener" class="btn btn-primary-custom btn-lg px-5" style="background:#22c55e;border-color:#22c55e"><i class="bi bi-rocket-takeoff me-1"></i> Open Demo Workspace</a>
-                            <p class="text-muted small mt-2 mb-0">This tab is for self-guided exploration of the existing demo environment.</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</section>
-
-<!-- ═══════════════ COMPARISON ═══════════════ -->
-<section id="comparison" style="background: var(--bg-alt)">
-    <div class="container">
-        <div class="text-center mb-5">
-            <div class="section-label">Why Switch?</div>
-            <h2 class="section-title">Manual Process vs. Our System</h2>
-        </div>
-        <div class="row justify-content-center">
-            <div class="col-lg-10">
-                <div class="compare-table table-responsive">
-                    <table class="table mb-0">
-                        <thead>
-                            <tr>
-                                <th style="width:35%">Task</th>
-                                <th style="width:30%"><i class="bi bi-file-earmark-spreadsheet me-1"></i> Manual / Spreadsheet</th>
-                                <th style="width:35%"><i class="bi bi-buildings me-1"></i> Our System</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr>
-                                <td class="fw-semibold">Monthly billing for 300 units</td>
-                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> 4–6 hours of manual computation</td>
-                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Automatic — runs on schedule</td>
-                            </tr>
-                            <tr>
-                                <td class="fw-semibold">Generate & send SOAs</td>
-                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> 3–4 hours (create, save, email each)</td>
-                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Bulk generate + email in 2 clicks</td>
-                            </tr>
-                            <tr>
-                                <td class="fw-semibold">Track who's delinquent</td>
-                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> Manual cross-referencing, error-prone</td>
-                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Real-time auto-classification</td>
-                            </tr>
-                            <tr>
-                                <td class="fw-semibold">Send demand letters</td>
-                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> Write each letter manually, print</td>
-                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> One-click bulk PDF + email</td>
-                            </tr>
-                            <tr>
-                                <td class="fw-semibold">Record payments</td>
-                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> Update multiple sheets per payment</td>
-                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> POS entry auto-updates all records</td>
-                            </tr>
-                            <tr>
-                                <td class="fw-semibold">Running balance per homeowner</td>
-                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> Manual formulas, version conflicts</td>
-                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Real-time FIFO calculation</td>
-                            </tr>
-                            <tr>
-                                <td class="fw-semibold">Homeowner account inquiry</td>
-                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> Email/call officer, wait for response</td>
-                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Self-service portal 24/7</td>
-                            </tr>
-                            <tr>
-                                <td class="fw-semibold">Financial reports (P&amp;L, Balance Sheet)</td>
-                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> Hire an accountant or attempt in Excel</td>
-                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Auto-generated: P&amp;L, Balance Sheet, Cash Flow, Aging &amp; more</td>
-                            </tr>
-                            <tr>
-                                <td class="fw-semibold">Audit trail</td>
-                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> None — no record of who changed what</td>
-                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Every action logged with user & timestamp</td>
-                            </tr>
-                            <tr>
-                                <td class="fw-semibold">Data security</td>
-                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> Shared Google Sheets, anyone can edit</td>
-                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Role-based access, OTP, encryption</td>
-                            </tr>
-                            <tr>
-                                <td class="fw-semibold">Gate guard vehicle lookup</td>
-                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> Call the office or check paper list</td>
-                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Instant lookup with standing status</td>
-                            </tr>
-                            <tr>
-                                <td class="fw-semibold">Late payment penalties</td>
-                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> Manual calculation, inconsistently enforced</td>
-                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Auto-applied with grace period &amp; cap</td>
-                            </tr>
-                            <tr>
-                                <td class="fw-semibold">Follow-up on delinquent accounts</td>
-                                <td class="text-danger"><i class="bi bi-x-circle me-1"></i> Manually compose &amp; send each email</td>
-                                <td class="text-success"><i class="bi bi-check-circle me-1"></i> Automated email reminders with SOA PDF</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    </div>
-</section>
-
-<!-- ═══════════════ WHAT'S INCLUDED ═══════════════ -->
-<section>
-    <div class="container">
-        <div class="text-center mb-5">
-            <div class="section-label">Package Inclusions</div>
-            <h2 class="section-title">Everything Included in Every Plan</h2>
-        </div>
-        <div class="row g-4">
-            <div class="col-md-4">
-                <div class="d-flex gap-3 mb-4">
-                    <div class="flex-shrink-0"><i class="bi bi-cloud-check fs-3 text-primary"></i></div>
-                    <div>
-                        <h6 class="fw-bold">Cloud Hosting</h6>
-                        <p class="text-muted small mb-0">Hosted on a dedicated VPS with 99.9% uptime. No server to maintain on your end.</p>
-                    </div>
-                </div>
-            </div>
-            <div class="col-md-4">
-                <div class="d-flex gap-3 mb-4">
-                    <div class="flex-shrink-0"><i class="bi bi-shield-check fs-3 text-primary"></i></div>
-                    <div>
-                        <h6 class="fw-bold">SSL Certificate</h6>
-                        <p class="text-muted small mb-0">Free SSL (HTTPS) encryption. All data transmitted securely between users and the system.</p>
-                    </div>
-                </div>
-            </div>
-            <div class="col-md-4">
-                <div class="d-flex gap-3 mb-4">
-                    <div class="flex-shrink-0"><i class="bi bi-database-check fs-3 text-primary"></i></div>
-                    <div>
-                        <h6 class="fw-bold">Automated Backups</h6>
-                        <p class="text-muted small mb-0">Daily or weekly backups depending on plan. Your data is always recoverable.</p>
-                    </div>
-                </div>
-            </div>
-            <div class="col-md-4">
-                <div class="d-flex gap-3 mb-4">
-                    <div class="flex-shrink-0"><i class="bi bi-arrow-repeat fs-3 text-primary"></i></div>
-                    <div>
-                        <h6 class="fw-bold">Free Updates</h6>
-                        <p class="text-muted small mb-0">All system updates, bug fixes, and new features deployed automatically at no extra cost.</p>
-                    </div>
-                </div>
-            </div>
-            <div class="col-md-4">
-                <div class="d-flex gap-3 mb-4">
-                    <div class="flex-shrink-0"><i class="bi bi-headset fs-3 text-primary"></i></div>
-                    <div>
-                        <h6 class="fw-bold">Technical Support</h6>
-                        <p class="text-muted small mb-0">Email support included. Priority and phone support available on higher plans.</p>
-                    </div>
-                </div>
-            </div>
-            <div class="col-md-4">
-                <div class="d-flex gap-3 mb-4">
-                    <div class="flex-shrink-0"><i class="bi bi-mortarboard fs-3 text-primary"></i></div>
-                    <div>
-                        <h6 class="fw-bold">Guided Onboarding</h6>
-                        <p class="text-muted small mb-0">Explore the full system free for 30 days. Step-by-step guides are available for every module.</p>
-                    </div>
-                </div>
-            </div>
-            <div class="col-md-4">
-                <div class="d-flex gap-3 mb-4">
-                    <div class="flex-shrink-0"><i class="bi bi-phone fs-3 text-primary"></i></div>
-                    <div>
-                        <h6 class="fw-bold">Mobile Responsive</h6>
-                        <p class="text-muted small mb-0">Access from any device — desktop, tablet, or phone. No app installation needed.</p>
-                    </div>
-                </div>
-            </div>
-            <div class="col-md-4">
-                <div class="d-flex gap-3 mb-4">
-                    <div class="flex-shrink-0"><i class="bi bi-globe fs-3 text-primary"></i></div>
-                    <div>
-                        <h6 class="fw-bold">Custom Domain</h6>
-                        <p class="text-muted small mb-0">Professional URL: yourhoa.com (Professional plan and above).</p>
-                    </div>
-                </div>
-            </div>
-            <div class="col-md-4">
-                <div class="d-flex gap-3 mb-4">
-                    <div class="flex-shrink-0"><i class="bi bi-arrow-left-right fs-3 text-primary"></i></div>
-                    <div>
-                        <h6 class="fw-bold">Data Migration</h6>
-                        <p class="text-muted small mb-0">We'll migrate your existing data from spreadsheets or other systems into our platform.</p>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</section>
-
-<!-- ═══════════════ FINANCIAL COVERAGE ═══════════════ -->
-<section style="background: var(--bg-alt)">
-    <div class="container">
-        <div class="text-center mb-5">
-            <div class="section-label">Return on Investment</div>
-            <h2 class="section-title">The Math Makes Sense</h2>
-            <p class="section-subtitle mx-auto">For a 300-unit HOA, here's how the subscription pays for itself:</p>
-        </div>
-        <div class="row g-4 justify-content-center">
-            <div class="col-lg-5">
-                <div class="card border-0 shadow-sm p-4 rounded-4 h-100">
-                    <h5 class="fw-bold text-danger mb-3"><i class="bi bi-arrow-down-circle me-1"></i> Cost Without the System</h5>
-                    <ul class="list-unstyled">
-                        <li class="d-flex justify-content-between py-2 border-bottom">
-                            <span>Part-time bookkeeper (20 hrs/mo)</span>
-                            <strong>₱8,000</strong>
-                        </li>
-                        <li class="d-flex justify-content-between py-2 border-bottom">
-                            <span>Printing SOAs & notices</span>
-                            <strong>₱2,000</strong>
-                        </li>
-                        <li class="d-flex justify-content-between py-2 border-bottom">
-                            <span>Officer overtime for manual work</span>
-                            <strong>₱3,000</strong>
-                        </li>
-                        <li class="d-flex justify-content-between py-2 border-bottom">
-                            <span>Spreadsheet errors & revenue leakage</span>
-                            <strong>₱5,000+</strong>
-                        </li>
-                        <li class="d-flex justify-content-between py-2 fw-bold text-danger">
-                            <span>Total estimated monthly cost</span>
-                            <span>₱18,000+</span>
-                        </li>
-                    </ul>
-                </div>
-            </div>
-            <div class="col-lg-5">
-                <div class="card border-0 shadow-sm p-4 rounded-4 h-100" style="border-left: 4px solid var(--primary) !important">
-                    <h5 class="fw-bold text-success mb-3"><i class="bi bi-arrow-up-circle me-1"></i> Cost With Our System</h5>
-                    <ul class="list-unstyled">
-                        <li class="d-flex justify-content-between py-2 border-bottom">
-                            <span>Monthly subscription (Professional)</span>
-                            <strong>₱5,000</strong>
-                        </li>
-                        <li class="d-flex justify-content-between py-2 border-bottom">
-                            <span>Part-time bookkeeper</span>
-                            <strong class="text-decoration-line-through text-muted">₱8,000</strong>
-                        </li>
-                        <li class="d-flex justify-content-between py-2 border-bottom">
-                            <span>Printing (reduced 80%)</span>
-                            <strong>₱400</strong>
-                        </li>
-                        <li class="d-flex justify-content-between py-2 border-bottom">
-                            <span>Revenue leakage (eliminated)</span>
-                            <strong>₱0</strong>
-                        </li>
-                        <li class="d-flex justify-content-between py-2 fw-bold text-success">
-                            <span>Total monthly cost</span>
-                            <span>₱5,400</span>
-                        </li>
-                    </ul>
-                    <div class="text-center mt-3 p-2 rounded-3" style="background: var(--primary-light)">
-                        <strong class="text-primary fs-5">Save ₱12,600+/month</strong>
-                    </div>
                 </div>
             </div>
         </div>
@@ -1765,7 +1278,7 @@
                             <button class="accordion-button collapsed fw-bold rounded-3" type="button" data-bs-toggle="collapse" data-bs-target="#faq-3">What if we want to cancel?</button>
                         </h2>
                         <div id="faq-3" class="accordion-collapse collapse" data-bs-parent="#faq-accordion">
-                            <div class="accordion-body text-muted">You can cancel anytime with 30 days notice. We'll provide a full data export (CSV + database backup) so you never lose your data. No lock-in contracts, no hidden fees.</div>
+                            <div class="accordion-body text-muted">Cancel anytime from your dashboard. Your access continues until the end of the billing period. We provide a full data export (CSV + database backup) so you never lose your data. 30-day money-back guarantee on all plans.</div>
                         </div>
                     </div>
                     <div class="accordion-item border-0 mb-2 rounded-3 shadow-sm">
@@ -1773,7 +1286,7 @@
                             <button class="accordion-button collapsed fw-bold rounded-3" type="button" data-bs-toggle="collapse" data-bs-target="#faq-4">Is our data secure?</button>
                         </h2>
                         <div id="faq-4" class="accordion-collapse collapse" data-bs-parent="#faq-accordion">
-                            <div class="accordion-body text-muted">Absolutely. The system uses HTTPS encryption, role-based access control, two-factor authentication (OTP), account lockout protection, SQL injection prevention, XSS protection, and comprehensive audit logging. All data is stored on a dedicated server — never shared.</div>
+                            <div class="accordion-body text-muted">Yes. All data is encrypted in transit (SSL/TLS) and at rest. We use role-based access control, OTP verification, full audit logging, automated daily backups, and per-tenant database isolation so your HOA's data is never mixed with others.</div>
                         </div>
                     </div>
                     <div class="accordion-item border-0 mb-2 rounded-3 shadow-sm">
@@ -1781,7 +1294,7 @@
                             <button class="accordion-button collapsed fw-bold rounded-3" type="button" data-bs-toggle="collapse" data-bs-target="#faq-5">Can homeowners pay online?</button>
                         </h2>
                         <div id="faq-5" class="accordion-collapse collapse" data-bs-parent="#faq-accordion">
-                            <div class="accordion-body text-muted">Online payment integration (GCash, Maya, and bank transfer) is on the active roadmap for Professional plan subscribers. Currently, homeowners can upload payment proofs through the Homeowner Portal after making a bank transfer or over-the-counter payment, and cashiers confirm via the admin panel. Full payment gateway integration will allow instant, automated confirmation without manual review.</div>
+                            <div class="accordion-body text-muted">Online payment integration (GCash, Maya, and bank transfer) is on the active roadmap for all Community plan subscribers. Currently, homeowners can upload payment proofs through the Homeowner Portal after making a bank transfer or over-the-counter payment, and cashiers confirm via the admin panel. Full payment gateway integration will allow instant, automated confirmation without manual review.</div>
                         </div>
                     </div>
                     <div class="accordion-item border-0 mb-2 rounded-3 shadow-sm">
@@ -1797,291 +1310,9 @@
                             <button class="accordion-button collapsed fw-bold rounded-3" type="button" data-bs-toggle="collapse" data-bs-target="#faq-7">Can we customize the system for our HOA?</button>
                         </h2>
                         <div id="faq-7" class="accordion-collapse collapse" data-bs-parent="#faq-accordion">
-                            <div class="accordion-body text-muted">The system is highly configurable: dues rate, SOA schedule, letter templates, company branding, feature toggles, user roles, and more — all without code changes. For custom module development, we offer it on the Enterprise plan or as a separate engagement.</div>
+                            <div class="accordion-body text-muted">The system is highly configurable: dues rate, SOA schedule, letter templates, company branding, feature toggles, user roles, and more — all without code changes. Custom module development is offered as a separate engagement on top of your Community plan subscription.</div>
                         </div>
                     </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</section>
-
-<!-- ═══════════════ ROADMAP ═══════════════ -->
-<section id="roadmap" style="background: var(--bg-alt)">
-    <div class="container">
-        <div class="text-center mb-5">
-            <div class="section-label">Always Improving</div>
-            <h2 class="section-title">Recently Delivered &amp; What's Next</h2>
-            <p class="section-subtitle mx-auto">The system is actively developed with frequent releases. 43+ modules already live, with new features rolling out regularly — at no extra cost to all subscribers.</p>
-        </div>
-
-        <!-- Recently Delivered -->
-        <h5 class="fw-bold mb-3"><i class="bi bi-check-circle-fill text-success me-2"></i>Recently Delivered <span class="badge bg-success rounded-pill ms-1" style="font-size:0.7rem">Live</span></h5>
-        <div class="row g-3 mb-5">
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #22c55e">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#dcfce7;color:#15803d;width:40px;height:40px;font-size:1rem"><i class="bi bi-journal-bookmark"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Full Financial Accounting Suite</h6>
-                            <span class="badge bg-success" style="font-size:0.6rem">Apr 2026</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Double-entry bookkeeping with 32 pre-seeded HOA accounts, fund transfers, journal adjustments, auto-journal bridge (payments/expenses auto-create JEs), General Ledger, and Trial Balance.</p>
-                </div>
-            </div>
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #22c55e">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#fef3c7;color:#b45309;width:40px;height:40px;font-size:1rem"><i class="bi bi-graph-up-arrow"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">12 Financial Reports</h6>
-                            <span class="badge bg-success" style="font-size:0.6rem">Apr 2026</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">P&amp;L, Balance Sheet, Cash Flow Statement, AR Aging (30/60/90/120+), Daily &amp; Monthly Income/Expense, Budget Variance, Reconciliation, and Audit Report Builder — all period-selectable and exportable.</p>
-                </div>
-            </div>
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #22c55e">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#dcfce7;color:#15803d;width:40px;height:40px;font-size:1rem"><i class="bi bi-percent"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Automatic Late Penalties</h6>
-                            <span class="badge bg-success" style="font-size:0.6rem">Apr 2026</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Configurable penalty engine — percentage/fixed rates, grace periods, monthly cap, admin waiver, and distinct SOA line items. Runs automatically via daily cron.</p>
-                </div>
-            </div>
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #22c55e">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#dbeafe;color:#2563eb;width:40px;height:40px;font-size:1rem"><i class="bi bi-receipt"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Invoice &amp; Billing Engine</h6>
-                            <span class="badge bg-success" style="font-size:0.6rem">Mar 2026</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Full invoicing with line items, payment linking, partial payments, auto-generated monthly dues, products/services catalog, discount rules with approval workflow, and summary dashboard.</p>
-                </div>
-            </div>
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #22c55e">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#fff7ed;color:#ea580c;width:40px;height:40px;font-size:1rem"><i class="bi bi-chat-left-text"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Concerns &amp; Ticket System</h6>
-                            <span class="badge bg-success" style="font-size:0.6rem">Mar 2026</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Homeowners submit concerns via portal; officers track with ticket numbers, assignment, threaded comments, priority levels, and resolution workflow.</p>
-                </div>
-            </div>
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #22c55e">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#e0e7ff;color:#4f46e5;width:40px;height:40px;font-size:1rem"><i class="bi bi-envelope-at"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Automated Email Reminders</h6>
-                            <span class="badge bg-success" style="font-size:0.6rem">Feb 2026</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Delinquent homeowners auto-emailed with SOA PDF attachments. Configurable schedule, per-property dedup, bulk delivery, and delivery tracking.</p>
-                </div>
-            </div>
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #22c55e">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#f3e8ff;color:#9333ea;width:40px;height:40px;font-size:1rem"><i class="bi bi-people"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Renter Portal &amp; Tenant Tracking</h6>
-                            <span class="badge bg-success" style="font-size:0.6rem">Jan 2026</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Owners create renter logins via portal settings. Renters get filtered portal access. Full tenant registry with property linking, status management, and up to 5 renters per property.</p>
-                </div>
-            </div>
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #22c55e">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#fef3c7;color:#b45309;width:40px;height:40px;font-size:1rem"><i class="bi bi-wallet2"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Expense &amp; Budget Tracking</h6>
-                            <span class="badge bg-success" style="font-size:0.6rem">Jan 2026</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Full expense logging by category/vendor, receipt uploads, budget allocation, variance charts, and reconciliation reports for HOA treasury.</p>
-                </div>
-            </div>
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #22c55e">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#ecfdf5;color:#059669;width:40px;height:40px;font-size:1rem"><i class="bi bi-mortarboard"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Interactive Module Tutorials</h6>
-                            <span class="badge bg-success" style="font-size:0.6rem">Jan 2026</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">7 comprehensive HTML guides covering Accounting, Properties, Billing, Expenses, Concerns, Guard Portal, and HOA Portal — accessible in-app for self-service training.</p>
-                </div>
-            </div>
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #22c55e">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#dbeafe;color:#2563eb;width:40px;height:40px;font-size:1rem"><i class="bi bi-house-door"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Homeowner Self-Service Portal</h6>
-                            <span class="badge bg-success" style="font-size:0.6rem">Oct 2025</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Full portal with OTP login, SOA view, payment proof uploads, dues calculator, messaging, visitor pre-registration, facility bookings, and dark mode.</p>
-                </div>
-            </div>
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #22c55e">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#fee2e2;color:#dc2626;width:40px;height:40px;font-size:1rem"><i class="bi bi-shield-lock"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Guard Gate Portal</h6>
-                            <span class="badge bg-success" style="font-size:0.6rem">Dec 2025</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Instant vehicle &amp; plate lookup with standing status, visitor management, incident reporting, watchlist alerts, and shift handover notes.</p>
-                </div>
-            </div>
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #22c55e">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#f3e8ff;color:#9333ea;width:40px;height:40px;font-size:1rem"><i class="bi bi-tag"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Discounts &amp; Products Catalog</h6>
-                            <span class="badge bg-success" style="font-size:0.6rem">Nov 2025</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Early-pay and special discount rules, products/services catalog for billable items, and overdue auto-flagging with standing management.</p>
-                </div>
-            </div>
-        </div>
-
-        <!-- Coming Next -->
-        <h5 class="fw-bold mb-3"><i class="bi bi-lightning-fill text-warning me-2"></i>Coming Next</h5>
-        <div class="row g-3">
-            <!-- Online Payments -->
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #10b981">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#d1fae5;color:#059669;width:40px;height:40px;font-size:1rem"><i class="bi bi-credit-card"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Online Payment Gateway</h6>
-                            <span class="badge bg-warning text-dark" style="font-size:0.6rem">Coming Soon</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Pay dues directly via GCash, Maya, or bank transfer with automatic confirmation and OR generation. No more manual proof uploads.</p>
-                </div>
-            </div>
-            <!-- SMS -->
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #3b82f6">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#dbeafe;color:#2563eb;width:40px;height:40px;font-size:1rem"><i class="bi bi-chat-dots"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">SMS Notifications</h6>
-                            <span class="badge bg-warning text-dark" style="font-size:0.6rem">Coming Soon</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Reach homeowners who don't check email. Bulk SMS payment reminders, delinquency notices, and announcements to all mobile numbers.</p>
-                </div>
-            </div>
-            <!-- Advance Deposit Ledger -->
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #8b5cf6">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#ede9fe;color:#7c3aed;width:40px;height:40px;font-size:1rem"><i class="bi bi-piggy-bank"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Advance Deposit Ledger</h6>
-                            <span class="badge bg-warning text-dark" style="font-size:0.6rem">Coming Soon</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Track advance payments with a dedicated ledger. Auto-apply deposits to new monthly dues as they're generated — no manual crediting needed.</p>
-                </div>
-            </div>
-            <!-- QR Receipts -->
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #f59e0b">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#fef3c7;color:#d97706;width:40px;height:40px;font-size:1rem"><i class="bi bi-qr-code"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">QR Code Receipts &amp; Passes</h6>
-                            <span class="badge bg-info text-white" style="font-size:0.6rem">Planned</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Scannable QR codes in payment receipts and visitor passes. Guards scan to verify payment or validate pre-registration at the gate.</p>
-                </div>
-            </div>
-            <!-- Online Document Requests -->
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #ef4444">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#fee2e2;color:#dc2626;width:40px;height:40px;font-size:1rem"><i class="bi bi-file-earmark-check"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Online Document Requests</h6>
-                            <span class="badge bg-info text-white" style="font-size:0.6rem">Planned</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Request Certificates of Good Standing and clearances online. Officers approve and release digitally signed PDFs — no walk-in queues.</p>
-                </div>
-            </div>
-            <!-- PWA -->
-            <div class="col-lg-4 col-md-6">
-                <div class="feature-card" style="border-top: 3px solid #0ea5e9">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <div class="icon-wrap mb-0" style="background:#e0f2fe;color:#0284c7;width:40px;height:40px;font-size:1rem"><i class="bi bi-phone-vibrate"></i></div>
-                        <div>
-                            <h6 class="fw-bold mb-0" style="font-size:.9rem">Installable Mobile App (PWA)</h6>
-                            <span class="badge bg-info text-white" style="font-size:0.6rem">Planned</span>
-                        </div>
-                    </div>
-                    <p class="text-muted small mb-0">Install on any phone as a Progressive Web App — no app store required. App-like experience with offline support and push notifications.</p>
-                </div>
-            </div>
-        </div>
-
-        <!-- Current strengths callout -->
-        <div class="mt-5 p-4 rounded-4" style="background: var(--gradient-1); color: white;">
-            <div class="row align-items-center">
-                <div class="col-lg-8">
-                    <h5 class="fw-bold mb-1"><i class="bi bi-rocket-takeoff me-2"></i>Built on a Production-Ready Foundation</h5>
-                    <p class="mb-0 opacity-90 small">The system is already live and serving a real HOA with 43+ deployed modules on a cloud VPS with HTTPS, full double-entry accounting, 12 financial reports, automated billing &amp; penalties, email reminders, 3 user portals, and a full API. Every future feature ships as an update — your data stays intact, your URL stays the same, and your team never needs to migrate again.</p>
-                </div>
-                <div class="col-lg-4 text-lg-end mt-3 mt-lg-0">
-                    <div class="d-flex flex-wrap justify-content-lg-end gap-2">
-                        <span class="badge rounded-pill py-2 px-3" style="background:rgba(255,255,255,0.2);font-size:0.8rem"><i class="bi bi-check2 me-1"></i>43+ Modules Live</span>
-                        <span class="badge rounded-pill py-2 px-3" style="background:rgba(255,255,255,0.2);font-size:0.8rem"><i class="bi bi-check2 me-1"></i>3 Portals Deployed</span>
-                        <span class="badge rounded-pill py-2 px-3" style="background:rgba(255,255,255,0.2);font-size:0.8rem"><i class="bi bi-check2 me-1"></i>Zero migration risk</span>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</section>
-
-<!-- ═══════════════ CTA ═══════════════ -->
-<section class="cta-section" id="contact">
-    <div class="container">
-        <h2>Ready to Modernize Your HOA?</h2>
-        <p class="mb-4 opacity-75" style="max-width:600px;margin:0 auto">Schedule a free demo and see how the system can transform your HOA operations. No commitment required.</p>
-        <div class="d-flex justify-content-center gap-3 flex-wrap mb-5">
-            <a href="mailto:jefferylcastillo0115@gmail.com" class="btn btn-primary-custom btn-lg"><i class="bi bi-envelope me-1"></i> Email Us for a Demo</a>
-            <a href="tel:+639XXXXXXXXX" class="btn btn-outline-custom btn-lg"><i class="bi bi-telephone me-1"></i> Call Us</a>
-        </div>
-
-        <div class="row justify-content-center">
-            <div class="col-lg-6">
-                <div class="guarantee-badge" style="border-color: rgba(255,255,255,0.3); background: rgba(255,255,255,0.1)">
-                    <div class="fs-3 mb-2">🛡️</div>
-                    <h5 class="fw-bold text-white">30-Day Money-Back Guarantee</h5>
-                    <p class="text-white-50 small mb-0">Try the system risk-free. If it doesn't meet your expectations within the first 30 days, we'll refund your subscription — no questions asked.</p>
                 </div>
             </div>
         </div>
@@ -2089,280 +1320,73 @@
 </section>
 
 <!-- ═══════════════ FOOTER ═══════════════ -->
-<footer>
-    <div class="container">
-        <div class="row">
-            <div class="col-md-6 mb-3">
-                <h6 class="text-white fw-bold"><i class="bi bi-buildings me-1"></i> HOAMS</h6>
-                <p class="small">Enterprise-grade homeowners association management software built for Philippine HOAs. Automate billing, streamline operations, and improve collection rates.</p>
-            </div>
-            <div class="col-md-3 mb-3">
-                <h6 class="text-white fw-bold">Quick Links</h6>
-                <ul class="list-unstyled small">
-                    <li><a href="#features">Features</a></li>
-                    <li><a href="#pricing">Pricing</a></li>
-                    <li><a href="#comparison">Comparison</a></li>
-                    <li><a href="#contact">Contact</a></li>
+<footer class="marketing-footer" id="contact">
+    <div class="container footer-shell">
+        <div class="footer-grid">
+            <section class="footer-panel footer-brand-panel" aria-labelledby="footer-brand-title">
+                <a href="/" class="footer-brand" aria-label="HOA PH home">
+                    <span class="footer-brand-icon"><i class="bi bi-buildings"></i></span>
+                    <span>
+                        <span class="footer-brand-name" id="footer-brand-title">HOA PH</span>
+                        <span class="footer-brand-sub">HOA Management System</span>
+                    </span>
+                </a>
+                <p class="footer-tagline">The operating system for modern Philippine HOAs to bill faster, communicate clearly, and run every department from one platform.</p>
+                <nav class="footer-socials" aria-label="Social media links">
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on Facebook"><i class="bi bi-facebook"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on LinkedIn"><i class="bi bi-linkedin"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on X"><i class="bi bi-twitter-x"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on YouTube"><i class="bi bi-youtube"></i></a>
+                </nav>
+            </section>
+
+            <section class="footer-panel" aria-labelledby="footer-company-title">
+                <h2 class="footer-heading" id="footer-company-title">Company</h2>
+                <ul class="footer-links">
+                    <li><a href="/about.html">About Us</a></li>
+                    <li><a href="/mission.html">Mission &amp; Vision</a></li>
+                    <li><a href="/careers.html">Careers</a></li>
                 </ul>
-            </div>
-            <div class="col-md-3 mb-3">
-                <h6 class="text-white fw-bold">Contact</h6>
-                <ul class="list-unstyled small">
-                    <li><i class="bi bi-envelope me-1"></i> info@hoams.site</li>
-                    <li><i class="bi bi-globe me-1"></i> hoams.site</li>
+            </section>
+
+            <section class="footer-panel" aria-labelledby="footer-solutions-title">
+                <h2 class="footer-heading" id="footer-solutions-title">Solutions / Audience</h2>
+                <ul class="footer-links">
+                    <li><a href="/homeowners.html">For Homeowners</a></li>
+                    <li><a href="/boards.html">For HOA Boards</a></li>
+                    <li><a href="/developers.html">For Developers (API / Integrations)</a></li>
                 </ul>
-            </div>
+            </section>
+
+            <section class="footer-panel" aria-labelledby="footer-support-title">
+                <h2 class="footer-heading" id="footer-support-title">Support &amp; Contact</h2>
+                <ul class="footer-links">
+                    <li><a href="/#faq-accordion">Help Center / FAQ</a></li>
+                    <li><a href="/contact.html">Contact Us</a></li>
+                    <li><a href="/status.html">System Status</a></li>
+                </ul>
+                <div class="footer-meta">
+                    <a href="mailto:hoamsph@gmail.com">hoamsph@gmail.com</a>
+                    <span class="footer-status"><span class="footer-status-dot" aria-hidden="true"></span>All systems operational</span>
+                </div>
+            </section>
         </div>
-        <hr class="border-secondary mt-3 mb-3">
-        <p class="text-center small mb-0">&copy; 2026 HOAMS. All rights reserved.</p>
+
+        <hr class="footer-divider">
+
+        <div class="footer-bottom">
+            <p class="footer-bottom-copy">&copy; 2026 HOA PH. All rights reserved.</p>
+            <p class="footer-bottom-credit">Designed with <span class="footer-heart" aria-hidden="true">&#10084;&#65039;</span> by Jefferyl Castillo</p>
+            <nav class="footer-legal" aria-label="Legal links">
+                <a href="/privacy.html">Privacy Statement</a>
+                <a href="/terms.html">Terms of Service</a>
+                <a href="/cookies.html">Cookie Policy</a>
+            </nav>
+        </div>
     </div>
 </footer>
 
-</main><!-- /#marketing-content -->
-
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="js/saas_wizard.js?v=20260418"></script>
-<script src="js/saas_app.js?v=20260418"></script>
-<script>
-/* ── Plan Tab Switcher ── */
-function switchPlanTab(tab) {
-    document.querySelectorAll('.plan-content').forEach(el => el.style.display = 'none');
-    document.querySelectorAll('[data-plan-tab]').forEach(btn => {
-        btn.style.background = 'white';
-        btn.style.color = '#1e293b';
-    });
-    document.getElementById('plan-' + tab).style.display = 'block';
-    const active = document.querySelector('[data-plan-tab="' + tab + '"]');
-    active.style.background = tab === 'license' ? '#2563eb' : tab === 'pilot' ? '#22c55e' : '#065f46';
-    active.style.color = 'white';
-}
-
-// Init
-document.addEventListener('DOMContentLoaded', function() {
-    initMapAddonPreview(
-        [
-            '/MapLaBelle.svg',
-            'https://demo.hoaph.site/MapLaBelle.svg',
-            'https://nuvista-lipa-la-belle.hoaph.site/MapLaBelle.svg'
-        ],
-        [
-            '/php/public_map.php',
-            'https://demo.hoaph.site/php/public_map.php',
-            'https://nuvista-lipa-la-belle.hoaph.site/php/public_map.php'
-        ],
-        'map-addon-preview-canvas', {
-        total: 'map-preview-total',
-        good: 'map-preview-good',
-        delinquent: 'map-preview-delinquent',
-        terms: 'map-preview-terms',
-        vacant: 'map-preview-vacant',
-        concerns: 'map-preview-concerns'
-    }
-    );
-
-    initMapAddonPreview(
-        [
-            '/MapLaBelle.svg',
-            'https://demo.hoaph.site/MapLaBelle.svg',
-            'https://nuvista-lipa-la-belle.hoaph.site/MapLaBelle.svg'
-        ],
-        [
-            '/php/public_map.php',
-            'https://demo.hoaph.site/php/public_map.php',
-            'https://nuvista-lipa-la-belle.hoaph.site/php/public_map.php'
-        ],
-        'pilot-map-preview-canvas', {
-        total: 'pilot-map-total',
-        good: 'pilot-map-good',
-        delinquent: 'pilot-map-delinquent',
-        terms: 'pilot-map-terms',
-        vacant: 'pilot-map-vacant',
-        concerns: 'pilot-map-concerns'
-    }
-    );
-});
-
-function hashString(str) {
-    let h = 0;
-    for (let i = 0; i < str.length; i += 1) {
-        h = ((h << 5) - h) + str.charCodeAt(i);
-        h |= 0;
-    }
-    return Math.abs(h);
-}
-
-function initMapAddonPreview(svgUrl, dataUrl, mountId, statIds) {
-    const mount = document.getElementById(mountId);
-    if (!mount) return;
-
-    const svgUrls = Array.isArray(svgUrl) ? svgUrl : [svgUrl];
-    const dataUrls = Array.isArray(dataUrl) ? dataUrl : [dataUrl];
-
-    const buildFallbackSvgMarkup = () => {
-        const cols = 12;
-        const rows = 6;
-        const lotW = 62;
-        const lotH = 34;
-        const gap = 8;
-        const pad = 10;
-        const width = pad * 2 + (cols * lotW) + ((cols - 1) * gap);
-        const height = pad * 2 + (rows * lotH) + ((rows - 1) * gap);
-        const chunks = [];
-
-        for (let r = 0; r < rows; r += 1) {
-            for (let c = 0; c < cols; c += 1) {
-                const x = pad + (c * (lotW + gap));
-                const y = pad + (r * (lotH + gap));
-                const key = `b${r + 1}-l${c + 1}`;
-                chunks.push(
-                    `<g><rect x="${x}" y="${y}" width="${lotW}" height="${lotH}" rx="4" ry="4" fill="rgba(148,163,184,.35)" stroke="#111827" stroke-width="1.5"></rect><title>${key}</title></g>`
-                );
-            }
-        }
-
-        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}">${chunks.join('')}</svg>`;
-    };
-
-    const fetchFirstSvgText = (urls) => {
-        let i = 0;
-        const next = () => {
-            if (i >= urls.length) return Promise.resolve('');
-            const url = urls[i++];
-            return fetch(url)
-                .then(r => {
-                    if (!r.ok) throw new Error('SVG HTTP ' + r.status);
-                    return r.text();
-                })
-                .then(txt => {
-                    const parser = new DOMParser();
-                    const doc = parser.parseFromString(txt, 'image/svg+xml');
-                    const root = doc.documentElement;
-                    if (!root || root.nodeName === 'parsererror' || root.localName === 'parsererror') {
-                        throw new Error('Invalid SVG source');
-                    }
-                    return txt;
-                })
-                .catch(next);
-        };
-        return next();
-    };
-
-    const fetchFirstMapData = (urls) => {
-        let i = 0;
-        const next = () => {
-            if (i >= urls.length) return Promise.resolve({ status: 'error', lots: {} });
-            const url = urls[i++];
-            return fetch(url)
-                .then(r => {
-                    if (!r.ok) throw new Error('Map data HTTP ' + r.status);
-                    return r.json();
-                })
-                .then(j => (j && typeof j === 'object') ? j : { status: 'error', lots: {} })
-                .catch(next);
-        };
-        return next();
-    };
-
-    Promise.all([
-        fetchFirstSvgText(svgUrls),
-        fetchFirstMapData(dataUrls)
-    ])
-    .then(([svgText, mapData]) => {
-        const parser = new DOMParser();
-        let doc = parser.parseFromString(svgText, 'image/svg+xml');
-        let root = doc.documentElement;
-        if (!root || root.nodeName === 'parsererror' || root.localName === 'parsererror') {
-            doc = parser.parseFromString(buildFallbackSvgMarkup(), 'image/svg+xml');
-            root = doc.documentElement;
-        }
-
-        root.setAttribute('width', '100%');
-        root.setAttribute('height', '100%');
-        root.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-
-        const demoLots = (mapData.status === 'success') ? mapData.lots : {};
-        const lots = [];
-        root.querySelectorAll('title').forEach(t => {
-            const key = (t.textContent || '').trim().toLowerCase();
-            if (!/^b\d+-l.+$/i.test(key)) return;
-            const groupEl = t.parentElement;
-            if (!groupEl) return;
-            const shapeEls = groupEl.querySelectorAll('path, rect, polygon, polyline, ellipse, circle');
-            if (!shapeEls || shapeEls.length === 0) return;
-            lots.push({ key, shapeEls });
-        });
-
-        let good = 0, delinquent = 0, terms = 0, vacant = 0, concerns = 0;
-
-        lots.forEach(({ key, shapeEls }) => {
-            const data = demoLots[key];
-            let status;
-            if (data) {
-                status = data.status;
-                concerns += data.concerns > 0 ? 1 : 0;
-            } else {
-                // fallback: seed-based for lots not in DB
-                const seed = hashString(key);
-                const pick = seed % 10;
-                status = 'good';
-                if (pick <= 1) status = 'vacant';
-                else if (pick <= 4) status = 'delinquent';
-                else if (pick <= 6) status = 'on-terms';
-                if (status === 'delinquent') concerns += (seed % 3 === 0) ? 1 : 0;
-                if (status === 'on-terms') concerns += (seed % 7 === 0) ? 1 : 0;
-            }
-
-            let fill = 'rgba(148,163,184,.40)';
-            if (status === 'good') {
-                good += 1;
-                fill = 'rgba(34,197,94,.68)';
-            } else if (status === 'delinquent') {
-                delinquent += 1;
-                fill = 'rgba(239,68,68,.75)';
-            } else if (status === 'on-terms') {
-                terms += 1;
-                fill = 'rgba(245,158,11,.75)';
-            } else {
-                vacant += 1;
-                fill = 'rgba(148,163,184,.40)';
-            }
-
-            shapeEls.forEach(shape => {
-                shape.setAttribute('fill', fill);
-                shape.setAttribute('stroke', '#111827');
-                shape.setAttribute('stroke-width', '1.2');
-                shape.style.pointerEvents = 'none';
-            });
-        });
-
-        mount.innerHTML = '';
-        mount.appendChild(root);
-
-        const setText = (id, text) => { const n = document.getElementById(id); if (n) n.textContent = text; };
-        setText(statIds.total, lots.length + ' lots');
-        setText(statIds.good, 'Good: ' + good);
-        setText(statIds.delinquent, 'Delinquent: ' + delinquent);
-        setText(statIds.terms, 'On Terms: ' + terms);
-        setText(statIds.vacant, 'Vacant: ' + vacant);
-        setText(statIds.concerns, 'With Concerns: ' + concerns);
-    })
-    .catch(() => {
-        mount.innerHTML = buildFallbackSvgMarkup();
-        const root = mount.querySelector('svg');
-        if (root) {
-            root.setAttribute('width', '100%');
-            root.setAttribute('height', '100%');
-            root.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-        }
-        const setText = (id, text) => { const n = document.getElementById(id); if (n) n.textContent = text; };
-        setText(statIds.total, '72 lots');
-        setText(statIds.good, 'Good: 0');
-        setText(statIds.delinquent, 'Delinquent: 0');
-        setText(statIds.terms, 'On Terms: 0');
-        setText(statIds.vacant, 'Vacant: 72');
-        setText(statIds.concerns, 'With Concerns: 0');
-    });
-}
-</script>
-</body>
+<script src="/js/saas_wizard.js?v=20260426e"></script>
+<script src="/js/saas_app.js?v=20260424b"></script>
 </html>

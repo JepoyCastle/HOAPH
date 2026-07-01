@@ -63,6 +63,8 @@ function handle_save_settings(PDO $pdo, array $data, int $user_id, string $role,
         'mod_events_require_end_date', 'mod_events_max_rsvp_default',
         'mod_bookings_advance_days', 'mod_bookings_allow_same_day',
         'mod_bookings_auto_approve', 'mod_bookings_max_duration_hours',
+        'mod_bookings_min_advance_hours', 'mod_bookings_cancellation_hours',
+        'mod_bookings_quiet_hours_start', 'mod_bookings_quiet_hours_end',
         'mod_inventory_low_stock_threshold', 'mod_inventory_track_depreciation',
         'mod_expenses_require_receipt', 'mod_expenses_budget_warning_pct',
         'mod_maintenance_sla_urgent', 'mod_maintenance_sla_high',
@@ -70,6 +72,70 @@ function handle_save_settings(PDO $pdo, array $data, int $user_id, string $role,
         'mod_stickers_validity_months', 'mod_stickers_max_per_property',
         'mod_comms_auto_archive_days',
         'mod_reports_auto_generate', 'mod_reports_generate_day',
+        // Payments behavior
+        'mod_payments_default_method', 'mod_payments_require_reference',
+        'mod_payments_allow_backdate', 'mod_payments_max_backdate_days',
+        'mod_payments_or_prefix', 'mod_payments_or_pad_width',
+        // Event bus (H1) — feature flag for staged rollout
+        'mod_event_bus_enabled',
+        // Violations behavior
+        'mod_violations_require_photo', 'mod_violations_default_fine',
+        'mod_violations_auto_escalate_days', 'mod_violations_grace_period_days',
+        // Gate passes behavior
+        'mod_gatepass_validity_hours', 'mod_gatepass_require_homeowner_approval',
+        'mod_gatepass_max_per_day',
+        // PH-specific arrears / invoice schedule
+        'mod_arrears_grace_period_days', 'mod_arrears_late_fee_mode',
+        'mod_arrears_late_fee_pct', 'mod_arrears_late_fee_flat',
+        'mod_arrears_compounding', 'mod_invoices_due_day',
+        'mod_invoices_auto_generate_day',
+        'mod_billing_period_offset',
+        // PH-specific construction permits / bonds
+        'mod_permits_max_duration_days', 'mod_permits_require_neighbor_consent',
+        'mod_permits_working_hours_start', 'mod_permits_working_hours_end',
+        'mod_bonds_refund_after_days', 'mod_bonds_inspection_required',
+        // Portal / good-standing
+        'mod_portal_show_balance', 'mod_portal_allow_online_payment',
+        'mod_good_standing_max_arrears_months',
+        // Module enable/disable flags (post-wizard editing)
+        'module_properties_enabled', 'module_payments_enabled',
+        'module_payment_proofs_enabled', 'module_expenses_enabled',
+        'module_budget_enabled', 'module_refunds_enabled',
+        'module_bookings_enabled', 'module_violations_enabled',
+        'module_concerns_enabled', 'module_construction_permits_enabled',
+        'module_invoices_enabled', 'module_chart_of_accounts_enabled',
+        'module_journal_entries_enabled', 'module_fund_transfers_enabled',
+        'module_transaction_history_enabled', 'module_financial_reports_enabled',
+        'module_announcements_enabled', 'module_communications_enabled',
+        'module_events_enabled', 'module_stickers_enabled',
+        'module_maintenance_enabled', 'module_rentals_enabled',
+        'module_inventory_enabled', 'module_property_transfer_enabled',
+        'module_neighborhood_map_enabled', 'module_owners_enabled',
+        'module_tenants_enabled', 'module_facilities_enabled',
+        'module_gate_passes_enabled', 'module_dhsud_reports_enabled',
+        'module_products_services_enabled', 'module_discount_rules_enabled',
+        'module_dues_matrix_enabled', 'module_bonds_enabled',
+        'module_fines_enabled', 'module_letter_templates_enabled',
+        'module_portal_users_enabled', 'module_guard_accounts_enabled',
+        // ---- Display & Regional preferences (UI-only persistence) ----
+        'default_theme', 'default_page_size', 'sidebar_collapse_default',
+        'currency_symbol', 'decimal_places', 'date_format', 'week_start_day',
+        'business_hours_start', 'business_hours_end',
+        // ---- Security & Access policy ----
+        'password_min_length', 'password_expiry_days', 'password_require_complexity',
+        'require_2fa_admins', 'audit_log_retention_days',
+        'max_login_attempts', 'lockout_duration_minutes',
+        // ---- Notification preferences ----
+        'notify_payment_received', 'notify_new_homeowner', 'notify_construction_permit',
+        'notify_gate_pass', 'admin_notification_emails', 'quiet_hours_start', 'quiet_hours_end',
+        // ---- Setup Wizard v2 (#98) — structured address, fiscal year, timezone ----
+        'hoa_address_street', 'hoa_address_barangay', 'hoa_address_city',
+        'hoa_address_province', 'hoa_address_zip',
+        'hoa_fiscal_year_start_month', 'hoa_timezone',
+        'dues_due_day_offset', 'penalty_effective_date',
+        'smtp_from_name', 'smtp_reply_to', 'reminder_language',
+        'dpa_consent_accepted_at', 'dpa_consent_accepted_by',
+        'terms_accepted_at', 'terms_accepted_by', 'terms_version',
     ];
 
     $checkboxKeys = ['enable_membership_fee', 'reset_membership_on_owner_change', 'payment_terms_good_standing'];
@@ -144,11 +210,7 @@ function handle_save_module_config(PDO $pdo, array $data, int $user_id, string $
     $coreModules = [
         'module_dashboard_enabled', 'module_properties_enabled', 'module_owners_enabled',
         'module_payments_enabled', 'module_products_services_enabled', 'module_dues_matrix_enabled',
-        'module_weekly_reports_enabled', 'module_delinquency_history_enabled',
-        'module_guard_accounts_enabled', 'module_portal_users_enabled',
-        'module_letter_templates_enabled', 'module_module_management_enabled',
-        'module_backup_export_enabled', 'module_portal_editor_enabled',
-        'module_feature_roadmap_enabled',
+        'module_module_management_enabled',
     ];
 
     $updated = 0;
@@ -666,7 +728,7 @@ function handle_save_billing_settings(PDO $pdo, array $data, int $user_id, strin
     if (!in_array($role, ['admin', 'superadmin']) && !$granted) {
         return ['status' => 'error', 'message' => 'Permission denied.'];
     }
-    $allowed = ['overdue_reminder_day','overdue_reminder_enabled','cron_billing_enabled','penalty_enabled','penalty_type','penalty_rate','penalty_grace_days','penalty_cap_pct','recurring_invoices_enabled','recurring_invoice_day','recurring_invoice_status'];
+    $allowed = ['overdue_reminder_day','overdue_reminder_enabled','cron_billing_enabled','penalty_enabled','penalty_type','penalty_rate','penalty_grace_days','penalty_cap_pct','recurring_invoices_enabled','recurring_invoice_day','recurring_invoice_status','payment_term_reminder_days'];
     $saved = 0;
     foreach ($allowed as $key) {
         if (!array_key_exists($key, $data)) { continue; }
@@ -688,7 +750,11 @@ function handle_auto_check_arrears(PDO $pdo, array $data, int $user_id, string $
     if ($mode === 'manual') {
         return ['status' => 'success', 'message' => 'Skipped: manual mode is active.', 'generated' => 0];
     }
-    $result = auto_generate_arrears_if_needed($pdo, $user_id);
+    try {
+        $result = auto_generate_arrears_if_needed($pdo, $user_id);
+    } catch (\RuntimeException $e) {
+        return ['status' => 'success', 'message' => 'Skipped: ' . $e->getMessage(), 'generated' => 0];
+    }
     return ['status' => 'success', 'message' => 'Arrears check complete.', 'generated' => $result['generated'] ?? 0];
 }
 

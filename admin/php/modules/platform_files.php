@@ -9,7 +9,7 @@ declare(strict_types=1);
 /** Whitelisted base paths for browsing. */
 define('PLATFORM_BROWSE_PATHS', [
     '/var/www/hoaph/',
-    '/var/www/hoaph-demo/',
+    '/var/www/hoaph-app/',
     '/var/www/hoaph-data/',
     '/etc/hoaph-saas/',
     '/opt/hoaph-saas/',

@@ -56,6 +56,31 @@ function handle_save_user(PDO $pdo, array $data, int $user_id, string $role, boo
         }
     }
 
+    // ── Privilege guard (C2) ────────────────────────────────────────────────
+    // Only superadmins may assign the superadmin role, modify an existing
+    // superadmin account, or grant custom permissions. Without this, any caller
+    // that passes the users_edit gate (e.g. an 'admin') could escalate an
+    // account — including their own — to superadmin or arbitrary permissions.
+    $requestedRole = $data['role'] ?? 'staff';
+    if ($role !== 'superadmin') {
+        if ($requestedRole === 'superadmin') {
+            http_response_code(403);
+            return ['status' => 'error', 'message' => 'Only a superadmin can assign the superadmin role.'];
+        }
+        if ($id) {
+            $cur = $pdo->prepare("SELECT role FROM users WHERE id = ?");
+            $cur->execute([(int)$id]);
+            if ($cur->fetchColumn() === 'superadmin') {
+                http_response_code(403);
+                return ['status' => 'error', 'message' => 'Only a superadmin can modify a superadmin account.'];
+            }
+        }
+        if (!empty($data['custom_permissions'])) {
+            http_response_code(403);
+            return ['status' => 'error', 'message' => 'Only a superadmin can assign custom permissions.'];
+        }
+    }
+
     $customPerms = isset($data['custom_permissions']) ? json_encode($data['custom_permissions']) : null;
 
     $params = [

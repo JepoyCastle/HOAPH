@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Product Roadmap — HOA PH</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #065f46;
+            --primary-light: #d1fae5;
+            --primary-dark: #022c22;
+            --accent: #b45309;
+            --accent-light: #fef3c7;
+            --text: #1e293b;
+            --text-muted: #64748b;
+            --bg: #ffffff;
+            --bg-alt: #f8fafc;
+            --border: #e2e8f0;
+            --gradient-1: linear-gradient(135deg, #064e3b 0%, #065f46 50%, #059669 100%);
+            --gradient-2: linear-gradient(135deg, #022c22 0%, #064e3b 100%);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            color: var(--text);
+            line-height: 1.7;
+            background: var(--bg);
+        }
+
+        /* ── Top Nav ───────────────────────── */
+        .top-nav {
+            background: rgba(255,255,255,0.95);
+            backdrop-filter: blur(12px);
+            border-bottom: 1px solid var(--border);
+            padding: 0.75rem 0;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+        .top-nav a:not(.btn) {
+            color: var(--text-muted);
+            text-decoration: none;
+            font-size: 0.85rem;
+            font-weight: 600;
+            padding: 0.4rem 1rem;
+            border-radius: 8px;
+            transition: all 0.2s;
+        }
+        .top-nav a:not(.btn):hover {
+            color: var(--primary);
+            background: var(--primary-light);
+        }
+        .top-nav .nav-auth-btns {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        /* ── Hero Banner ───────────────────── */
+        .roadmap-hero {
+            background: var(--gradient-1);
+            color: white;
+            padding: 4rem 0 3rem;
+            position: relative;
+            overflow: hidden;
+        }
+        .roadmap-hero::before {
+            content: '';
+            position: absolute;
+            top: -40%;
+            right: -15%;
+            width: 500px;
+            height: 500px;
+            background: rgba(255,255,255,0.04);
+            border-radius: 50%;
+        }
+        .roadmap-hero h1 {
+            font-size: 2.6rem;
+            font-weight: 800;
+            letter-spacing: -0.5px;
+        }
+        .roadmap-hero .lead {
+            font-size: 1.1rem;
+            opacity: 0.9;
+            max-width: 680px;
+        }
+
+        /* ── Stat Pills ────────────────────── */
+        .stat-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            margin-top: 1.5rem;
+        }
+        .stat-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.5rem 1.1rem;
+            border-radius: 999px;
+            background: rgba(255,255,255,0.12);
+            border: 1px solid rgba(255,255,255,0.2);
+            font-size: 0.85rem;
+            font-weight: 600;
+            backdrop-filter: blur(6px);
+        }
+        .stat-pill strong {
+            font-size: 1.25rem;
+            font-weight: 800;
+        }
+
+        /* ── Filter Bar ────────────────────── */
+        .filter-bar {
+            background: var(--bg-alt);
+            border-bottom: 1px solid var(--border);
+            padding: 1rem 0;
+            position: sticky;
+            top: 49px;
+            z-index: 90;
+        }
+        .filter-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            padding: 0.4rem 1rem;
+            border-radius: 999px;
+            border: 1.5px solid var(--border);
+            background: white;
+            font-size: 0.8rem;
+            font-weight: 700;
+            color: var(--text-muted);
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .filter-btn:hover { border-color: var(--primary); color: var(--primary); }
+        .filter-btn.active { background: var(--primary); color: white; border-color: var(--primary); }
+        .filter-btn .count {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            font-size: 0.7rem;
+            font-weight: 800;
+            background: rgba(0,0,0,0.08);
+        }
+        .filter-btn.active .count { background: rgba(255,255,255,0.25); }
+
+        .search-box {
+            position: relative;
+        }
+        .search-box input {
+            padding: 0.4rem 0.75rem 0.4rem 2rem;
+            border-radius: 999px;
+            border: 1.5px solid var(--border);
+            font-size: 0.8rem;
+            width: 220px;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+        .search-box input:focus { border-color: var(--primary); }
+        .search-box i {
+            position: absolute;
+            left: 0.7rem;
+            top: 50%;
+            transform: translateY(-50%);
+            font-size: 0.8rem;
+            color: var(--text-muted);
+        }
+
+        /* ── Category Sections ─────────────── */
+        .cat-section { padding: 3rem 0 1rem; }
+
+        .cat-header {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            margin-bottom: 1.75rem;
+            padding-bottom: 1rem;
+            border-bottom: 2px solid var(--border);
+        }
+        .cat-icon {
+            width: 52px;
+            height: 52px;
+            border-radius: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.4rem;
+            flex-shrink: 0;
+        }
+        .cat-header h2 {
+            font-size: 1.5rem;
+            font-weight: 800;
+            margin: 0;
+        }
+        .cat-header .cat-stats {
+            margin-left: auto;
+            display: flex;
+            gap: 0.5rem;
+        }
+        .cat-stat-chip {
+            padding: 0.3rem 0.75rem;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .cat-stat-chip.done { background: #dcfce7; color: #166534; }
+        .cat-stat-chip.partial { background: #fef3c7; color: #92400e; }
+        .cat-stat-chip.todo { background: #e0f2fe; color: #075985; }
+
+        /* ── Feature Cards ─────────────────── */
+        .feature-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(370px, 1fr));
+            gap: 1rem;
+        }
+
+        .feat-card {
+            background: white;
+            border-radius: 16px;
+            border: 1px solid var(--border);
+            overflow: hidden;
+            transition: all 0.25s ease;
+            position: relative;
+        }
+        .feat-card:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 12px 32px rgba(0,0,0,0.07);
+            border-color: rgba(6,95,70,0.3);
+        }
+        .feat-card.status-done { border-left: 4px solid #16a34a; }
+        .feat-card.status-partial { border-left: 4px solid #d97706; }
+        .feat-card.status-todo { border-left: 4px solid #2563eb; }
+
+        .feat-card-top {
+            padding: 1.25rem 1.25rem 0.75rem;
+        }
+        .feat-card-top .feat-meta {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            margin-bottom: 0.6rem;
+            flex-wrap: wrap;
+        }
+        .feat-id {
+            font-size: 0.7rem;
+            font-weight: 800;
+            color: var(--text-muted);
+            letter-spacing: 0.5px;
+        }
+        .feat-status {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.3rem;
+            padding: 0.2rem 0.6rem;
+            border-radius: 999px;
+            font-size: 0.68rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .feat-status.done { background: #dcfce7; color: #166534; }
+        .feat-status.partial { background: #fef3c7; color: #92400e; }
+        .feat-status.todo { background: #e0f2fe; color: #075985; }
+
+        .feat-effort {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.25rem;
+            padding: 0.15rem 0.5rem;
+            border-radius: 999px;
+            font-size: 0.65rem;
+            font-weight: 700;
+            border: 1px solid var(--border);
+            background: var(--bg-alt);
+            color: var(--text-muted);
+        }
+
+        .feat-card-top h3 {
+            font-size: 1.05rem;
+            font-weight: 700;
+            margin-bottom: 0.35rem;
+            line-height: 1.35;
+        }
+        .feat-card-top p {
+            font-size: 0.88rem;
+            color: var(--text-muted);
+            margin: 0;
+            line-height: 1.55;
+        }
+
+        /* ── Expandable Section ────────────── */
+        .feat-expand {
+            max-height: 0;
+            overflow: hidden;
+            transition: max-height 0.35s ease;
+        }
+        .feat-card.expanded .feat-expand {
+            max-height: 2000px;
+        }
+        .feat-expand-inner {
+            padding: 0 1.25rem 1.25rem;
+            border-top: 1px solid #f1f5f9;
+            margin-top: 0.5rem;
+            padding-top: 1rem;
+        }
+        .feat-expand-inner h6 {
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--primary);
+            margin-bottom: 0.5rem;
+            margin-top: 1rem;
+        }
+        .feat-expand-inner h6:first-child { margin-top: 0; }
+
+        .cap-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.35rem;
+        }
+        .cap-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.3rem;
+            padding: 0.25rem 0.6rem;
+            border-radius: 8px;
+            font-size: 0.78rem;
+            background: var(--bg-alt);
+            border: 1px solid var(--border);
+            color: var(--text);
+        }
+        .cap-chip::before {
+            content: '✓';
+            color: var(--primary);
+            font-weight: 700;
+            font-size: 0.7rem;
+        }
+
+        .dep-tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.3rem;
+            padding: 0.25rem 0.65rem;
+            border-radius: 8px;
+            font-size: 0.78rem;
+            background: #fef2f2;
+            border: 1px solid #fecaca;
+            color: #991b1b;
+        }
+
+        .nice-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.3rem;
+            padding: 0.25rem 0.6rem;
+            border-radius: 8px;
+            font-size: 0.78rem;
+            background: #f0f9ff;
+            border: 1px solid #bae6fd;
+            color: #0c4a6e;
+        }
+        .nice-chip::before {
+            content: '◇';
+            font-size: 0.65rem;
+        }
+
+        .impacted-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.3rem;
+            padding: 0.2rem 0.55rem;
+            border-radius: 8px;
+            font-size: 0.75rem;
+            background: #f5f3ff;
+            border: 1px solid #ddd6fe;
+            color: #5b21b6;
+        }
+
+        /* ── Toggle Button ─────────────────── */
+        .feat-toggle {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.35rem;
+            padding: 0.5rem 1.25rem;
+            border-top: 1px solid #f1f5f9;
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--text-muted);
+            cursor: pointer;
+            transition: all 0.2s;
+            background: transparent;
+            border-left: none;
+            border-right: none;
+            border-bottom: none;
+            width: 100%;
+        }
+        .feat-toggle:hover { color: var(--primary); background: #f0fdf4; }
+        .feat-toggle i { transition: transform 0.25s; }
+        .feat-card.expanded .feat-toggle i { transform: rotate(180deg); }
+
+        /* ── Progress Bar ──────────────────── */
+        .progress-ring {
+            position: relative;
+            width: 120px;
+            height: 120px;
+        }
+        .progress-ring svg { transform: rotate(-90deg); }
+        .progress-ring circle {
+            fill: none;
+            stroke-width: 8;
+            stroke-linecap: round;
+        }
+        .progress-ring .bg { stroke: rgba(255,255,255,0.15); }
+        .progress-ring .fill { stroke: #34d399; transition: stroke-dashoffset 1s ease; }
+        .progress-ring .text {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        .progress-ring .text strong {
+            font-size: 1.6rem;
+            font-weight: 800;
+        }
+        .progress-ring .text span {
+            font-size: 0.7rem;
+            opacity: 0.8;
+        }
+
+        /* ── Footer ────────────────────────── */
+        footer {
+            background: #0f172a;
+            color: #94a3b8;
+            padding: 2.5rem 0 1.5rem;
+        }
+        footer a { color: #cbd5e1; text-decoration: none; }
+        footer a:hover { color: white; }
+
+        /* ── Responsive ────────────────────── */
+        @media (max-width: 768px) {
+            .roadmap-hero h1 { font-size: 1.8rem; }
+            .roadmap-hero { padding: 3rem 0 2rem; }
+            .feature-grid { grid-template-columns: 1fr; }
+            .cat-header { flex-direction: column; align-items: flex-start; }
+            .cat-header .cat-stats { margin-left: 0; }
+            .stat-row { gap: 0.5rem; }
+            .stat-pill { font-size: 0.78rem; padding: 0.4rem 0.8rem; }
+            .stat-pill strong { font-size: 1rem; }
+        }
+
+        @media print {
+            .top-nav, .filter-bar, .feat-toggle { display: none; }
+            .feat-expand { max-height: none !important; }
+            .feat-card { break-inside: avoid; border-left-width: 3px !important; }
+        }
+    </style>
+    <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
+</head>
+<body>
+
+<!-- ── Nav ── -->
+<nav class="top-nav" aria-label="Main navigation">
+    <div class="container d-flex justify-content-between align-items-center">
+        <a href="/" class="text-dark fw-bold text-decoration-none"><i class="bi bi-buildings me-1"></i> HOA PH</a>
+        <div class="d-flex align-items-center gap-2">
+            <div class="d-none d-md-flex gap-1 me-2">
+                <a href="/#features">Features</a>
+                <a href="/#automation">Automation</a>
+                <a href="/#portals">Portals</a>
+                <a href="/pricing.html">Pricing</a>
+                <a href="/roadmap.html">Roadmap</a>
+                <a href="/contact.html">Contact</a>
+            </div>
+            <div class="nav-auth-btns">
+                <a href="/#login" class="btn btn-sm btn-outline-secondary">Log In</a>
+                <a href="/#register" class="btn btn-sm btn-primary">Get Started</a>
+            </div>
+        </div>
+    </div>
+</nav>
+
+<!-- ── Hero ── -->
+<section class="roadmap-hero">
+    <div class="container">
+        <div class="row align-items-center">
+            <div class="col-lg-8">
+                <div class="d-inline-block px-3 py-1 mb-3 rounded-pill" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.2);font-size:0.8rem;font-weight:600">
+                    <i class="bi bi-map me-1"></i> Full Product Roadmap
+                </div>
+                <h1>Every Feature.<br>Every Status. One Page.</h1>
+                <p class="lead mb-0">The complete inventory of capabilities in the HOA PH platform — what's already live, what's being refined, and what's coming next. Updated April 2026.</p>
+                <div class="stat-row" id="hero-stats"></div>
+            </div>
+            <div class="col-lg-4 d-none d-lg-flex justify-content-center">
+                <div class="progress-ring" id="progress-ring">
+                    <svg width="120" height="120">
+                        <circle class="bg" cx="60" cy="60" r="52"></circle>
+                        <circle class="fill" cx="60" cy="60" r="52" stroke-dasharray="326.73" stroke-dashoffset="326.73"></circle>
+                    </svg>
+                    <div class="text">
+                        <strong id="ring-pct">0%</strong>
+                        <span>completed</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ── Filter Bar ── -->
+<div class="filter-bar">
+    <div class="container">
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <div class="d-flex gap-2 flex-wrap" id="status-filters">
+                <button class="filter-btn active" data-filter="all">All <span class="count" id="count-all">0</span></button>
+                <button class="filter-btn" data-filter="done"><i class="bi bi-check-circle-fill text-success"></i> Completed <span class="count" id="count-done">0</span></button>
+                <button class="filter-btn" data-filter="partial"><i class="bi bi-hourglass-split text-warning"></i> In Progress <span class="count" id="count-partial">0</span></button>
+                <button class="filter-btn" data-filter="todo"><i class="bi bi-circle text-primary"></i> Planned <span class="count" id="count-todo">0</span></button>
+            </div>
+            <div class="ms-auto search-box">
+                <i class="bi bi-search"></i>
+                <input type="text" id="search-input" placeholder="Search features...">
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ── Feature Content ── -->
+<div class="container" id="roadmap-content"></div>
+
+<!-- ── Back to top ── -->
+<div class="text-center py-4">
+    <a href="#" class="btn btn-sm btn-outline-secondary rounded-pill px-4" onclick="window.scrollTo({top:0,behavior:'smooth'});return false"><i class="bi bi-arrow-up me-1"></i> Back to top</a>
+</div>
+
+<!-- ── Footer ── -->
+<footer class="marketing-footer" id="contact">
+    <div class="container footer-shell">
+        <div class="footer-grid">
+            <section class="footer-panel footer-brand-panel" aria-labelledby="footer-brand-title">
+                <a href="/" class="footer-brand" aria-label="HOA PH home">
+                    <span class="footer-brand-icon"><i class="bi bi-buildings"></i></span>
+                    <span>
+                        <span class="footer-brand-name" id="footer-brand-title">HOA PH</span>
+                        <span class="footer-brand-sub">HOA Management System</span>
+                    </span>
+                </a>
+                <p class="footer-tagline">The operating system for modern Philippine HOAs to bill faster, communicate clearly, and run every department from one platform.</p>
+                <nav class="footer-socials" aria-label="Social media links">
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on Facebook"><i class="bi bi-facebook"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on LinkedIn"><i class="bi bi-linkedin"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on X"><i class="bi bi-twitter-x"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on YouTube"><i class="bi bi-youtube"></i></a>
+                </nav>
+            </section>
+
+            <section class="footer-panel" aria-labelledby="footer-company-title">
+                <h2 class="footer-heading" id="footer-company-title">Company</h2>
+                <ul class="footer-links">
+                    <li><a href="/about.html">About Us</a></li>
+                    <li><a href="/mission.html">Mission &amp; Vision</a></li>
+                    <li><a href="/careers.html">Careers</a></li>
+                </ul>
+            </section>
+
+            <section class="footer-panel" aria-labelledby="footer-solutions-title">
+                <h2 class="footer-heading" id="footer-solutions-title">Solutions / Audience</h2>
+                <ul class="footer-links">
+                    <li><a href="/homeowners.html">For Homeowners</a></li>
+                    <li><a href="/boards.html">For HOA Boards</a></li>
+                    <li><a href="/developers.html">For Developers (API / Integrations)</a></li>
+                </ul>
+            </section>
+
+            <section class="footer-panel" aria-labelledby="footer-support-title">
+                <h2 class="footer-heading" id="footer-support-title">Support &amp; Contact</h2>
+                <ul class="footer-links">
+                    <li><a href="/#faq-accordion">Help Center / FAQ</a></li>
+                    <li><a href="/contact.html">Contact Us</a></li>
+                    <li><a href="/status.html">System Status</a></li>
+                </ul>
+                <div class="footer-meta">
+                    <a href="mailto:hoamsph@gmail.com">hoamsph@gmail.com</a>
+                    <span class="footer-status"><span class="footer-status-dot" aria-hidden="true"></span>All systems operational</span>
+                </div>
+            </section>
+        </div>
+
+        <hr class="footer-divider">
+
+        <div class="footer-bottom">
+            <p class="footer-bottom-copy">&copy; 2026 HOA PH. All rights reserved.</p>
+            <p class="footer-bottom-credit">Designed with <span class="footer-heart" aria-hidden="true">&#10084;&#65039;</span> by Jefferyl Castillo</p>
+            <nav class="footer-legal" aria-label="Legal links">
+                <a href="/privacy.html">Privacy Statement</a>
+                <a href="/terms.html">Terms of Service</a>
+                <a href="/cookies.html">Cookie Policy</a>
+            </nav>
+        </div>
+    </div>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+/* ═══════════════════════════════════════════════════════════════════════
+   ROADMAP DATA — single source of truth (mirrors admin_tools.js)
+   ═══════════════════════════════════════════════════════════════════════ */
+const FEATURES = [
+    // ── Property & Resident Management ──
+    { id: 1, cat: 'Property & Resident Management', icon: 'houses', status: 'done', effort: '-', name: 'Properties (Block/Lot, Types, Area)', desc: 'Full CRUD for property records with block, lot, house model, lot area, consolidated lot linking, and advanced filtering.', capabilities: ['Add/edit/delete property records','Block & lot number tracking','House model & lot area (sqm)','Consolidated lot linking','Standing auto-calculation','Advanced filters','Bulk update & CSV export','Column visibility toggle'], impactedModules: [], niceToHave: ['Lot map visualization','QR code per property'], dep: '' },
+    { id: 2, cat: 'Property & Resident Management', icon: 'people-fill', status: 'done', effort: '-', name: 'Homeowners (Contacts, Payment Status)', desc: 'Owner management with contact info, linked/unlinked status, and relationship to properties.', capabilities: ['Full CRUD for owner records','Link/unlink owners to properties','Contact info (email, phone)','Bulk edit & delete','CSV export','AI insights panel'], impactedModules: [], dep: '' },
+    { id: 3, cat: 'Property & Resident Management', icon: 'person-vcard', status: 'done', effort: '-', name: 'Renters / Tenant Tracking', desc: 'Track tenants occupying properties including contact info, lease period, and relationship to owner.', capabilities: ['Add/edit/delete tenant records per property','Tenant name, contact, lease dates','Property details tabs','Sortable & filterable tenant list'], impactedModules: [], dep: '' },
+    { id: 4, cat: 'Property & Resident Management', icon: 'car-front', status: 'done', effort: '-', name: 'Vehicle / Car Sticker Registry', desc: 'Register vehicles to properties with sticker numbers, plate numbers, and vehicle details for gate security.', capabilities: ['Full CRUD for stickers','Link to property','Sticker & plate number','Vehicle type, color, model','Guard lookup integration','Portal visibility'], impactedModules: [], dep: '' },
+    { id: 5, cat: 'Property & Resident Management', icon: 'arrow-left-right', status: 'done', effort: '-', name: 'Property Transfer (Ownership Change)', desc: 'Transfer ownership of a property from one owner to another, maintaining full transfer history.', capabilities: ['Transfer property to new owner','Auto-link new owner, unlink old','Full transfer history log','Delete/reverse transfer'], impactedModules: [], dep: '' },
+    { id: 6, cat: 'Property & Resident Management', icon: 'phone', status: 'done', effort: '-', name: 'HOA Homeowner Portal', desc: 'Self-service web portal for homeowners to view their account, submit payments, message admin, manage visitors, and more.', capabilities: ['Registration with email OTP','Login with 2FA + remember-me','Password/username recovery','Dashboard with property overview','SOA view & email request','Payment proof upload','Dues calculator','Announcements feed','Two-way admin messaging','Violation viewer','Car sticker viewer','Events & RSVP','Community stats','Visitor pre-registration','Facility booking requests','Document library','Profile settings','Dark mode support'], impactedModules: [], dep: '' },
+
+    // ── Billing & Invoicing ──
+    { id: 7, cat: 'Billing & Invoicing', icon: 'calendar-check', status: 'done', effort: '-', name: 'Monthly Dues Auto-Generator', desc: 'Automated billing engine that generates monthly dues arrears on a configurable cutoff day via cron job, plus recurring invoice auto-generation.', capabilities: ['Daily cron job at 8 AM','Auto-generates arrears on cutoff day','Rate = pesos_per_sqm × lot_area','Skips consolidated secondary lots','Skips already-generated months','Recurring invoice auto-generation','Configurable generation day','Idempotent — safe to run multiple times'], impactedModules: [], dep: '' },
+    { id: 8, cat: 'Billing & Invoicing', icon: 'receipt', status: 'done', effort: 'Large', name: 'Invoice Management System', desc: 'Formal invoice generation with line items, tax computation, discounts, due dates, and status tracking.', capabilities: ['Create invoices with line items','Auto-populate from arrears + fines','Tax computation','Discount application','Invoice numbering','Status tracking: Draft → Sent → Paid → Void','PDF generation per invoice','Email invoice to homeowner','Batch invoice generation'], impactedModules: ['Payments','Arrears','Property Details','SOA','Portal SOA'], dep: 'invoices + invoice_items tables' },
+    { id: 9, cat: 'Billing & Invoicing', icon: 'table', status: 'done', effort: '-', name: 'Monthly Dues Matrix View', desc: 'Spreadsheet-style pivot table showing all properties × all months with payment status color coding.', capabilities: ['Pivot grid: properties × months','Color-coded cells','Filter by block, standing, year','Summary cards','CSV export','Sticky first column & frozen header'], impactedModules: [], dep: '' },
+    { id: 10, cat: 'Billing & Invoicing', icon: 'cash-stack', status: 'done', effort: '-', name: 'Payment Recording (POS)', desc: 'Point-of-sale payment recording supporting multiple payment methods with OR number tracking.', capabilities: ['Cash, check, GCash, bank transfer, online','OR/receipt number tracking','Payment type categorization','Reconciliation support','FIFO application to arrears','Analytics panel','CSV export'], impactedModules: [], dep: '' },
+    { id: 11, cat: 'Billing & Invoicing', icon: 'piggy-bank', status: 'todo', effort: 'Medium', name: 'Advance Deposit Ledger', desc: 'Track advance payments/deposits from homeowners that can be automatically applied to future monthly dues as they become due.', capabilities: ['Record advance deposits','Auto-apply deposits to new arrears','Deposit balance tracking per property','Deposit history','Deposit refund processing','Dashboard widget'], impactedModules: ['Payments','Property Details','Monthly Dues Generator','Portal SOA'], niceToHave: ['Portal visibility of deposit balance','Email notification when deposit applied','Configurable auto-apply toggle'], dep: 'New advance_deposits table' },
+    { id: 12, cat: 'Billing & Invoicing', icon: 'file-earmark-pdf', status: 'done', effort: '-', name: 'SOA & PDF Generation', desc: 'Statement of Account generation with PDF output, individual and bulk email delivery.', capabilities: ['Individual SOA per property','Bulk SOA for all delinquent','PDF download','Email SOA with PDF attachment','OR/AR receipt PDF','Delinquent notice letter PDF','Bulk letter generation','Bond refund PDF'], impactedModules: [], dep: '' },
+    { id: 13, cat: 'Billing & Invoicing', icon: 'basket', status: 'done', effort: '-', name: 'Products & Services Catalog', desc: 'Maintain a catalog of billable products and services.', capabilities: ['Full CRUD for products/services','Name, description, unit price, category','Active/inactive toggle','Sortable & searchable table'], impactedModules: [], dep: '' },
+    { id: 14, cat: 'Billing & Invoicing', icon: 'alarm', status: 'done', effort: '-', name: 'Automatic Late Penalties', desc: 'Configurable penalty engine that automatically adds surcharges to overdue accounts via cron.', capabilities: ['Penalty rules engine','Percentage or fixed-amount penalties','Configurable grace period','Auto-run in daily cron','Penalty cap (max %)','Admin waive endpoint','Dedup: one penalty per property per month'], impactedModules: [], dep: '' },
+    { id: 15, cat: 'Billing & Invoicing', icon: 'percent', status: 'done', effort: '-', name: 'Discounts (Early Pay, Special)', desc: 'Configurable discount rules applied to payments with full audit trail.', capabilities: ['Discount rule CRUD','Percentage or fixed amount','Active/inactive toggle','Discount application history','Shows in SOA as credit line'], impactedModules: [], dep: '' },
+    { id: 16, cat: 'Billing & Invoicing', icon: 'envelope-at', status: 'done', effort: '-', name: 'Email Reminders (Bulk & Individual)', desc: 'Email reminder system for overdue accounts with configurable schedule and SOA attachment.', capabilities: ['Individual email with SOA PDF','Bulk email to all delinquent','Once-per-month dedup','Configurable reminder day','Background email queue','Email delivery tracking'], impactedModules: [], dep: '' },
+    { id: 17, cat: 'Billing & Invoicing', icon: 'phone-vibrate', status: 'todo', effort: 'Medium', name: 'SMS Reminders', desc: 'Send SMS payment reminders to homeowners via 3rd party SMS gateway.', capabilities: ['Individual SMS per property','Bulk SMS to delinquent','Configurable message templates','Delivery status tracking','Monthly de-duplication','SMS credit balance display','Opt-out management'], impactedModules: ['Overdue Management','Settings','Property Details','Dashboard'], niceToHave: ['Two-way SMS','SMS + email combined campaign','Auto-SMS on payment confirmation'], dep: '3rd Party: Semaphore or Twilio' },
+    { id: 18, cat: 'Billing & Invoicing', icon: 'camera', status: 'done', effort: '-', name: 'Payment Proof Approval', desc: 'Homeowners upload payment proof images from portal; admin reviews and approves/rejects.', capabilities: ['Portal: drag-drop image upload','Submission history with status','Admin: review queue with preview','Verify/reject with notes','One-click Record Payment','Rate limiting','Dark mode support'], impactedModules: [], dep: '' },
+    { id: 19, cat: 'Billing & Invoicing', icon: 'flag', status: 'done', effort: '-', name: 'Overdue Management (Auto-Flag)', desc: 'Automatic delinquency flagging based on 4+ unpaid months rule with urgency panel and collection tracking.', capabilities: ['Auto-flag 4+ unpaid months','Dashboard overdue panel','Bulk delinquent letters','Email reminder integration','Collection history tracking','Payment behavior analysis','24-month payment timeline'], impactedModules: [], dep: '' },
+    { id: 59, cat: 'Billing & Invoicing', icon: 'credit-card', status: 'done', effort: '-', name: 'CC-on-File Subscription Flow', desc: 'Credit card payment at subscription time via PayMongo. Card saved and locked to subscription.', capabilities: ['PayMongo checkout redirect','Card auto-saved from webhook','Locked card prevents removal','Payment methods card on billing','Set default / remove actions'], impactedModules: ['SaaS Billing','SaaS API'], dep: 'PayMongo API' },
+
+    // ── Financial Accounting ──
+    { id: 20, cat: 'Financial Accounting', icon: 'journal-bookmark', status: 'done', effort: 'Large', name: 'Chart of Accounts', desc: 'Foundation of double-entry accounting. Hierarchical asset, liability, equity, revenue, and expense accounts with 32 pre-seeded HOA accounts.', capabilities: ['Hierarchical account tree','Account types: Asset, Liability, Equity, Revenue, Expense','Account codes (1XXX–5XXX)','Normal balance designation','Active/inactive toggle','Opening balance entry','Account search and filter'], impactedModules: ['All financial modules'], dep: 'chart_of_accounts + journal_entries tables' },
+    { id: 21, cat: 'Financial Accounting', icon: 'arrow-left-right', status: 'done', effort: 'Medium', name: 'Fund Transfers', desc: 'Transfer funds between accounts with proper journal entries maintaining double-entry integrity.', capabilities: ['Transfer between any accounts','Amount, date, reference, notes','Auto-creates journal entry','Transfer history log','Approval workflow for large amounts'], impactedModules: ['Chart of Accounts','Journal Entries','Transaction History'], dep: 'Requires Chart of Accounts (#20)' },
+    { id: 22, cat: 'Financial Accounting', icon: 'pencil-square', status: 'done', effort: 'Medium', name: 'Journal Entries / Adjustments', desc: 'Manual journal entries for accounting adjustments. Multi-line debit/credit with auto-balance validation.', capabilities: ['Multi-line journal entries','Auto-balance validation','Reference number and description','Reversing entries','Post/unpost workflow','Adjusting entries for period-end'], impactedModules: ['Chart of Accounts','All financial reports'], dep: 'Requires Chart of Accounts (#20)' },
+    { id: '22b', cat: 'Financial Accounting', icon: 'link-45deg', status: 'done', effort: 'Medium', name: 'Auto-Journal Bridge', desc: 'Automatically creates journal entries when payments or expenses are saved, edited, deleted, or voided.', capabilities: ['Auto-JE on payment creation','Auto-JE on payment edit with reversal','Reversing JE on deletion','Auto-JE on expense creation/edit','Payment method → cash account mapping','Payment type → revenue account mapping','Expense category → COA mapping'], impactedModules: ['Payments','Expenses','Journal Entries','Chart of Accounts'], dep: 'Requires Journal Entries (#22) + Chart of Accounts (#20)' },
+    { id: 23, cat: 'Financial Accounting', icon: 'clock-history', status: 'done', effort: 'Medium', name: 'Transaction History (Unified Ledger)', desc: 'Unified view of all financial transactions — payments, expenses, journal entries, transfers — in one timeline.', capabilities: ['Unified timeline of all transactions','Filter by account, date, type, amount','Running balance per account','Drill-down to source document','Export to CSV/PDF','Period summary totals'], impactedModules: ['Chart of Accounts','Journal Entries','Payments','Expenses'], dep: 'Requires Chart of Accounts (#20) + Journal Entries (#22)' },
+
+    // ── Financial Reports ──
+    { id: 24, cat: 'Financial Reports', icon: 'graph-up', status: 'done', effort: 'Medium', name: 'Profit & Loss Statement', desc: 'Income statement showing revenue vs expenses for a selected period with comparison.', capabilities: ['Revenue breakdown','Expense breakdown by category','Net income/loss calculation','Period comparison','PDF export','Drill-down to transaction details'], impactedModules: ['Chart of Accounts','Payments','Expenses','Budget'], dep: 'Best with Chart of Accounts (#20)' },
+    { id: 25, cat: 'Financial Reports', icon: 'clipboard-data', status: 'done', effort: 'Medium', name: 'Balance Sheet', desc: 'Point-in-time snapshot of financial position: assets, liabilities, and equity.', capabilities: ['Assets: cash, bank, receivable','Liabilities: payable, deposits held','Equity: accumulated surplus/deficit','As-of-date selector','PDF export','Compare two dates'], impactedModules: ['Chart of Accounts'], dep: 'Requires Chart of Accounts (#20)' },
+    { id: 26, cat: 'Financial Reports', icon: 'water', status: 'done', effort: 'Medium', name: 'Cash Flow Statement', desc: 'Track cash inflows and outflows categorized by operating, investing, and financing activities.', capabilities: ['Operating activities','Investing activities','Financing activities','Period selector','Net cash flow calculation','PDF export'], impactedModules: ['Chart of Accounts','Payments','Expenses'], dep: 'Requires Chart of Accounts (#20)' },
+    { id: 27, cat: 'Financial Reports', icon: 'hourglass-split', status: 'done', effort: 'Medium', name: 'Aging Report (30/60/90/120+ Day)', desc: 'Accounts receivable aging report with overdue amounts bucketed by age for collections prioritization.', capabilities: ['Age buckets: Current, 30, 60, 90, 120+ days','Per-property breakdown','Summary totals per bucket','Sort by total due or oldest','Export to PDF/Excel','Drill-down to property details'], impactedModules: ['Arrears','Properties','Overdue Management'], dep: 'Queries existing arrears + payments tables' },
+    { id: 28, cat: 'Financial Reports', icon: 'file-earmark-text', status: 'done', effort: '-', name: 'Statement of Account (SOA)', desc: 'Per-property statement showing previous balance, charges, payments, and total due.', capabilities: ['Individual SOA per property','Bulk SOA generation','PDF download','Email with PDF attachment','Configurable billing period logic','Payment window tracking'], impactedModules: [], dep: '' },
+    { id: 29, cat: 'Financial Reports', icon: 'bar-chart-line', status: 'done', effort: 'Small', name: 'Monthly Income Report', desc: 'Month-by-month revenue summary with chart visualization and target vs actual.', capabilities: ['Revenue by month chart','Payment type breakdown','Year-over-year comparison','Target vs actual line','Export to PDF'], impactedModules: ['Payments','Dashboard'], dep: '' },
+    { id: 30, cat: 'Financial Reports', icon: 'calendar-day', status: 'done', effort: 'Small', name: 'Daily Collections Report', desc: 'Day-by-day collection report for cashier daily reconciliation.', capabilities: ['Date picker','Table: payee, property, amount, method, OR#, cashier','Summary by payment method','Print-optimized layout','Date range option'], impactedModules: ['Payments'], dep: '' },
+    { id: 31, cat: 'Financial Reports', icon: 'wallet2', status: 'done', effort: 'Small', name: 'Daily Expenses Report', desc: 'Daily expense summary for tracking outflows and vendor payments.', capabilities: ['Date-based expense listing','Category breakdown','Receipt image viewing','Voided expense highlighting','Print-optimized layout'], impactedModules: ['Expenses'], dep: '' },
+    { id: 32, cat: 'Financial Reports', icon: 'person-lines-fill', status: 'done', effort: '-', name: 'User Activities Audit', desc: 'Comprehensive audit trail with 7-tab audit center: dashboard, collections, expenses, budget variance, reconciliation, delinquency analysis, saved reports.', capabilities: ['Audit dashboard with KPIs','Collections audit','Expenses audit','Budget variance analysis','Payment reconciliation','Delinquency analysis','Saved reports with report builder','Full system audit log'], impactedModules: [], dep: '' },
+    { id: 62, cat: 'Financial Reports', icon: 'file-earmark-bar-graph', status: 'done', effort: '-', name: 'DHSUD-Compliant Financial Transparency Reports', desc: 'DHSUD reporting workflow for receipts, disbursements, account mapping, and export-ready compliance summaries.', capabilities: ['Receipts and disbursements report builder','DHSUD account mapping','Period-based generation','Officer-ready export/download','Compliance financial summaries'], impactedModules: ['Financial Reports','Dashboard'], dep: '' },
+
+    // ── Expense Management ──
+    { id: 33, cat: 'Expense Management', icon: 'receipt-cutoff', status: 'done', effort: '-', name: 'Expense Tracking', desc: 'Full expense recording with receipt uploads, categorization, void support, and AI insights.', capabilities: ['Full CRUD','Category, vendor, amount, date','Receipt image upload','Void with reason','Month/year/category filters','CSV export','AI insights panel'], impactedModules: [], dep: '' },
+    { id: 34, cat: 'Expense Management', icon: 'tags', status: 'done', effort: '-', name: 'Expense Categories (Lookup Manager)', desc: 'Centralized category management for expenses and other dropdowns.', capabilities: ['Add/edit/delete categories','Reorder categories','Seed default categories','Used across expenses, payments, fines, violations'], impactedModules: [], dep: '' },
+    { id: 35, cat: 'Expense Management', icon: 'building-gear', status: 'todo', effort: 'Medium', name: 'Supplier / Vendor Management', desc: 'Maintain a registry of suppliers, link them to expenses, and track spending per vendor.', capabilities: ['Supplier CRUD','Link suppliers to expenses','Vendor spending summary & history','Active/inactive toggle','Searchable directory'], impactedModules: ['Expenses','Budget'], niceToHave: ['Vendor rating system','Purchase order generation','Contract tracking','Vendor payment terms'], dep: 'New suppliers table' },
+
+    // ── Community & Security ──
+    { id: 36, cat: 'Community & Security', icon: 'megaphone', status: 'done', effort: '-', name: 'Announcements', desc: 'Rich text announcements with TinyMCE editor, email distribution, pin/recall functionality.', capabilities: ['Rich text editor (TinyMCE)','Email to all homeowners','Pin important announcements','Recall/archive','Portal + officer visibility'], impactedModules: [], dep: '' },
+    { id: 37, cat: 'Community & Security', icon: 'chat-left-text', status: 'done', effort: 'Medium', name: 'Concerns / Help Desk (Ticketing)', desc: 'Homeowner concern management with ticket tracking, priority levels, assignment, SLA, and resolution workflow.', capabilities: ['Submit from portal or admin','Ticket number auto-generation','Categories: billing, maintenance, security, noise, parking','Priority: low, medium, high, urgent','Assign to staff member','Status workflow: New → In Progress → Resolved → Closed','Internal notes','Timeline / activity log per ticket','Photo attachments','Email notifications'], impactedModules: ['Portal','Communications','Dashboard'], dep: 'concerns + concern_notes tables' },
+    { id: 38, cat: 'Community & Security', icon: 'mic', status: 'todo', effort: 'Large', name: 'HOA Meeting Minutes (AI Transcription)', desc: 'Upload audio recordings of HOA meetings; AI transcribes and summarizes them.', capabilities: ['Audio file upload','AI speech-to-text transcription','Auto-generated summary','Editable transcript','Attendee tracking','Searchable archive','PDF export of minutes'], impactedModules: ['Documents'], niceToHave: ['Speaker diarization','Action item assignment','Auto-email minutes','Calendar integration'], dep: '3rd Party: OpenAI Whisper ($0.006/min)' },
+    { id: 39, cat: 'Community & Security', icon: 'qr-code', status: 'done', effort: '-', name: 'Gate Pass System (QR Codes)', desc: 'QR gate pass flow for visitors, service providers, and delivery personnel with guard-side scan validation.', capabilities: ['QR code generation per visitor','Homeowner generates from portal','Admin generates for events/workers','Pass types: visitor, delivery, contractor, event','Expiration enforcement','Revocable passes','Printable gate pass','Guard scanner validation'], impactedModules: ['Portal','Guard App','Guard Admin'], dep: '' },
+    { id: 40, cat: 'Community & Security', icon: 'hammer', status: 'done', effort: '-', name: 'Construction Bond Approval Process', desc: 'End-to-end construction permit workflow with document review, payment checkpoints, worker permits, QR gate passes, inspections, and bond release.', capabilities: ['Permit application form','Document uploads','Multi-stage approval workflow','President-only approval gate','Bond collection & refund tracking','Worker permit PDF generation','QR-coded gate passes per worker','Gate pass validation for guards','Inspection scheduling','Email notifications','Admin dashboard','Portal submission & tracking'], impactedModules: ['Portal','Guard Portal','Bond Refunds','Violations','Documents','Gate Pass System'], dep: 'construction_permits + construction_workers + construction_documents tables' },
+    { id: 41, cat: 'Community & Security', icon: 'folder', status: 'done', effort: '-', name: 'Document Management', desc: 'File upload, storage, and sharing system for HOA documents.', capabilities: ['File upload with categories','Download/preview','Portal visibility','Admin CRUD'], impactedModules: [], dep: '' },
+    { id: 42, cat: 'Community & Security', icon: 'shield-lock', status: 'done', effort: '-', name: 'Guard Portal & Admin', desc: '8-tab guard management center with accounts, vehicle logs, visitors, incidents, warnings, shift notes, watchlist, and messaging.', capabilities: ['Guard account CRUD with OTP','Vehicle entry/exit logging','Visitor registration & check-in/out','Incident reporting','3-level delinquent warning system','Shift notes handover','Watchlist (banned persons)','Guard messaging','Sticker/plate lookup with standing check'], impactedModules: [], dep: '' },
+    { id: 43, cat: 'Community & Security', icon: 'upc-scan', status: 'todo', effort: 'Medium', name: 'Mobile Gate Scanner App', desc: 'Mobile-first web scanner for guards to scan QR gate passes using phone camera.', capabilities: ['HTML5 camera access','QR code scanning (ZXing.js)','Instant validation response','Vehicle plate recognition (QR on sticker)','Offline fallback with sync','Scan history log'], impactedModules: ['Guard Portal','Gate Pass System'], niceToHave: ['NFC tag support','Auto-log vehicle entry on scan','Scan analytics dashboard'], dep: 'Requires Gate Pass System (#39)' },
+    { id: 63, cat: 'Community & Security', icon: 'qr-code-scan', status: 'done', effort: '-', name: 'QR Code Gate Pass System', desc: 'QR pass issuance and validation for guard operations including pass lifecycle and scan logs.', capabilities: ['Unique QR pass codes','Printable pass view','Guard-side scan validation','Approval, revocation, expiry handling','Scan audit trail'], impactedModules: ['Gate Passes','Guard Portal','Portal'], dep: '' },
+
+    // ── Amenities & Utilities ──
+    { id: 44, cat: 'Amenities & Utilities', icon: 'trophy', status: 'done', effort: '-', name: 'Facility/Amenity Management', desc: 'Manage facilities, equipment inventory, and rental tracking.', capabilities: ['Facility booking with calendar','Booking statistics','Equipment inventory CRUD','Serial tracking & rentable flag','Rental management','Rental KPIs and history','Portal booking requests','CSV export'], impactedModules: [], dep: '' },
+    { id: 45, cat: 'Amenities & Utilities', icon: 'calendar2-check', status: 'partial', effort: 'Medium', name: 'Enhanced Amenity Booking Engine', desc: 'Conflict checks, deposits, recurring reservations, and facility rules are live. Waitlist and fuller policy coverage still expanding.', capabilities: ['Time slot management','Conflict detection','Deposit collection and refund','Cancellation policy with refund rules','Waitlist for popular slots','Recurring bookings','Amenity-specific rules'], impactedModules: ['Bookings','Portal Bookings','Bond Refunds'], niceToHave: ['Online payment for deposits','Photo gallery per amenity','Usage analytics','Auto-reminder email'], dep: 'Extends existing bookings system' },
+    { id: 46, cat: 'Amenities & Utilities', icon: 'calendar3', status: 'done', effort: '-', name: 'Booking Calendar Integration', desc: 'FullCalendar-based visual calendar for managing facility bookings.', capabilities: ['Calendar view of all bookings','Click-to-book on empty slots','Drag-and-drop rescheduling','Color-coded by facility','Month/week/day views'], impactedModules: [], dep: '' },
+    { id: 47, cat: 'Amenities & Utilities', icon: 'droplet', status: 'todo', effort: 'Large', name: 'Water Metering (Tiered Billing)', desc: 'Sub-metered water billing with meter reading entry, tiered rate calculation, and monthly invoicing integration.', capabilities: ['Water meter registry','Monthly reading entry','Consumption calculation','Tiered rate structure','Auto-generate water charges','Reading history per property','Consumption analytics','Bulk reading entry','Abnormal consumption alerts'], impactedModules: ['Billing/Invoicing','Property Details','Portal SOA','Reports'], niceToHave: ['Photo of meter reading','QR code on meters','Leak detection','Usage comparison'], dep: 'New water_meters + water_readings + water_rates tables' },
+    { id: 64, cat: 'Amenities & Utilities', icon: 'calendar3-week', status: 'done', effort: '-', name: 'Visual Calendar Module for Facility Bookings', desc: 'Visual booking calendar with availability checks, blocked dates, deposits, and recurring booking support.', capabilities: ['Calendar-based booking management','Facility blocked dates','Availability checker','Recurring reservations','Deposit-aware facility settings'], impactedModules: ['Bookings','Facilities','Portal Bookings'], dep: '' },
+    { id: 65, cat: 'Amenities & Utilities', icon: 'kanban', status: 'done', effort: '-', name: 'Real-Time Maintenance Ticketing Dashboard', desc: 'Maintenance operations dashboard with board, stats, timeline, SLA reporting, and escalation.', capabilities: ['Kanban-style maintenance board','Request stats overview','Timeline view','SLA reporting','Escalation workflow'], impactedModules: ['Maintenance','Dashboard'], dep: '' },
+
+    // ── Administration & AI ──
+    { id: 48, cat: 'Administration & AI', icon: 'person-gear', status: 'done', effort: '-', name: 'Staff Account Management', desc: 'Full user management with 6 roles, granular permissions, OTP, and login security.', capabilities: ['6 roles: superadmin, admin, auditor, cashier, inventory, staff','Granular module-level permissions','OTP two-factor authentication','Password strength enforcement','Login history tracking','Account lockout protection','Avatar upload','Force password change'], impactedModules: [], dep: '' },
+    { id: 49, cat: 'Administration & AI', icon: 'key', status: 'done', effort: '-', name: 'Roles & Permissions', desc: 'Granular role-based access control with action-level permissions and module management.', capabilities: ['Role templates with defaults','Custom per-user overrides','Module-level access','Sidebar visibility','Module on/off toggle'], impactedModules: [], dep: '' },
+    { id: 50, cat: 'Administration & AI', icon: 'gear', status: 'done', effort: '-', name: 'System Settings', desc: 'Centralized configuration for HOA name, branding, email, billing rates, and payment terms.', capabilities: ['Company info','Logo upload','SMTP email configuration','Billing settings','Payment terms','Portal customization'], impactedModules: [], dep: '' },
+    { id: 51, cat: 'Administration & AI', icon: 'palette', status: 'done', effort: '-', name: 'Portal Editor & Customization', desc: 'Customize homeowner portal appearance and settings.', capabilities: ['Portal settings management','QR code for portal access','Portal user management'], impactedModules: [], dep: '' },
+    { id: 52, cat: 'Administration & AI', icon: 'cloud-download', status: 'done', effort: '-', name: 'Backup & Export', desc: 'Database backup creation and multi-table CSV export.', capabilities: ['MySQL database backup','CSV export of 14 tables','CSV import','Bulk operations support'], impactedModules: [], dep: '' },
+    { id: 53, cat: 'Administration & AI', icon: 'toggles', status: 'done', effort: '-', name: 'Module Management', desc: 'Enable/disable sidebar modules across 3 module groups (17 toggleable modules).', capabilities: ['Toggle modules on/off','Immediate sidebar update','Persists across sessions','Grouped by category'], impactedModules: [], dep: '' },
+    { id: 54, cat: 'Administration & AI', icon: 'soundwave', status: 'todo', effort: 'Large', name: 'AI Meeting Transcription', desc: 'Upload audio → AI-generated transcript + summary + action items.', capabilities: ['Speech-to-text transcription','AI meeting summary','Action item extraction','Decision tracking','Keyword search across meetings','Integration with Meeting Minutes'], impactedModules: ['Meeting Minutes','Documents'], niceToHave: ['Speaker identification','Sentiment analysis','Auto-assign action items'], dep: '3rd Party: OpenAI Whisper + GPT-4' },
+    { id: 55, cat: 'Administration & AI', icon: 'robot', status: 'todo', effort: 'Large', name: 'AI Assistant (Chatbot)', desc: 'Context-aware AI chatbot for natural language queries, report generation, and HOA rules Q&A.', capabilities: ['Natural language queries','Report generation on demand','HOA rules Q&A','Billing inquiries','Suggested actions','Chat-style interface'], impactedModules: ['All modules','Dashboard'], niceToHave: ['Voice input','Homeowner-facing chatbot','Bylaws PDF training','Proactive insights'], dep: '3rd Party: OpenAI GPT-4' },
+    { id: 56, cat: 'Administration & AI', icon: 'book', status: 'partial', effort: 'Large', name: 'Module Tutorials & Guides', desc: 'Dedicated HTML tutorial/guide page for every module with step-by-step instructions and visual mockups. Core guides done, full library in progress.', capabilities: ['Dedicated HTML guide per module','CSS-rendered visual mockups','Step-by-step workflows','Annotated examples','In-app help bars','Print-friendly layout','Reference tables','FAQ per module'], impactedModules: ['All modules'], niceToHave: ['Video walkthroughs','Interactive tutorials','Search across guides','Multi-language'], dep: '' },
+    { id: 57, cat: 'Administration & AI', icon: 'magic', status: 'done', effort: '-', name: 'First-Login Setup Wizard', desc: '7-step guided wizard that walks new tenants through initial HOA configuration.', capabilities: ['7-step progressive wizard','HOA info, billing, modules, properties, users, review, finish','Progress persistence','Module-aware Getting Started checklist'], impactedModules: ['Dashboard','Settings'], dep: '' },
+    { id: 58, cat: 'Administration & AI', icon: 'globe', status: 'done', effort: '-', name: 'Demo Access & Live Neighborhood Map', desc: 'Self-guided demo access with shared credentials and live lot-status map integration.', capabilities: ['Public demo credentials','Live lot status data on map','Local DB fallback'], impactedModules: ['Landing Page','Demo Site'], dep: '' },
+    { id: 60, cat: 'Administration & AI', icon: 'gear-wide-connected', status: 'done', effort: '-', name: 'SaaS Setup Wizard', desc: '7-step HOA setup wizard on SaaS dashboard. Must be completed before accessing HOA instance.', capabilities: ['7-step guided wizard','Saves settings to tenant DB','Wizard gates HOA access','Step validation','SMTP presets, module toggles','Review & Launch'], impactedModules: ['SaaS Dashboard','SaaS API','Tenant Resolver'], dep: '' },
+    { id: 61, cat: 'Administration & AI', icon: 'clock-history', status: 'done', effort: '-', name: '14-Day Free Trial System', desc: 'Automatic 14-day free trial on registration. Subscribing adds +15 days. Trial status shown on dashboard with countdown.', capabilities: ['14-day trial auto-created','Subscribe adds +15 days','Trial countdown on dashboard','Trial/expired status pills','Tenant resolver gate','Subscription cache with wizard_done'], impactedModules: ['SaaS Auth','SaaS Billing','SaaS Dashboard','Tenant Resolver'], dep: '' }
+];
+
+/* ── Category config ── */
+const CAT_ORDER = [
+    'Property & Resident Management',
+    'Billing & Invoicing',
+    'Financial Accounting',
+    'Financial Reports',
+    'Expense Management',
+    'Community & Security',
+    'Amenities & Utilities',
+    'Administration & AI'
+];
+
+const CAT_META = {
+    'Property & Resident Management': { bg: '#dbeafe', color: '#1e40af', icon: 'houses' },
+    'Billing & Invoicing':            { bg: '#fef3c7', color: '#92400e', icon: 'receipt-cutoff' },
+    'Financial Accounting':           { bg: '#f3e8ff', color: '#7c3aed', icon: 'journal-bookmark' },
+    'Financial Reports':              { bg: '#dcfce7', color: '#166534', icon: 'graph-up-arrow' },
+    'Expense Management':             { bg: '#fce7f3', color: '#9d174d', icon: 'wallet2' },
+    'Community & Security':           { bg: '#ccfbf1', color: '#115e59', icon: 'shield-check' },
+    'Amenities & Utilities':          { bg: '#fef9c3', color: '#854d0e', icon: 'water' },
+    'Administration & AI':            { bg: '#ede9fe', color: '#5b21b6', icon: 'cpu' }
+};
+
+const EFFORT_MAP = { 'Small': 'S · 1-2 days', 'Medium': 'M · 3-5 days', 'Large': 'L · 1-2 weeks', '-': 'Shipped' };
+
+/* ── State ── */
+let activeFilter = 'all';
+let searchQuery = '';
+
+/* ── Init ── */
+document.addEventListener('DOMContentLoaded', () => {
+    populateStats();
+    render();
+    bindEvents();
+    animateRing();
+});
+
+function populateStats() {
+    const total = FEATURES.length;
+    const done = FEATURES.filter(f => f.status === 'done').length;
+    const partial = FEATURES.filter(f => f.status === 'partial').length;
+    const todo = FEATURES.filter(f => f.status === 'todo').length;
+    const cats = [...new Set(FEATURES.map(f => f.cat))].length;
+
+    document.getElementById('hero-stats').innerHTML = `
+        <div class="stat-pill"><strong>${total}</strong> total features</div>
+        <div class="stat-pill"><strong>${done}</strong> completed</div>
+        <div class="stat-pill"><strong>${partial}</strong> in progress</div>
+        <div class="stat-pill"><strong>${todo}</strong> planned</div>
+        <div class="stat-pill"><strong>${cats}</strong> categories</div>
+    `;
+    document.getElementById('count-all').textContent = total;
+    document.getElementById('count-done').textContent = done;
+    document.getElementById('count-partial').textContent = partial;
+    document.getElementById('count-todo').textContent = todo;
+}
+
+function animateRing() {
+    const total = FEATURES.length;
+    const done = FEATURES.filter(f => f.status === 'done').length;
+    const pct = Math.round((done / total) * 100);
+    const circumference = 2 * Math.PI * 52;
+    const offset = circumference - (pct / 100) * circumference;
+
+    requestAnimationFrame(() => {
+        const fill = document.querySelector('.progress-ring .fill');
+        if (fill) fill.style.strokeDashoffset = offset;
+        const txt = document.getElementById('ring-pct');
+        if (txt) txt.textContent = pct + '%';
+    });
+}
+
+function bindEvents() {
+    document.querySelectorAll('#status-filters .filter-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('#status-filters .filter-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            activeFilter = btn.dataset.filter;
+            render();
+        });
+    });
+
+    document.getElementById('search-input').addEventListener('input', (e) => {
+        searchQuery = e.target.value.trim().toLowerCase();
+        render();
+    });
+}
+
+function matchesFilter(f) {
+    if (activeFilter !== 'all' && f.status !== activeFilter) return false;
+    if (searchQuery) {
+        const haystack = (f.name + ' ' + f.desc + ' ' + (f.capabilities || []).join(' ') + ' ' + f.cat).toLowerCase();
+        return haystack.includes(searchQuery);
+    }
+    return true;
+}
+
+function render() {
+    const container = document.getElementById('roadmap-content');
+    let html = '';
+
+    for (const cat of CAT_ORDER) {
+        const features = FEATURES.filter(f => f.cat === cat && matchesFilter(f));
+        if (features.length === 0) continue;
+
+        const meta = CAT_META[cat];
+        const doneCount = features.filter(f => f.status === 'done').length;
+        const partialCount = features.filter(f => f.status === 'partial').length;
+        const todoCount = features.filter(f => f.status === 'todo').length;
+
+        html += `<div class="cat-section">
+            <div class="cat-header">
+                <div class="cat-icon" style="background:${meta.bg};color:${meta.color}"><i class="bi bi-${meta.icon}"></i></div>
+                <div>
+                    <h2>${cat}</h2>
+                    <div class="text-muted" style="font-size:0.85rem">${features.length} feature${features.length > 1 ? 's' : ''} in this category</div>
+                </div>
+                <div class="cat-stats d-none d-md-flex">
+                    ${doneCount ? `<span class="cat-stat-chip done">${doneCount} done</span>` : ''}
+                    ${partialCount ? `<span class="cat-stat-chip partial">${partialCount} in progress</span>` : ''}
+                    ${todoCount ? `<span class="cat-stat-chip todo">${todoCount} planned</span>` : ''}
+                </div>
+            </div>
+            <div class="feature-grid">`;
+
+        for (const f of features) {
+            const statusLabel = { done: 'Completed', partial: 'In Progress', todo: 'Planned' }[f.status];
+            const statusIcon = { done: 'check-circle-fill', partial: 'hourglass-split', todo: 'circle' }[f.status];
+            const effortLabel = EFFORT_MAP[f.effort] || f.effort;
+
+            const hasExpandable = (f.capabilities && f.capabilities.length > 0) || (f.niceToHave && f.niceToHave.length > 0) || (f.impactedModules && f.impactedModules.length > 0) || f.dep;
+
+            html += `<div class="feat-card status-${f.status}" data-id="${f.id}">
+                <div class="feat-card-top">
+                    <div class="feat-meta">
+                        <span class="feat-id">#${f.id}</span>
+                        <span class="feat-status ${f.status}"><i class="bi bi-${statusIcon}"></i> ${statusLabel}</span>
+                        <span class="feat-effort"><i class="bi bi-speedometer2"></i> ${effortLabel}</span>
+                    </div>
+                    <h3><i class="bi bi-${f.icon} me-1" style="color:${meta.color};opacity:0.7"></i> ${escHtml(f.name)}</h3>
+                    <p>${escHtml(f.desc)}</p>
+                </div>`;
+
+            if (hasExpandable) {
+                html += `<div class="feat-expand"><div class="feat-expand-inner">`;
+
+                if (f.capabilities && f.capabilities.length > 0) {
+                    html += `<h6>Capabilities</h6><div class="cap-list">`;
+                    for (const c of f.capabilities) html += `<span class="cap-chip">${escHtml(c)}</span>`;
+                    html += `</div>`;
+                }
+
+                if (f.niceToHave && f.niceToHave.length > 0) {
+                    html += `<h6>Nice-to-Have</h6><div class="cap-list">`;
+                    for (const n of f.niceToHave) html += `<span class="nice-chip">${escHtml(n)}</span>`;
+                    html += `</div>`;
+                }
+
+                if (f.impactedModules && f.impactedModules.length > 0) {
+                    html += `<h6>Impacted Modules</h6><div class="cap-list">`;
+                    for (const m of f.impactedModules) html += `<span class="impacted-chip"><i class="bi bi-link-45deg"></i> ${escHtml(m)}</span>`;
+                    html += `</div>`;
+                }
+
+                if (f.dep) {
+                    html += `<h6>Dependencies</h6><div class="cap-list"><span class="dep-tag"><i class="bi bi-exclamation-triangle"></i> ${escHtml(f.dep)}</span></div>`;
+                }
+
+                html += `</div></div>`;
+                html += `<button class="feat-toggle" onclick="toggleCard(this)"><span>Details</span> <i class="bi bi-chevron-down"></i></button>`;
+            }
+
+            html += `</div>`;
+        }
+
+        html += `</div></div>`;
+    }
+
+    if (!html) {
+        html = `<div class="text-center py-5"><div class="display-4 mb-3 text-muted"><i class="bi bi-search"></i></div><h5 class="text-muted">No features match your filter</h5><p class="text-muted">Try adjusting your search or filter criteria.</p></div>`;
+    }
+
+    container.innerHTML = html;
+}
+
+function toggleCard(btn) {
+    const card = btn.closest('.feat-card');
+    card.classList.toggle('expanded');
+    btn.querySelector('span').textContent = card.classList.contains('expanded') ? 'Less' : 'Details';
+}
+
+function escHtml(str) {
+    const d = document.createElement('div');
+    d.textContent = str;
+    return d.innerHTML;
+}
+</script>
+</body>
+</html>

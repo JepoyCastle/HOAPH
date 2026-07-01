@@ -76,14 +76,14 @@ function get_active_membership_product(PDO $pdo): array {
     $stmt->execute();
     $product = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    if ($product && bccomp((string)$product['unit_amount'], '0', 2) > 0) {
+    if ($product) {
         $product['unit_amount'] = (string)$product['unit_amount'];
         return $product;
     }
 
-    // No active product — this should not happen since MEMBERSHIP_FEE is a protected product
+    // No active product row at all — this should not happen since MEMBERSHIP_FEE is a protected product
     throw new \RuntimeException(
-        'No active MEMBERSHIP_FEE product with valid rate found in products_services. '
+        'No active MEMBERSHIP_FEE product found in products_services. '
         . 'Please check the Products & Services catalog.'
     );
 }

@@ -16,6 +16,58 @@ declare(strict_types=1);
  * the same request. Multiple requires return the same result.
  */
 
+// ─── Maintenance mode gate ────────────────────────────────────────────────
+// When deploy_vps.ps1 is running it creates /var/www/hoaph-app/maintenance.flag.
+// Any request that arrives while the flag exists gets a friendly holding page
+// instead of a 500.  The flag is removed at the end of every deployment.
+(function (): void {
+    $flagFile = __DIR__ . '/../maintenance.flag';
+    if (!file_exists($flagFile)) {
+        return;
+    }
+    // Allow direct IP access (e.g. from the deploy script itself) to pass through.
+    $remoteIp = $_SERVER['REMOTE_ADDR'] ?? '';
+    if ($remoteIp === '127.0.0.1' || $remoteIp === '::1') {
+        return;
+    }
+    http_response_code(503);
+    header('Retry-After: 120');
+    header('Content-Type: text/html; charset=utf-8');
+    echo <<<'HTML'
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>System Update in Progress</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{min-height:100vh;display:flex;align-items:center;justify-content:center;
+         background:#0f172a;font-family:system-ui,sans-serif;color:#e2e8f0}
+    .card{text-align:center;padding:2.5rem 2rem;max-width:420px;width:90%}
+    .icon{font-size:3rem;margin-bottom:1.25rem;animation:spin 3s linear infinite;
+          display:inline-block}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    h1{font-size:1.4rem;font-weight:700;color:#f8fafc;margin-bottom:.75rem}
+    p{font-size:.95rem;color:#94a3b8;line-height:1.6}
+    .badge{display:inline-block;margin-top:1.5rem;padding:.35rem .9rem;
+           background:#1e293b;border:1px solid #334155;border-radius:9999px;
+           font-size:.75rem;color:#64748b;letter-spacing:.05em}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon">⚙️</div>
+    <h1>System Update in Progress</h1>
+    <p>We're rolling out an update right now. The app will be back online in just a moment — please refresh the page in a minute.</p>
+    <div class="badge">HOA Management Platform</div>
+  </div>
+</body>
+</html>
+HTML;
+    exit;
+})();
+
 // ─── Phase 1: Detect and validate tenant slug ──────────────────────────────
 (function (): void {
     if (defined('TENANT_SLUG')) {

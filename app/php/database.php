@@ -89,6 +89,52 @@ function get_all_settings(PDO $pdo): array {
     return $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
 }
 
+/**
+ * Resolve the *default* billing coverage period the admin should be
+ * generating right now, based on `mod_billing_period_offset`.
+ *
+ * Modes:
+ *   - `prior`   (default for PH HOAs) — bill in arrears: in March, default to FEB.
+ *   - `current` — bill in the same month: in March, default to MARCH.
+ *   - `advance` — bill ahead of time: in March, default to APRIL.
+ *
+ * @param PDO         $pdo
+ * @param string|null $today_iso  Optional override for testing (YYYY-MM-DD).
+ * @return array{month:int,year:int,mode:string,label:string,description:string}
+ */
+function get_default_billing_period(PDO $pdo, ?string $today_iso = null): array {
+    $mode = (string)(get_setting($pdo, 'mod_billing_period_offset') ?: 'prior');
+    if (!in_array($mode, ['prior', 'current', 'advance'], true)) {
+        $mode = 'prior';
+    }
+
+    $today_ts = $today_iso ? strtotime($today_iso . ' 12:00:00') : time();
+    $offset = match ($mode) {
+        'prior'   => -1,
+        'advance' => +1,
+        default   =>  0,
+    };
+    $ts = strtotime(sprintf('%+d months', $offset), strtotime(date('Y-m-01 12:00:00', $today_ts)));
+    $month = (int)date('n', $ts);
+    $year  = (int)date('Y', $ts);
+    $label = date('F Y', $ts);
+
+    $today_label = $today_iso ? date('F Y', $today_ts) : date('F Y');
+    $description = match ($mode) {
+        'prior'   => "Bills the previous month's dues this month — generating arrears in {$today_label} covers {$label}.",
+        'current' => "Bills the same month's dues this month — generating arrears in {$today_label} covers {$label}.",
+        'advance' => "Bills next month's dues now — generating arrears in {$today_label} covers {$label}.",
+    };
+
+    return [
+        'month'       => $month,
+        'year'        => $year,
+        'mode'        => $mode,
+        'label'       => $label,
+        'description' => $description,
+    ];
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // AUDIT LOGGING
 // ═══════════════════════════════════════════════════════════════════════════
@@ -100,6 +146,13 @@ function get_all_settings(PDO $pdo): array {
  * @param string $details  Human-readable description
  */
 function log_action(PDO $pdo, int $user_id, string $action, string $details): void {
+    // H3: route through hash-chain helper when available; fall back to a
+    // plain insert if the helper is unloaded (e.g. CLI scripts that don't
+    // bootstrap the full API).
+    if (function_exists('audit_chain_insert')) {
+        audit_chain_insert($pdo, $user_id, $action, $details);
+        return;
+    }
     $stmt = $pdo->prepare(
         "INSERT INTO audit_log (user_id, action, details, created_at)
          VALUES (?, ?, ?, NOW())"
@@ -1000,6 +1053,9 @@ function generate_penalty_arrears(PDO $pdo, int $target_month, int $target_year)
 function auto_generate_penalties_if_needed(PDO $pdo, int $user_id): array {
     $result = ['generated' => 0, 'skipped' => true];
 
+    // Note: penalties are available on every plan in the unified Community
+    // model; the previous Standard-plan block has been removed.
+
     $ps = get_penalty_settings($pdo);
     if (!$ps['enabled']) {
         return $result;
@@ -1048,7 +1104,12 @@ function auto_generate_penalties_if_needed(PDO $pdo, int $user_id): array {
 function get_billing_policy_settings(PDO $pdo): array {
     $hoa_start_month = (int)(get_setting($pdo, 'hoa_billing_start_month') ?: 1);
     $hoa_start_year = (int)(get_setting($pdo, 'hoa_billing_start_year') ?: 2000);
-    $delinquency_threshold = (int)(get_setting($pdo, 'delinquency_unpaid_months_threshold') ?: 4);
+    // mod_good_standing_max_arrears_months (Module Mgmt) overrides
+    // delinquency_unpaid_months_threshold (legacy setting) when present.
+    $modThreshold = (int)(get_setting($pdo, 'mod_good_standing_max_arrears_months') ?: 0);
+    $delinquency_threshold = $modThreshold > 0
+        ? $modThreshold
+        : (int)(get_setting($pdo, 'delinquency_unpaid_months_threshold') ?: 4);
     $membership_affects = get_setting($pdo, 'membership_fee_affects_standing') === '1';
 
     if ($hoa_start_month < 1 || $hoa_start_month > 12) {
@@ -1527,9 +1588,37 @@ function get_lookup_default(PDO $pdo, string $category, string $fallback = ''): 
 
 /**
  * Determine receipt type for a payment type.
- * Construction bonds → AR (Acknowledgement Receipt); everything else → OR.
+ *
+ * Resolution order:
+ *   1. If a $pdo handle is supplied AND the products_services row whose
+ *      `code` (case-insensitive) matches $payment_type has a non-empty
+ *      `receipt_type`, use that. This is the new product-driven path
+ *      introduced by migration 024.
+ *   2. Otherwise fall back to the legacy substring rule:
+ *      anything containing "bond" → AR, everything else → OR.
+ *
+ * Callers that have a tenant PDO available SHOULD pass it so the per-product
+ * configuration takes effect (e.g. Car Stickers → AR, Non-refundable Bond
+ * fees → OR). The PDO is optional to keep call sites that have no DB handle
+ * (CLI scripts, tests) working unchanged.
  */
-function get_receipt_type_for_payment(string $payment_type): string {
+function get_receipt_type_for_payment(string $payment_type, ?PDO $pdo = null): string {
+    if ($pdo !== null && $payment_type !== '') {
+        try {
+            $stmt = $pdo->prepare(
+                "SELECT receipt_type FROM products_services
+                 WHERE LOWER(code) = LOWER(?) LIMIT 1"
+            );
+            $stmt->execute([$payment_type]);
+            $rt = $stmt->fetchColumn();
+            if ($rt === 'OR' || $rt === 'AR') {
+                return $rt;
+            }
+        } catch (\Throwable $e) {
+            // Migration 024 may not have run yet, or column missing on this
+            // tenant. Silently fall through to the legacy rule.
+        }
+    }
     return (stripos($payment_type, 'bond') !== false) ? 'AR' : 'OR';
 }
 

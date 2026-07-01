@@ -1,52 +1,93 @@
 /**
- * saas_wizard.js — Setup Wizard for SaaS Dashboard
+ * saas_wizard.js â€" Setup Wizard for SaaS Dashboard
  *
- * Runs the 7-step HOA setup wizard from the SaaS dashboard (hoaph.site)
- * instead of inside the tenant app. Saves settings to the tenant DB remotely
- * via the SaaS API (save_wizard, complete_wizard, get_wizard endpoints).
+ * Runs the 9-step HOA setup wizard from the SaaS dashboard (hoaph.site).
+ * Single source of truth â€" replaces the deprecated in-app wizard. Writes
+ * directly to the tenant DB via SaaS API endpoints.
  *
- * 7-step guided wizard:
+ * 9-step guided wizard:
  *   1. Welcome & HOA Identity
  *   2. Monthly Dues & Billing
  *   3. Penalties & Late Fees
  *   4. Payment Reminders
  *   5. Email / SMTP Setup
  *   6. Modules & Features
- *   7. Review & Launch
+ *   7. HOA Officers              (board roster â€" signatures deferred to Settings)
+ *   8. Properties Import         (optional CSV bulk-load)
+ *   9. Review & Launch           (Terms + DPA acceptance, multi-phase launch)
  */
 
 const SaasWizard = (() => {
     'use strict';
 
-    // ── State ──────────────────────────────────────────────────────────────
+    // â"€â"€ State â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     const wiz = {
         currentStep: 1,
-        totalSteps: 7,
+        totalSteps: 10,
         settings: {},
         saving: false,
         loaded: false,
+        // Step 7 â€" officers cache
+        officers: [],
+        officersLoading: false,
+        officersDirtyId: null,
+        // Step 8 â€" team & permissions invites (cached client-side until launch)
+        team: [],
+        teamLoading: false,
+        teamDirtyId: null,
+        // Step 9 â€" staged property rows from local CSV parse
+        propertyRows: [],
+        propertyImportErrors: [],
+        propertiesImported: 0,
+        propertiesImporting: false,
+        // Step 9 â€" acceptance + launch
+        acceptTerms: false,
+        acceptDpa: false,
+        launching: false,
     };
 
-    // ── Step Definitions ───────────────────────────────────────────────────
+    // â"€â"€ Step Definitions â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     const WIZARD_STEPS = [
-        { num: 1, key: 'identity',   icon: 'bi-building',       title: 'HOA Identity',       desc: 'Tell us about your HOA' },
-        { num: 2, key: 'billing',    icon: 'bi-receipt',         title: 'Monthly Dues',       desc: 'How you charge homeowners' },
-        { num: 3, key: 'penalties',  icon: 'bi-exclamation-triangle', title: 'Penalties & Fees', desc: 'Late payment policies' },
-        { num: 4, key: 'reminders',  icon: 'bi-bell',           title: 'Payment Reminders',  desc: 'Automated notices' },
-        { num: 5, key: 'email',      icon: 'bi-envelope-at',    title: 'Email Setup',        desc: 'Configure your outgoing email' },
-        { num: 6, key: 'modules',    icon: 'bi-grid-3x3-gap',   title: 'Features',           desc: 'Choose what to enable' },
-        { num: 7, key: 'review',     icon: 'bi-rocket-takeoff', title: 'Review & Launch',    desc: 'Confirm and go live' },
+        { num:  1, key: 'identity',   icon: 'bi-building',             title: 'HOA Identity',        desc: 'Tell us about your HOA' },
+        { num:  2, key: 'billing',    icon: 'bi-receipt',              title: 'Monthly Dues',        desc: 'How you charge homeowners' },
+        { num:  3, key: 'penalties',  icon: 'bi-exclamation-triangle', title: 'Penalties & Fees',    desc: 'Late payment policies' },
+        { num:  4, key: 'reminders',  icon: 'bi-bell',                 title: 'Payment Reminders',   desc: 'Automated notices' },
+        { num:  5, key: 'email',      icon: 'bi-envelope-at',          title: 'Email Setup',         desc: 'Configure your outgoing email' },
+        { num:  6, key: 'modules',    icon: 'bi-grid-3x3-gap',         title: 'Features',            desc: 'Choose what to enable' },
+        { num:  7, key: 'officers',   icon: 'bi-people-fill',          title: 'HOA Officers',        desc: 'Who serves on your current board' },
+        { num:  8, key: 'team',       icon: 'bi-person-badge',         title: 'Team & Permissions',  desc: 'Invite property managers, accountants, etc.' },
+        { num:  9, key: 'properties', icon: 'bi-houses',               title: 'Properties',          desc: 'Optional CSV bulk-import' },
+        { num: 10, key: 'review',     icon: 'bi-rocket-takeoff',       title: 'Review & Launch',     desc: 'Confirm, accept terms, go live' },
+    ];
+
+    // Team role options - must mirror SAAS_WIZARD_TEAM_ROLES in PHP.
+    const TEAM_ROLES = [
+        { value: 'admin',     label: 'Admin',     desc: 'Full access (except billing/destructive ops)' },
+        { value: 'manager',   label: 'Manager',   desc: 'Operational - properties, residents, tickets' },
+        { value: 'treasurer', label: 'Treasurer', desc: 'Billing, payments, financial reports' },
+        { value: 'auditor',   label: 'Auditor',   desc: 'Read-only across all modules' },
+    ];
+
+    // Officer position options â€" must mirror SAAS_WIZARD_OFFICER_POSITIONS in PHP.
+    const OFFICER_POSITIONS = [
+        { value: 'president',      label: 'President' },
+        { value: 'vice_president', label: 'Vice President' },
+        { value: 'treasurer',      label: 'Treasurer' },
+        { value: 'secretary',      label: 'Secretary' },
+        { value: 'auditor',        label: 'Auditor' },
+        { value: 'board_member',   label: 'Board Member' },
+        { value: 'other',          label: 'Other (specify)' },
     ];
 
     const SMTP_PRESETS = {
-        gmail:    { host: 'smtp.gmail.com',        port: 587, secure: 'tls', note: 'Use an <a href="https://myaccount.google.com/apppasswords" target="_blank">App Password</a> — not your regular password.' },
+        gmail:    { host: 'smtp.gmail.com',        port: 587, secure: 'tls', note: 'Use an <a href="https://myaccount.google.com/apppasswords" target="_blank">App Password</a> â€" not your regular password.' },
         outlook:  { host: 'smtp-mail.outlook.com', port: 587, secure: 'tls', note: 'Use your Outlook/Hotmail password or app password.' },
         yahoo:    { host: 'smtp.mail.yahoo.com',   port: 587, secure: 'tls', note: 'Generate an app password from Yahoo account settings.' },
         zoho:     { host: 'smtp.zoho.com',         port: 587, secure: 'tls', note: 'Use your Zoho Mail credentials.' },
         custom:   { host: '',                      port: 587, secure: 'tls', note: 'Enter your SMTP server details manually.' },
     };
 
-    // ── Helpers ────────────────────────────────────────────────────────────
+    // â"€â"€ Helpers â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     function esc(str) {
         if (str == null) return '';
         return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#x27;');
@@ -73,7 +114,7 @@ const SaasWizard = (() => {
 
     function toast(msg, type) { if (_showToastFn) _showToastFn(msg, type); }
 
-    // ── Main Render ────────────────────────────────────────────────────────
+    // â"€â"€ Main Render â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     async function render(container) {
         if (!wiz.loaded) {
             container.innerHTML = `<div class="d-flex align-items-center justify-content-center" style="min-height:60vh">
@@ -84,7 +125,7 @@ const SaasWizard = (() => {
                 return;
             }
             wiz.settings = res.data.settings || {};
-            wiz.currentStep = 1;
+            wiz.currentStep = res.data.step || 1;
             wiz.loaded = true;
 
             // If wizard is already completed, redirect to dashboard
@@ -154,9 +195,18 @@ const SaasWizard = (() => {
 
         renderStepContent();
         bindEvents(container);
+
+        // Steps 7 (officers) and 8 (team) need an async fetch on first
+        // arrival; render the skeleton, then load and re-render once data is in.
+        if (wiz.currentStep === 7 && !wiz.officersLoading && wiz.officers.length === 0) {
+            loadOfficers(container);
+        }
+        if (wiz.currentStep === 8 && !wiz.teamLoading && wiz.team.length === 0) {
+            loadTeam(container);
+        }
     }
 
-    // ── Render step content ────────────────────────────────────────────────
+    // â"€â"€ Render step content â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     function renderStepContent() {
         const el = document.getElementById('wizard-step-content');
         if (!el) return;
@@ -167,17 +217,20 @@ const SaasWizard = (() => {
             case 4: el.innerHTML = step4(); break;
             case 5: el.innerHTML = step5(); break;
             case 6: el.innerHTML = step6(); break;
-            case 7: el.innerHTML = step7(); break;
+            case 7: el.innerHTML = stepOfficers(); break;
+            case 8: el.innerHTML = stepTeam(); break;
+            case 9: el.innerHTML = stepProperties(); break;
+            case 10: el.innerHTML = stepReview(); break;
         }
         bindStepEvents(wiz.currentStep);
     }
 
-    // ── Step 1: HOA Identity ───────────────────────────────────────────────
+    // â"€â"€ Step 1: HOA Identity â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     function step1() {
         const s = wiz.settings;
         return `
         <div class="alert alert-info alert-dismissible fade show small" role="alert">
-            <i class="bi bi-lightbulb me-1"></i> Start with the basics — your HOA's name, address, and contact information. This appears on invoices, emails, and reports.
+            <i class="bi bi-lightbulb me-1"></i> Start with the basics â€" your HOA's name, address, and contact information. This appears on invoices, emails, and reports.
             <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
         </div>
         <div class="row g-3">
@@ -218,7 +271,7 @@ const SaasWizard = (() => {
         </div>`;
     }
 
-    // ── Step 2: Monthly Dues & Billing ─────────────────────────────────────
+    // â"€â"€ Step 2: Monthly Dues & Billing â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     function step2() {
         const s = wiz.settings;
         const mode = s.dues_billing_mode || 'per_sqm';
@@ -235,7 +288,7 @@ const SaasWizard = (() => {
         return `
         <div class="alert alert-warning alert-dismissible fade show small" role="alert">
             <i class="bi bi-exclamation-triangle-fill me-1"></i>
-            <strong>Set your HOA billing start date first — before adding properties.</strong>
+            <strong>Set your HOA billing start date first â€" before adding properties.</strong>
             Monthly dues will never be generated earlier than this date.
             <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
         </div>
@@ -325,9 +378,9 @@ const SaasWizard = (() => {
             <div class="col-md-6">
                 <label class="form-label fw-semibold">SOA Generation Mode</label>
                 <select class="form-select" id="wiz-gen-mode">
-                    <option value="automatic" ${genMode === 'automatic' ? 'selected' : ''}>Automatic — generate &amp; email SOAs</option>
-                    <option value="generate_only" ${genMode === 'generate_only' ? 'selected' : ''}>Generate Only — create but don't email</option>
-                    <option value="manual" ${genMode === 'manual' ? 'selected' : ''}>Manual — I'll generate them myself</option>
+                    <option value="automatic" ${genMode === 'automatic' ? 'selected' : ''}>Automatic â€" generate &amp; email SOAs</option>
+                    <option value="generate_only" ${genMode === 'generate_only' ? 'selected' : ''}>Generate Only â€" create but don't email</option>
+                    <option value="manual" ${genMode === 'manual' ? 'selected' : ''}>Manual â€" I'll generate them myself</option>
                 </select>
             </div>
         </div>
@@ -346,7 +399,7 @@ const SaasWizard = (() => {
         </div>`;
     }
 
-    // ── Step 3: Penalties & Late Fees ──────────────────────────────────────
+    // â"€â"€ Step 3: Penalties & Late Fees â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     function step3() {
         const s = wiz.settings;
         const enabled = s.penalty_enabled === '1';
@@ -425,7 +478,7 @@ const SaasWizard = (() => {
         </div>`;
     }
 
-    // ── Step 4: Payment Reminders ──────────────────────────────────────────
+    // â"€â"€ Step 4: Payment Reminders â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     function step4() {
         const s = wiz.settings;
         const enabled = s.overdue_reminder_enabled === '1';
@@ -476,7 +529,7 @@ const SaasWizard = (() => {
         <div class="form-text">Track which delinquent accounts have been contacted.</div>`;
     }
 
-    // ── Step 5: Email / SMTP Setup ─────────────────────────────────────────
+    // â"€â"€ Step 5: Email / SMTP Setup â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     function step5() {
         const s = wiz.settings;
         const host = esc(s.smtp_host || '');
@@ -498,7 +551,7 @@ const SaasWizard = (() => {
             <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
         </div>
 
-        <h6 class="fw-semibold mb-3">Quick Setup — Choose Your Email Provider</h6>
+        <h6 class="fw-semibold mb-3">Quick Setup â€" Choose Your Email Provider</h6>
         <div class="d-flex gap-2 flex-wrap mb-3">
             ${Object.entries(SMTP_PRESETS).map(([key]) => `
                 <button class="btn btn-sm ${detectedProvider === key ? 'btn-success' : 'btn-outline-secondary'} wiz-smtp-preset" data-provider="${key}">
@@ -537,7 +590,7 @@ const SaasWizard = (() => {
             <div class="col-md-6">
                 <label class="form-label fw-semibold">Password / App Password</label>
                 <div class="input-group">
-                    <input type="password" class="form-control" id="wiz-smtp-pass" value="" placeholder="${hasPass ? '(saved — enter new to change)' : 'Enter your email password'}">
+                    <input type="password" class="form-control" id="wiz-smtp-pass" value="" placeholder="${hasPass ? '(saved â€" enter new to change)' : 'Enter your email password'}">
                     <button class="btn btn-outline-secondary" type="button" id="wiz-smtp-toggle-pass" title="Show/hide">
                         <i class="bi bi-eye"></i>
                     </button>
@@ -547,41 +600,41 @@ const SaasWizard = (() => {
         </div>`;
     }
 
-    // ── Step 6: Modules & Features ─────────────────────────────────────────
+    // â"€â"€ Step 6: Modules & Features â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     function step6() {
         const s = wiz.settings;
 
         const modules = [
-            { key: 'module_properties_enabled', icon: 'bi-houses', label: 'Properties & Owners', desc: 'Manage lots, blocks, owners', default: true, required: true, group: 'Core' },
-            { key: 'module_payments_enabled',       icon: 'bi-credit-card',            label: 'Payments',       desc: 'Record and manage HOA payments',     default: true, group: 'Financials' },
-            { key: 'module_payment_proofs_enabled', icon: 'bi-camera',                 label: 'Payment Proofs', desc: 'Upload proof-of-payment images',     default: true, group: 'Financials', requires: 'module_payments_enabled', requiresLabel: 'Payments' },
-            { key: 'module_expenses_enabled',       icon: 'bi-wallet2',                label: 'Expenses',       desc: 'Track HOA expenses',                 default: true, group: 'Financials' },
-            { key: 'module_budget_enabled',         icon: 'bi-clipboard-data',         label: 'Budget',         desc: 'Plan and track budgets',             default: true, group: 'Financials' },
-            { key: 'module_refunds_enabled',        icon: 'bi-arrow-counterclockwise', label: 'Bond Refunds',   desc: 'Process construction bond refunds',  default: false, group: 'Financials', requires: 'module_payments_enabled', requiresLabel: 'Payments' },
-            { key: 'module_invoices_enabled',       icon: 'bi-receipt',                label: 'Invoices',       desc: 'Create and send invoices',           default: true, group: 'Financials', requires: 'module_payments_enabled', requiresLabel: 'Payments' },
-            { key: 'module_chart_of_accounts_enabled',  icon: 'bi-journal-text',         label: 'Chart of Accounts',  desc: 'Double-entry accounting',          default: true, group: 'Accounting' },
-            { key: 'module_journal_entries_enabled',     icon: 'bi-pencil-square',        label: 'Journal Entries',    desc: 'Manual accounting entries',        default: true, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts' },
-            { key: 'module_fund_transfers_enabled',      icon: 'bi-arrow-left-right',     label: 'Fund Transfers',     desc: 'Transfer funds between accounts',  default: true, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts' },
-            { key: 'module_transaction_history_enabled', icon: 'bi-list-columns-reverse', label: 'General Ledger',     desc: 'View all transactions',            default: true, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts' },
-            { key: 'module_financial_reports_enabled',   icon: 'bi-bar-chart-line',       label: 'Financial Reports',  desc: 'Balance sheet, P&L, cash flow',    default: true, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts' },
-            { key: 'module_announcements_enabled',         icon: 'bi-megaphone',           label: 'Announcements',        desc: 'Post community announcements',      default: true, group: 'Community' },
-            { key: 'module_events_enabled',                icon: 'bi-calendar-event',      label: 'Events',               desc: 'Community events calendar',         default: true, group: 'Community' },
-            { key: 'module_violations_enabled',            icon: 'bi-exclamation-octagon', label: 'Violations & Fines',   desc: 'Track rule violations',             default: true, group: 'Community' },
-            { key: 'module_stickers_enabled',              icon: 'bi-car-front',           label: 'Car Stickers',         desc: 'Vehicle registration management',   default: true, group: 'Community' },
-            { key: 'module_concerns_enabled',              icon: 'bi-chat-dots',           label: 'Concerns / Tickets',   desc: 'Resident complaints tracking',      default: true, group: 'Community' },
-            { key: 'module_communications_enabled',        icon: 'bi-envelope-paper',      label: 'Communications',       desc: 'Email templates, bulk messaging',   default: true, group: 'Community' },
-            { key: 'module_construction_permits_enabled',  icon: 'bi-tools',               label: 'Construction Permits', desc: 'Construction bond approvals',       default: false, group: 'Community' },
-            { key: 'module_property_transfer_enabled',     icon: 'bi-arrow-left-right',    label: 'Property Transfer',    desc: 'Transfer ownership',                default: false, group: 'Community' },
-            { key: 'module_inventory_enabled',   icon: 'bi-box-seam',       label: 'Inventory',            desc: 'Track HOA equipment and supplies',  default: false, group: 'Assets & Facilities' },
-            { key: 'module_rentals_enabled',     icon: 'bi-tag',            label: 'Equipment Rentals',    desc: 'Rent equipment to homeowners',      default: false, group: 'Assets & Facilities', requires: 'module_inventory_enabled', requiresLabel: 'Inventory' },
-            { key: 'module_bookings_enabled',    icon: 'bi-calendar-check', label: 'Facility Booking',     desc: 'Reserve clubhouses, pools, courts', default: true,  group: 'Assets & Facilities' },
-            { key: 'module_maintenance_enabled', icon: 'bi-wrench',         label: 'Maintenance Requests', desc: 'Track maintenance work orders',     default: true,  group: 'Assets & Facilities' },
+            { key: 'module_properties_enabled', icon: 'bi-houses', label: 'Properties & Owners', desc: 'Manage lots, blocks, owners', default: true, required: true, group: 'Core', plan: 'starter' },
+            { key: 'module_payments_enabled',       icon: 'bi-credit-card',            label: 'Payments',       desc: 'Record and manage HOA payments',     default: true, group: 'Financials', plan: 'starter' },
+            { key: 'module_payment_proofs_enabled', icon: 'bi-camera',                 label: 'Payment Proofs', desc: 'Upload proof-of-payment images',     default: true, group: 'Financials', requires: 'module_payments_enabled', requiresLabel: 'Payments', plan: 'professional' },
+            { key: 'module_expenses_enabled',       icon: 'bi-wallet2',                label: 'Expenses',       desc: 'Track HOA expenses',                 default: true, group: 'Financials', plan: 'professional' },
+            { key: 'module_budget_enabled',         icon: 'bi-clipboard-data',         label: 'Budget',         desc: 'Plan and track budgets',             default: true, group: 'Financials', plan: 'professional' },
+            { key: 'module_refunds_enabled',        icon: 'bi-arrow-counterclockwise', label: 'Bond Refunds',   desc: 'Process construction bond refunds',  default: false, group: 'Financials', requires: 'module_payments_enabled', requiresLabel: 'Payments', plan: 'enterprise' },
+            { key: 'module_invoices_enabled',       icon: 'bi-receipt',                label: 'Invoices',       desc: 'Create and send invoices',           default: true, group: 'Financials', requires: 'module_payments_enabled', requiresLabel: 'Payments', plan: 'starter' },
+            { key: 'module_chart_of_accounts_enabled',  icon: 'bi-journal-text',         label: 'Chart of Accounts',  desc: 'Double-entry accounting',          default: true, group: 'Accounting', plan: 'enterprise' },
+            { key: 'module_journal_entries_enabled',     icon: 'bi-pencil-square',        label: 'Journal Entries',    desc: 'Manual accounting entries',        default: true, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts', plan: 'enterprise' },
+            { key: 'module_fund_transfers_enabled',      icon: 'bi-arrow-left-right',     label: 'Fund Transfers',     desc: 'Transfer funds between accounts',  default: true, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts', plan: 'enterprise' },
+            { key: 'module_transaction_history_enabled', icon: 'bi-list-columns-reverse', label: 'General Ledger',     desc: 'View all transactions',            default: true, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts', plan: 'enterprise' },
+            { key: 'module_financial_reports_enabled',   icon: 'bi-bar-chart-line',       label: 'Financial Reports',  desc: 'Balance sheet, P&L, cash flow',    default: true, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts', plan: 'enterprise' },
+            { key: 'module_announcements_enabled',         icon: 'bi-megaphone',           label: 'Announcements',        desc: 'Post community announcements',      default: true, group: 'Community', plan: 'starter' },
+            { key: 'module_events_enabled',                icon: 'bi-calendar-event',      label: 'Events',               desc: 'Community events calendar',         default: true, group: 'Community', plan: 'starter' },
+            { key: 'module_violations_enabled',            icon: 'bi-exclamation-octagon', label: 'Violations & Fines',   desc: 'Track rule violations',             default: true, group: 'Community', plan: 'professional' },
+            { key: 'module_stickers_enabled',              icon: 'bi-car-front',           label: 'Car Stickers',         desc: 'Vehicle registration management',   default: true, group: 'Community', plan: 'professional' },
+            { key: 'module_concerns_enabled',              icon: 'bi-chat-dots',           label: 'Concerns / Tickets',   desc: 'Resident complaints tracking',      default: true, group: 'Community', plan: 'professional' },
+            { key: 'module_communications_enabled',        icon: 'bi-envelope-paper',      label: 'Communications',       desc: 'Email templates, bulk messaging',   default: true, group: 'Community', plan: 'starter' },
+            { key: 'module_construction_permits_enabled',  icon: 'bi-tools',               label: 'Construction Permits', desc: 'Construction bond approvals',       default: false, group: 'Community', plan: 'enterprise' },
+            { key: 'module_property_transfer_enabled',     icon: 'bi-arrow-left-right',    label: 'Property Transfer',    desc: 'Transfer ownership',                default: false, group: 'Community', plan: 'starter' },
+            { key: 'module_inventory_enabled',   icon: 'bi-box-seam',       label: 'Inventory',            desc: 'Track HOA equipment and supplies',  default: false, group: 'Assets & Facilities', plan: 'enterprise' },
+            { key: 'module_rentals_enabled',     icon: 'bi-tag',            label: 'Equipment Rentals',    desc: 'Rent equipment to homeowners',      default: false, group: 'Assets & Facilities', requires: 'module_inventory_enabled', requiresLabel: 'Inventory', plan: 'enterprise' },
+            { key: 'module_bookings_enabled',    icon: 'bi-calendar-check', label: 'Facility Booking',     desc: 'Reserve clubhouses, pools, courts', default: true,  group: 'Assets & Facilities', plan: 'enterprise' },
+            { key: 'module_maintenance_enabled', icon: 'bi-wrench',         label: 'Maintenance Requests', desc: 'Track maintenance work orders',     default: true,  group: 'Assets & Facilities', plan: 'enterprise' },
         ];
 
         const features = [
-            { key: 'enable_membership_fee',  icon: 'bi-person-badge',      label: 'Membership Fee',  desc: 'Charge a one-time membership fee per owner', default: true },
-            { key: 'enable_fine_management', icon: 'bi-currency-exchange', label: 'Fine Management', desc: 'Manage violation fines and payments',        default: true },
-            { key: 'enable_tenant_tracking', icon: 'bi-people',            label: 'Tenant Tracking', desc: 'Track renters and non-owner occupants',      default: true },
+            { key: 'enable_membership_fee',  icon: 'bi-person-badge',      label: 'Membership Fee',  desc: 'Charge a one-time membership fee per owner', default: true, plan: 'starter' },
+            { key: 'enable_fine_management', icon: 'bi-currency-exchange', label: 'Fine Management', desc: 'Manage violation fines and payments',        default: true, plan: 'professional' },
+            { key: 'enable_tenant_tracking', icon: 'bi-people',            label: 'Tenant Tracking', desc: 'Track renters and non-owner occupants',      default: true, plan: 'starter' },
         ];
 
         const groupIcons = { 'Core': 'bi-shield-check', 'Financials': 'bi-cash-stack', 'Accounting': 'bi-calculator', 'Community': 'bi-people', 'Assets & Facilities': 'bi-building-gear' };
@@ -594,7 +647,16 @@ const SaasWizard = (() => {
                 const checked = s[m.key] !== undefined ? s[m.key] === '1' : m.default;
                 const parentChecked = m.requires ? (s[m.requires] !== undefined ? s[m.requires] === '1' : (modules.find(p => p.key === m.requires)?.default ?? true)) : true;
                 const effectiveChecked = checked && parentChecked;
-                const isLocked = m.required || (!parentChecked && m.requires);
+                // Only required (Core) modules are locked. Dependents stay togglable;
+                // toggling them on auto-enables their parent chain (handled in change listener).
+                const isLocked = !!m.required;
+                const isFaded = !effectiveChecked && !!m.requires && !parentChecked;
+
+                const planColors = { starter: 'primary', professional: 'success', enterprise: 'dark' };
+                const planLabels = { starter: 'Starter', professional: 'Professional', enterprise: 'Enterprise' };
+                const planBadge = m.plan && m.plan !== 'starter'
+                    ? ` <span class="badge bg-${planColors[m.plan]}-subtle text-${planColors[m.plan]} border border-${planColors[m.plan]}-subtle" style="font-size:0.6rem;vertical-align:middle;">${planLabels[m.plan]}</span>`
+                    : '';
 
                 let badge = '';
                 if (m.required) badge = ' <span class="badge bg-success-subtle text-success">Required</span>';
@@ -603,14 +665,14 @@ const SaasWizard = (() => {
 
                 return `
                 <div class="col-md-6">
-                    <div class="card h-100 ${effectiveChecked ? 'border-success' : ''} ${m.required ? 'bg-success bg-opacity-10' : ''} ${isLocked && !m.required ? 'opacity-50' : ''}">
+                    <div class="card h-100 ${effectiveChecked ? 'border-success' : ''} ${m.required ? 'bg-success bg-opacity-10' : ''} ${isFaded ? 'opacity-75' : ''}">
                         <div class="card-body py-2 px-3 d-flex align-items-center gap-3">
                             <div class="form-check form-switch mb-0">
                                 <input class="form-check-input wiz-module-toggle" type="checkbox" id="wiz-${m.key}"
-                                    data-key="${m.key}" data-requires="${m.requires || ''}" ${effectiveChecked ? 'checked' : ''} ${isLocked ? 'disabled' : ''}>
+                                    data-key="${m.key}" data-requires="${m.requires || ''}" ${m.required ? 'data-required="true"' : ''} ${effectiveChecked ? 'checked' : ''} ${isLocked ? 'disabled' : ''}>
                             </div>
                             <div class="flex-grow-1">
-                                <div class="fw-semibold small"><i class="bi ${m.icon} me-1 text-success"></i>${esc(m.label)}${badge}</div>
+                                <div class="fw-semibold small"><i class="bi ${m.icon} me-1 text-success"></i>${esc(m.label)}${planBadge}${badge}</div>
                                 <div class="text-muted" style="font-size:0.75rem;">${esc(m.desc)}</div>
                             </div>
                         </div>
@@ -623,6 +685,7 @@ const SaasWizard = (() => {
         return `
         <div class="alert alert-info alert-dismissible fade show small" role="alert">
             <i class="bi bi-lightbulb me-1"></i> Enable only the modules you need now. You can turn others on anytime later.
+            <span class="d-block mt-1"><i class="bi bi-gift me-1"></i> Features marked <span class="badge bg-success-subtle text-success border border-success-subtle" style="font-size:0.6rem">Professional</span> or <span class="badge bg-dark-subtle text-dark border border-dark-subtle" style="font-size:0.6rem">Enterprise</span> are available free during your trial. After trial, they require the corresponding plan.</span>
             <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
         </div>
         <h5 class="fw-bold mb-0"><i class="bi bi-grid-3x3 me-2 text-success"></i>System Modules</h5>
@@ -632,6 +695,11 @@ const SaasWizard = (() => {
         <div class="row g-2">
             ${features.map(f => {
                 const checked = s[f.key] !== undefined ? s[f.key] === '1' : f.default;
+                const fPlanColors = { starter: 'primary', professional: 'success', enterprise: 'dark' };
+                const fPlanLabels = { starter: 'Starter', professional: 'Professional', enterprise: 'Enterprise' };
+                const fPlanBadge = f.plan && f.plan !== 'starter'
+                    ? ` <span class="badge bg-${fPlanColors[f.plan]}-subtle text-${fPlanColors[f.plan]} border border-${fPlanColors[f.plan]}-subtle" style="font-size:0.6rem;vertical-align:middle;">${fPlanLabels[f.plan]}</span>`
+                    : '';
                 return `
                 <div class="col-md-6">
                     <div class="card h-100 ${checked ? 'border-success' : ''}">
@@ -640,7 +708,7 @@ const SaasWizard = (() => {
                                 <input class="form-check-input wiz-feature-toggle" type="checkbox" id="wiz-${f.key}" data-key="${f.key}" ${checked ? 'checked' : ''}>
                             </div>
                             <div class="flex-grow-1">
-                                <div class="fw-semibold small"><i class="bi ${f.icon} me-1 text-success"></i>${esc(f.label)}</div>
+                                <div class="fw-semibold small"><i class="bi ${f.icon} me-1 text-success"></i>${esc(f.label)}${fPlanBadge}</div>
                                 <div class="text-muted" style="font-size:0.75rem;">${esc(f.desc)}</div>
                             </div>
                         </div>
@@ -654,8 +722,250 @@ const SaasWizard = (() => {
         </div>`;
     }
 
-    // ── Step 7: Review & Launch ────────────────────────────────────────────
-    function step7() {
+    // â"€â"€ Step 7: HOA Officers â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // Captures the board roster (name, position, email, phone). Signatures
+    // are deferred to Settings post-launch (cross-host upload from SaaS to
+    // tenant filesystem is intentionally avoided in the wizard).
+    function stepOfficers() {
+        const editing = wiz.officersDirtyId;
+        const editingOfficer = editing
+            ? (editing === 'new' ? { id: 0, position: 'president', position_label: '', full_name: '', email: '', phone: '' }
+                                  : wiz.officers.find(o => o.id === editing))
+            : null;
+
+        return `
+        <div class="alert alert-info alert-dismissible fade show small" role="alert">
+            <i class="bi bi-people-fill me-1"></i>
+            List your HOA's elected board officers. They appear in DHSUD reports
+            and on Statements of Account. <strong>When you click Launch</strong>,
+            officers with email addresses are automatically invited as system users
+            with the appropriate role.
+            <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
+        </div>
+
+        <div id="wiz-officers-list">
+            ${wiz.officersLoading
+                ? '<div class="text-center py-4 text-muted"><div class="spinner-border spinner-border-sm me-2"></div>Loading officersâ€¦</div>'
+                : (wiz.officers.length === 0
+                    ? '<p class="text-muted text-center py-4 mb-0"><em>No officers added yet. Add your first one below.</em></p>'
+                    : `<div class="table-responsive">
+                        <table class="table table-sm align-middle">
+                          <thead><tr><th>Position</th><th>Name</th><th>Email</th><th>Phone</th><th class="text-end">Actions</th></tr></thead>
+                          <tbody>${wiz.officers.map(o => `
+                            <tr>
+                              <td><span class="badge bg-success bg-opacity-10 text-success">${esc(positionLabel(o))}</span></td>
+                              <td>${esc(o.full_name || '')}</td>
+                              <td>${esc(o.email || '')}</td>
+                              <td>${esc(o.phone || '')}</td>
+                              <td class="text-end">
+                                <button class="btn btn-sm btn-outline-secondary me-1 wiz-officer-edit" data-id="${o.id}"><i class="bi bi-pencil"></i></button>
+                                <button class="btn btn-sm btn-outline-danger wiz-officer-del" data-id="${o.id}"><i class="bi bi-trash"></i></button>
+                              </td>
+                            </tr>`).join('')}
+                          </tbody>
+                        </table>
+                      </div>`)}
+        </div>
+
+        ${editingOfficer ? `
+        <hr>
+        <h6 class="fw-semibold mb-3"><i class="bi bi-${editingOfficer.id ? 'pencil' : 'plus-circle'} me-2 text-success"></i>${editingOfficer.id ? 'Edit Officer' : 'Add New Officer'}</h6>
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label fw-semibold">Position <span class="text-danger">*</span></label>
+                <select class="form-select" id="wiz-of-position">
+                    ${OFFICER_POSITIONS.map(p => `<option value="${p.value}" ${editingOfficer.position === p.value ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}
+                </select>
+            </div>
+            <div class="col-md-6" id="wiz-of-label-wrap" style="${editingOfficer.position === 'other' ? '' : 'display:none'}">
+                <label class="form-label fw-semibold">Custom Label <span class="text-danger">*</span></label>
+                <input type="text" class="form-control" id="wiz-of-label" maxlength="100" value="${esc(editingOfficer.position_label || '')}" placeholder="e.g. Treasurer-elect">
+            </div>
+            <div class="col-12">
+                <label class="form-label fw-semibold">Full Name <span class="text-danger">*</span></label>
+                <input type="text" class="form-control" id="wiz-of-name" maxlength="150" value="${esc(editingOfficer.full_name || '')}" placeholder="e.g. Maria Santos">
+            </div>
+            <div class="col-md-7">
+                <label class="form-label fw-semibold">Email</label>
+                <input type="email" class="form-control" id="wiz-of-email" maxlength="255" value="${esc(editingOfficer.email || '')}" placeholder="officer@example.com">
+                <div class="form-text">If provided, this officer will receive a system invite at launch.</div>
+            </div>
+            <div class="col-md-5">
+                <label class="form-label fw-semibold">Phone</label>
+                <input type="tel" class="form-control" id="wiz-of-phone" maxlength="50" value="${esc(editingOfficer.phone || '')}" placeholder="(043) 555-1234">
+            </div>
+        </div>
+        <div class="text-end mt-3">
+            <button class="btn btn-link text-muted me-2" id="wiz-of-cancel">Cancel</button>
+            <button class="btn btn-success" id="wiz-of-save"><i class="bi bi-check-circle me-1"></i>Save Officer</button>
+        </div>
+        ` : `
+        <div class="text-center mt-3">
+            <button class="btn btn-outline-success" id="wiz-of-add"><i class="bi bi-plus-circle me-1"></i>Add Officer</button>
+        </div>`}`;
+    }
+
+    function positionLabel(o) {
+        if (o.position === 'other' && o.position_label) return o.position_label;
+        const p = OFFICER_POSITIONS.find(x => x.value === o.position);
+        return p ? p.label : (o.position || '');
+    }
+
+    // Step 8: Team & Permissions
+    // Invite NON-officer admin users (property managers, accountants, ops
+    // staff). Stored as JSON in tenant settings until Launch, where each
+    // entry becomes a real `users` row with must_change_password=1.
+    function stepTeam() {
+        const editing = wiz.teamDirtyId;
+        const editingMember = editing
+            ? (editing === 'new'
+                ? { id: 0, full_name: '', email: '', role: 'admin' }
+                : wiz.team.find(m => m.id === editing))
+            : null;
+
+        return `
+        <div class="alert alert-info alert-dismissible fade show small" role="alert">
+            <i class="bi bi-person-badge me-1"></i>
+            Invite people who help <em>operate</em> your HOA but aren't board officers &mdash;
+            property managers, bookkeepers, ops staff, etc. Each invitee gets a system
+            user account with the role you choose. Officers (previous step) are invited
+            automatically; this step is only for non-officer staff.
+            <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
+        </div>
+
+        <div id="wiz-team-list">
+            ${wiz.teamLoading
+                ? '<div class="text-center py-4 text-muted"><div class="spinner-border spinner-border-sm me-2"></div>Loading invites&hellip;</div>'
+                : (wiz.team.length === 0
+                    ? '<p class="text-muted text-center py-4 mb-0"><em>No additional team members yet. Add someone or skip to the next step.</em></p>'
+                    : `<div class="table-responsive">
+                        <table class="table table-sm align-middle">
+                          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th class="text-end">Actions</th></tr></thead>
+                          <tbody>${wiz.team.map(m => `
+                            <tr>
+                              <td>${esc(m.full_name || '')}</td>
+                              <td>${esc(m.email || '')}</td>
+                              <td><span class="badge bg-success bg-opacity-10 text-success">${esc(roleLabel(m.role))}</span></td>
+                              <td class="text-end">
+                                <button class="btn btn-sm btn-outline-secondary me-1 wiz-team-edit" data-id="${m.id}"><i class="bi bi-pencil"></i></button>
+                                <button class="btn btn-sm btn-outline-danger wiz-team-del" data-id="${m.id}"><i class="bi bi-trash"></i></button>
+                              </td>
+                            </tr>`).join('')}
+                          </tbody>
+                        </table>
+                      </div>`)}
+        </div>
+
+        ${editingMember ? `
+        <hr>
+        <h6 class="fw-semibold mb-3"><i class="bi bi-${editingMember.id ? 'pencil' : 'plus-circle'} me-2 text-success"></i>${editingMember.id ? 'Edit Team Member' : 'Add Team Member'}</h6>
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label fw-semibold">Full Name <span class="text-danger">*</span></label>
+                <input type="text" class="form-control" id="wiz-tm-name" maxlength="150" value="${esc(editingMember.full_name || '')}" placeholder="e.g. Juan Dela Cruz">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-semibold">Email <span class="text-danger">*</span></label>
+                <input type="email" class="form-control" id="wiz-tm-email" maxlength="255" value="${esc(editingMember.email || '')}" placeholder="staff@example.com">
+            </div>
+            <div class="col-12">
+                <label class="form-label fw-semibold">Role <span class="text-danger">*</span></label>
+                <div class="row g-2">
+                    ${TEAM_ROLES.map(r => `
+                    <div class="col-md-6">
+                        <label class="card border ${editingMember.role === r.value ? 'border-success' : ''} h-100" style="cursor:pointer;">
+                            <div class="card-body p-2">
+                                <div class="form-check mb-0">
+                                    <input class="form-check-input wiz-tm-role" type="radio" name="wiz-tm-role" value="${r.value}" ${editingMember.role === r.value ? 'checked' : ''}>
+                                    <span class="form-check-label fw-semibold ms-1">${esc(r.label)}</span>
+                                </div>
+                                <div class="text-muted small ms-4">${esc(r.desc)}</div>
+                            </div>
+                        </label>
+                    </div>`).join('')}
+                </div>
+            </div>
+        </div>
+        <div class="text-end mt-3">
+            <button class="btn btn-link text-muted me-2" id="wiz-tm-cancel">Cancel</button>
+            <button class="btn btn-success" id="wiz-tm-save"><i class="bi bi-check-circle me-1"></i>Save Invite</button>
+        </div>
+        ` : `
+        <div class="text-center mt-3">
+            <button class="btn btn-outline-success" id="wiz-tm-add"><i class="bi bi-plus-circle me-1"></i>Add Team Member</button>
+        </div>`}`;
+    }
+
+    function roleLabel(role) {
+        const r = TEAM_ROLES.find(x => x.value === role);
+        return r ? r.label : (role || '');
+    }
+
+    function stepProperties() {
+        const totalRows = wiz.propertyRows.length;
+        const errs = wiz.propertyImportErrors;
+        return `
+        <div class="alert alert-info alert-dismissible fade show small" role="alert">
+            <i class="bi bi-houses me-1"></i>
+            <strong>Optional:</strong> Bulk-import your lots from a CSV. You can also add properties one-by-one later from the dashboard.
+            <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
+        </div>
+
+        <div class="border border-2 border-dashed rounded p-4 text-center mb-3" id="wiz-prop-drop">
+            <i class="bi bi-cloud-arrow-up text-success mb-2" style="font-size:2.2rem;"></i>
+            <h6 class="fw-semibold">Drop your CSV here or click to browse</h6>
+            <p class="text-muted small mb-2">Required columns: <code>block</code>, <code>lot</code>, <code>lot_area</code>. Optional: <code>model</code>.</p>
+            <input type="file" id="wiz-prop-file" accept=".csv,text/csv" class="d-none">
+            <button class="btn btn-outline-success btn-sm" id="wiz-prop-browse"><i class="bi bi-folder2-open me-1"></i>Choose File</button>
+            <div class="mt-2 small text-muted">
+                <a href="data:text/csv;charset=utf-8,block%2Clot%2Clot_area%2Cmodel%0AA%2C1%2C150.5%2CDuplex%0AA%2C2%2C175%2CSingle%0A" download="properties_template.csv">Download CSV template</a>
+            </div>
+        </div>
+
+        ${totalRows > 0 ? `
+        <div class="card mb-3">
+            <div class="card-header py-2 d-flex align-items-center">
+                <strong>${totalRows} row${totalRows === 1 ? '' : 's'} ready to import</strong>
+                <button class="btn btn-sm btn-link text-danger ms-auto" id="wiz-prop-clear">Clear</button>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive" style="max-height:240px">
+                    <table class="table table-sm table-striped mb-0 small">
+                        <thead><tr><th>#</th><th>Block</th><th>Lot</th><th>Area</th><th>Model</th></tr></thead>
+                        <tbody>${wiz.propertyRows.slice(0, 200).map((r, i) => `
+                            <tr><td>${i + 1}</td><td>${esc(r.block)}</td><td>${esc(r.lot)}</td><td>${esc(String(r.lot_area || ''))}</td><td>${esc(r.model || '')}</td></tr>`).join('')}
+                        </tbody>
+                    </table>
+                </div>
+                ${totalRows > 200 ? `<div class="text-muted small p-2">â€¦and ${totalRows - 200} more.</div>` : ''}
+            </div>
+        </div>
+        ` : ''}
+
+        ${errs.length > 0 ? `
+        <div class="alert alert-warning small">
+            <strong><i class="bi bi-exclamation-triangle me-1"></i>${errs.length} issue${errs.length === 1 ? '' : 's'}:</strong>
+            <ul class="mb-0 mt-1">${errs.slice(0, 10).map(e => `<li>${esc(e)}</li>`).join('')}</ul>
+            ${errs.length > 10 ? `<small>â€¦and ${errs.length - 10} more.</small>` : ''}
+        </div>` : ''}
+
+        ${totalRows > 0 ? `
+        <div class="text-end">
+            <button class="btn btn-success" id="wiz-prop-import" ${wiz.propertiesImporting ? 'disabled' : ''}>
+                ${wiz.propertiesImporting
+                    ? '<span class="spinner-border spinner-border-sm me-1"></span>Importingâ€¦'
+                    : `<i class="bi bi-cloud-upload me-1"></i>Import ${totalRows} Properties`}
+            </button>
+        </div>` : ''}
+
+        ${wiz.propertiesImported > 0 ? `
+        <div class="alert alert-success mt-3 mb-0 small">
+            <i class="bi bi-check-circle me-1"></i><strong>${wiz.propertiesImported}</strong> properties imported successfully.
+        </div>` : ''}`;
+    }
+
+    // â"€â"€ Step 9: Review & Launch â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    function stepReview() {
         const s = wiz.settings;
         const mode = s.dues_billing_mode || 'per_sqm';
         const penaltyEnabled = s.penalty_enabled === '1';
@@ -663,6 +973,8 @@ const SaasWizard = (() => {
         const smtpConfigured = s.smtp_host && s.smtp_host !== 'smtp.example.com' && s.smtp_host !== '';
         const moduleKeys = Object.keys(s).filter(k => k.startsWith('module_') && k.endsWith('_enabled'));
         const enabledModules = moduleKeys.filter(k => s[k] === '1').length;
+        const officerCount = wiz.officers.length;
+        const officersWithEmail = wiz.officers.filter(o => o.email).length;
 
         return `
         <div class="text-center mb-4">
@@ -679,9 +991,9 @@ const SaasWizard = (() => {
                     <div class="card-body">
                         <h6 class="fw-semibold text-success"><i class="bi bi-building me-1"></i>HOA Identity</h6>
                         <table class="table table-sm table-borderless mb-0 small">
-                            <tr><td class="text-muted" style="width:40%">Name</td><td class="fw-medium">${esc(s.company_name || '—')}</td></tr>
-                            <tr><td class="text-muted">Email</td><td>${esc(s.hoa_contact_email || '—')}</td></tr>
-                            <tr><td class="text-muted">Phone</td><td>${esc(s.hoa_contact_phone || '—')}</td></tr>
+                            <tr><td class="text-muted" style="width:40%">Name</td><td class="fw-medium">${esc(s.company_name || 'â€"')}</td></tr>
+                            <tr><td class="text-muted">Email</td><td>${esc(s.hoa_contact_email || 'â€"')}</td></tr>
+                            <tr><td class="text-muted">Phone</td><td>${esc(s.hoa_contact_phone || 'â€"')}</td></tr>
                         </table>
                     </div>
                 </div>
@@ -746,6 +1058,56 @@ const SaasWizard = (() => {
                     </div>
                 </div>
             </div>
+            <div class="col-md-6">
+                <div class="card h-100 border-0 bg-light">
+                    <div class="card-body">
+                        <h6 class="fw-semibold text-success"><i class="bi bi-people-fill me-1"></i>Officers</h6>
+                        <p class="small mb-0">
+                            <span class="badge bg-success">${officerCount}</span> officer${officerCount === 1 ? '' : 's'}
+                            ${officersWithEmail > 0 ? `<span class="text-muted ms-2">(${officersWithEmail} will receive an invite)</span>` : ''}
+                        </p>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="card h-100 border-0 bg-light">
+                    <div class="card-body">
+                        <h6 class="fw-semibold text-success"><i class="bi bi-person-badge me-1"></i>Team</h6>
+                        <p class="small mb-0"><span class="badge bg-success">${wiz.team.length}</span> team member${wiz.team.length === 1 ? '' : 's'} will be invited</p>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="card h-100 border-0 bg-light">
+                    <div class="card-body">
+                        <h6 class="fw-semibold text-success"><i class="bi bi-houses me-1"></i>Properties</h6>
+                        <p class="small mb-0"><span class="badge bg-success">${wiz.propertiesImported}</span> imported</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <hr class="my-4">
+        <h6 class="fw-semibold mb-3"><i class="bi bi-shield-check me-2 text-success"></i>Acceptance Required</h6>
+        <div class="card border-success mb-2">
+            <div class="card-body py-3">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="wiz-accept-terms" ${wiz.acceptTerms ? 'checked' : ''}>
+                    <label class="form-check-label small" for="wiz-accept-terms">
+                        I have read and agree to the <a href="/terms.html" target="_blank">Terms of Service</a> (version ${esc(wiz.termsVersion || '2026.04')}).
+                    </label>
+                </div>
+            </div>
+        </div>
+        <div class="card border-success">
+            <div class="card-body py-3">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="wiz-accept-dpa" ${wiz.acceptDpa ? 'checked' : ''}>
+                    <label class="form-check-label small" for="wiz-accept-dpa">
+                        I consent to processing of personal data per the <a href="/privacy.html" target="_blank">Data Privacy Notice</a> (RA 10173).
+                    </label>
+                </div>
+            </div>
         </div>
 
         <div class="alert alert-success mt-4 mb-0 text-center">
@@ -754,7 +1116,10 @@ const SaasWizard = (() => {
         </div>`;
     }
 
-    // ── Collect Step Data ──────────────────────────────────────────────────
+    // â"€â"€ Legacy alias kept so older code paths compile (renderStepContent
+    // now switches on stepReview/stepOfficers/stepProperties directly).
+    function step7() { return stepReview(); }
+    // â"€â"€ Collect Step Data â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     function collectStepData(step) {
         const data = {};
         switch (step) {
@@ -810,12 +1175,18 @@ const SaasWizard = (() => {
                 data.module_properties_enabled = '1';
                 break;
             case 7:
+            case 8:
+            case 9:
+            case 10:
+                // Steps 7-10 don't write settings via save_wizard; they call
+                // dedicated endpoints (save_wizard_officer, save_wizard_team,
+                // save_wizard_properties, launch_hoa).
                 break;
         }
         return data;
     }
 
-    // ── Validate Step Data ─────────────────────────────────────────────────
+    // â"€â"€ Validate Step Data â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     function validateStep(step, data) {
         switch (step) {
             case 1:
@@ -841,25 +1212,35 @@ const SaasWizard = (() => {
                 if (host && !user) return 'Please enter the SMTP username/email.';
                 break;
             }
+            case 10:
+                if (!wiz.acceptTerms || !document.getElementById('wiz-accept-terms')?.checked)
+                    return 'Please accept the Terms of Service to continue.';
+                if (!wiz.acceptDpa   || !document.getElementById('wiz-accept-dpa')?.checked)
+                    return 'Please accept the Data Privacy Notice to continue.';
+                break;
         }
         return null;
     }
 
-    // ── Event Binding ──────────────────────────────────────────────────────
+    // â"€â"€ Event Binding â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     function bindEvents(container) {
         container.querySelector('#wizard-next')?.addEventListener('click', () => doNext(container));
         container.querySelector('#wizard-prev')?.addEventListener('click', () => doPrev(container));
         container.querySelector('#wizard-skip-step')?.addEventListener('click', () => doSkipStep(container));
         container.querySelector('#wizard-launch')?.addEventListener('click', () => doLaunch(container));
 
-        // Step indicator click
+        // Step indicator click - allow free navigation to ANY step. The
+        // user explicitly asked to be able to start at step 1 even after
+        // partial progress; symmetrically we let them jump forward too.
         container.querySelectorAll('.wizard-step-dot[data-step]').forEach(dot => {
             dot.addEventListener('click', () => {
                 const target = parseInt(dot.dataset.step);
-                if (target < wiz.currentStep) {
-                    wiz.currentStep = target;
-                    render(container);
-                }
+                if (!Number.isFinite(target) || target < 1 || target > wiz.totalSteps) return;
+                if (target === wiz.currentStep) return;
+                wiz.currentStep = target;
+                render(container);
+                if (target === 7) loadOfficers(container);
+                if (target === 8) loadTeam(container);
             });
         });
     }
@@ -938,59 +1319,98 @@ const SaasWizard = (() => {
                 });
                 document.getElementById('wiz-disable-all')?.addEventListener('click', () => {
                     document.querySelectorAll('.wiz-module-toggle, .wiz-feature-toggle').forEach(el => {
-                        if (el.closest('.card')?.querySelector('.badge.bg-success-subtle')) return;
-                        el.checked = false; el.closest('.card')?.classList.remove('border-success');
-                    });
-                    document.querySelectorAll('.wiz-module-toggle[data-requires]').forEach(el => {
-                        const parent = document.getElementById(`wiz-${el.dataset.requires}`);
-                        if (!parent?.checked) { el.checked = false; el.disabled = true; const c = el.closest('.card'); if (c) { c.classList.remove('border-success'); c.classList.add('opacity-50'); } }
+                        // Skip required modules - must always stay checked/enabled
+                        if (el.dataset.required === 'true') return;
+                        el.checked = false;
+                        el.disabled = false; // keep togglable so user can re-enable individually
+                        const card = el.closest('.card');
+                        if (card) { card.classList.remove('border-success'); card.classList.remove('opacity-50'); }
                     });
                 });
                 document.querySelectorAll('.wiz-module-toggle, .wiz-feature-toggle').forEach(el => {
                     el.addEventListener('change', function() {
                         this.closest('.card')?.classList.toggle('border-success', this.checked);
                         const myKey = this.dataset.key;
+                        // When enabling a dependent, auto-enable its parent chain
+                        if (this.checked && this.dataset.requires) {
+                            let parentKey = this.dataset.requires;
+                            const seen = new Set();
+                            while (parentKey && !seen.has(parentKey)) {
+                                seen.add(parentKey);
+                                const parent = document.getElementById(`wiz-${parentKey}`);
+                                if (!parent) break;
+                                if (!parent.checked) {
+                                    parent.checked = true;
+                                    parent.closest('.card')?.classList.add('border-success');
+                                    parent.closest('.card')?.classList.remove('opacity-50');
+                                }
+                                parentKey = parent.dataset.requires || null;
+                            }
+                        }
+                        // When disabling a parent, uncheck dependents but keep them togglable
                         if (!this.checked) {
                             document.querySelectorAll(`.wiz-module-toggle[data-requires="${myKey}"]`).forEach(dep => {
-                                dep.checked = false; dep.disabled = true;
-                                const c = dep.closest('.card'); if (c) { c.classList.remove('border-success'); c.classList.add('opacity-50'); }
-                            });
-                        }
-                        if (this.checked) {
-                            document.querySelectorAll(`.wiz-module-toggle[data-requires="${myKey}"]`).forEach(dep => {
-                                dep.disabled = false; dep.closest('.card')?.classList.remove('opacity-50');
+                                if (dep.dataset.required === 'true') return;
+                                dep.checked = false;
+                                const c = dep.closest('.card'); if (c) { c.classList.remove('border-success'); }
                             });
                         }
                     });
                 });
                 break;
+            case 7:
+                bindOfficerEvents();
+                break;
+            case 8:
+                bindTeamEvents();
+                break;
+            case 9:
+                bindPropertyEvents();
+                break;
+            case 10:
+                document.getElementById('wiz-accept-terms')?.addEventListener('change', function() {
+                    wiz.acceptTerms = !!this.checked;
+                });
+                document.getElementById('wiz-accept-dpa')?.addEventListener('change', function() {
+                    wiz.acceptDpa = !!this.checked;
+                });
+                break;
         }
     }
 
-    // ── Navigation Actions ─────────────────────────────────────────────────
+    // â"€â"€ Navigation Actions â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
     async function doNext(container) {
         if (wiz.saving) return;
         const data = collectStepData(wiz.currentStep);
         const error = validateStep(wiz.currentStep, data);
         if (error) { toast(error, 'warning'); return; }
 
-        wiz.saving = true;
-        const btn = container.querySelector('#wizard-next');
-        if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving...'; }
+        // Steps 7 (officers) and 8 (properties) write via dedicated endpoints
+        // already; doNext() just advances the wizard. Step 1-6 still POST
+        // through save_wizard.
+        if (wiz.currentStep < 7) {
+            wiz.saving = true;
+            const btn = container.querySelector('#wizard-next');
+            if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving...'; }
 
-        const res = await api('save_wizard', { step: wiz.currentStep, settings: data });
-        wiz.saving = false;
-        if (btn) { btn.disabled = false; btn.innerHTML = 'Save & Continue <i class="bi bi-arrow-right ms-1"></i>'; }
+            const res = await api('save_wizard', { step: wiz.currentStep, settings: data });
+            wiz.saving = false;
+            if (btn) { btn.disabled = false; btn.innerHTML = 'Save & Continue <i class="bi bi-arrow-right ms-1"></i>'; }
 
-        if (!res || res.status !== 'success') {
-            toast(res?.message || 'Failed to save. Please try again.', 'danger');
-            return;
+            if (!res || res.status !== 'success') {
+                toast(res?.message || 'Failed to save. Please try again.', 'danger');
+                return;
+            }
+            Object.assign(wiz.settings, data);
+            toast('Saved!', 'success');
         }
 
-        Object.assign(wiz.settings, data);
-        wiz.currentStep++;
-        toast('Saved!', 'success');
-        render(container);
+        if (wiz.currentStep < wiz.totalSteps) {
+            wiz.currentStep++;
+            render(container);
+            if (wiz.currentStep === 7) await loadOfficers(container);
+            if (wiz.currentStep === 8) await loadTeam(container);
+        }
     }
 
     function doPrev(container) {
@@ -1005,29 +1425,121 @@ const SaasWizard = (() => {
             toast('Steps 1 and 2 are required.', 'warning');
             return;
         }
+        if (wiz.currentStep >= wiz.totalSteps) return;
         wiz.currentStep++;
         render(container);
+        if (wiz.currentStep === 7) await loadOfficers(container);
+        if (wiz.currentStep === 8) await loadTeam(container);
     }
 
     async function doLaunch(container) {
-        if (wiz.saving) return;
-        wiz.saving = true;
-        const btn = container.querySelector('#wizard-launch');
-        if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Launching...'; }
+        if (wiz.launching) return;
 
-        const res = await api('complete_wizard', {});
-        wiz.saving = false;
-        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-rocket-takeoff me-2"></i>Launch My HOA System'; }
-
-        if (!res || res.status !== 'success') {
-            toast(res?.message || 'Failed to complete wizard.', 'danger');
+        // Read final acceptance state
+        wiz.acceptTerms = !!document.getElementById('wiz-accept-terms')?.checked;
+        wiz.acceptDpa   = !!document.getElementById('wiz-accept-dpa')?.checked;
+        if (!wiz.acceptTerms || !wiz.acceptDpa) {
+            toast('Please accept the Terms of Service AND the Data Privacy Notice to continue.', 'warning');
             return;
         }
 
-        toast('Setup complete! Your HOA system is ready.', 'success');
-        // Reset state so dashboard reloads fresh
-        wiz.loaded = false;
-        if (_navigateFn) _navigateFn('dashboard');
+        wiz.launching = true;
+        await runPhasedLaunch(container);
+    }
+
+    /**
+     * Multi-phase launch UI. Replaces the wizard contents with a phased
+     * progress display while the backend executes the atomic launch_hoa
+     * call. Phases are visual only - the actual work runs server-side
+     * inside one transactional flow.
+     */
+    async function runPhasedLaunch(container) {
+        const phases = [
+            { icon: 'bi-database',          label: 'Creating HOA instance…',           ms: 600 },
+            { icon: 'bi-people-fill',       label: 'Inviting HOA officers…',           ms: 600 },
+            { icon: 'bi-person-badge',      label: 'Inviting team members…',           ms: 500 },
+            { icon: 'bi-houses',            label: 'Registering properties…',          ms: 500 },
+            { icon: 'bi-receipt',           label: 'Setting billing defaults…',        ms: 600 },
+            { icon: 'bi-shield-check',      label: 'Recording your acceptance…',       ms: 500 },
+            { icon: 'bi-rocket-takeoff',    label: 'Applying your HOA configuration…', ms: 600 },
+        ];
+
+        const wrap = container.querySelector('.setup-wizard') || container;
+        wrap.innerHTML = `
+        <div class="text-center" style="padding:48px 16px;">
+            <div class="d-inline-flex align-items-center justify-content-center rounded-circle bg-success bg-opacity-10 mb-4" style="width:88px;height:88px;">
+                <i class="bi bi-rocket-takeoff text-success" style="font-size:2.4rem;"></i>
+            </div>
+            <h3 class="fw-bold mb-1">Launching your HOA system</h3>
+            <p class="text-muted mb-4">This will only take a moment…</p>
+            <ul class="list-unstyled text-start mx-auto" style="max-width:420px;" id="wiz-launch-phases">
+                ${phases.map((p, i) => `
+                <li class="d-flex align-items-center gap-3 py-2" id="wiz-phase-${i}">
+                    <div class="d-flex align-items-center justify-content-center rounded-circle border border-secondary-subtle bg-light text-muted" style="width:36px;height:36px;">
+                        <i class="bi ${p.icon}"></i>
+                    </div>
+                    <span class="text-muted flex-grow-1">${esc(p.label)}</span>
+                    <span class="phase-status" data-i="${i}"></span>
+                </li>`).join('')}
+            </ul>
+        </div>`;
+
+        // Kick off the actual backend call in parallel with the visual phases
+        const apiCall = api('launch_hoa', { accept_terms: 1, accept_dpa: 1 });
+
+        for (let i = 0; i < phases.length; i++) {
+            const li = document.getElementById(`wiz-phase-${i}`);
+            if (li) {
+                li.querySelector('.rounded-circle')?.classList.replace('text-muted', 'text-success');
+                li.querySelector('.rounded-circle')?.classList.replace('bg-light', 'bg-success');
+                li.querySelector('.rounded-circle')?.classList.add('text-white');
+                const status = li.querySelector('.phase-status');
+                if (status) status.innerHTML = '<span class="spinner-border spinner-border-sm text-success"></span>';
+            }
+            await new Promise(r => setTimeout(r, phases[i].ms));
+            if (li) {
+                const status = li.querySelector('.phase-status');
+                if (status) status.innerHTML = '<i class="bi bi-check-circle-fill text-success"></i>';
+                li.querySelector('span.text-muted')?.classList.replace('text-muted', 'text-dark');
+            }
+        }
+
+        // Wait for backend
+        const res = await apiCall;
+
+        if (!res || res.status !== 'success') {
+            wrap.innerHTML = `
+            <div class="text-center" style="padding:48px 16px;">
+                <div class="d-inline-flex align-items-center justify-content-center rounded-circle bg-danger bg-opacity-10 mb-3" style="width:72px;height:72px;">
+                    <i class="bi bi-x-circle text-danger" style="font-size:2rem;"></i>
+                </div>
+                <h4 class="fw-bold text-danger mb-2">Launch failed</h4>
+                <p class="text-muted">${esc(res?.message || 'Unknown error.')}</p>
+                <button class="btn btn-outline-secondary" id="wiz-launch-retry"><i class="bi bi-arrow-counterclockwise me-1"></i>Back to Review</button>
+            </div>`;
+            wrap.querySelector('#wiz-launch-retry')?.addEventListener('click', () => {
+                wiz.launching = false;
+                render(container);
+            });
+            return;
+        }
+
+        // Success - brief celebration, then bounce to dashboard
+        wrap.innerHTML = `
+        <div class="text-center" style="padding:48px 16px;">
+            <div class="d-inline-flex align-items-center justify-content-center rounded-circle bg-success mb-3" style="width:88px;height:88px;">
+                <i class="bi bi-check-circle text-white" style="font-size:2.6rem;"></i>
+            </div>
+            <h3 class="fw-bold text-success mb-2">Your HOA is live!</h3>
+            <p class="text-muted mb-3">${esc(res.message || 'Setup complete.')}</p>
+            ${res.summary?.officers_invited ? `<p class="small text-muted mb-3">
+                <i class="bi bi-envelope-check me-1"></i>${res.summary.officers_invited} officer invitation(s) sent.
+            </p>` : ''}
+            <button class="btn btn-success btn-lg" id="wiz-go-dashboard"><i class="bi bi-speedometer2 me-2"></i>Go to Dashboard</button>
+        </div>`;
+        const goto = () => { wiz.loaded = false; if (_navigateFn) _navigateFn('dashboard'); };
+        wrap.querySelector('#wiz-go-dashboard')?.addEventListener('click', goto);
+        setTimeout(goto, 2500);
     }
 
     function reset() {
@@ -1035,6 +1547,255 @@ const SaasWizard = (() => {
         wiz.settings = {};
         wiz.saving = false;
         wiz.loaded = false;
+        wiz.officers = [];
+        wiz.officersDirtyId = null;
+        wiz.team = [];
+        wiz.teamDirtyId = null;
+        wiz.propertyRows = [];
+        wiz.propertyImportErrors = [];
+        wiz.propertiesImported = 0;
+        wiz.acceptTerms = false;
+        wiz.acceptDpa = false;
+        wiz.launching = false;
+    }
+
+    // ── Step 7 helpers: Officers ────────────────────────────────────────────
+    async function loadOfficers(container) {
+        wiz.officersLoading = true;
+        renderStepContent();
+        const res = await api('get_wizard_officers', {}, 'GET');
+        wiz.officersLoading = false;
+        wiz.officers = (res && res.status === 'success') ? (res.data || []) : [];
+        renderStepContent();
+    }
+
+    function bindOfficerEvents() {
+        const container = document.querySelector('.setup-wizard')?.parentElement || document;
+
+        document.getElementById('wiz-of-add')?.addEventListener('click', () => {
+            wiz.officersDirtyId = 'new';
+            renderStepContent();
+        });
+        document.getElementById('wiz-of-cancel')?.addEventListener('click', () => {
+            wiz.officersDirtyId = null;
+            renderStepContent();
+        });
+        document.getElementById('wiz-of-position')?.addEventListener('change', function() {
+            const wrap = document.getElementById('wiz-of-label-wrap');
+            if (wrap) wrap.style.display = this.value === 'other' ? '' : 'none';
+        });
+        document.querySelectorAll('.wiz-officer-edit').forEach(btn => {
+            btn.addEventListener('click', () => {
+                wiz.officersDirtyId = parseInt(btn.dataset.id);
+                renderStepContent();
+            });
+        });
+        document.querySelectorAll('.wiz-officer-del').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const id = parseInt(btn.dataset.id);
+                if (!confirm('Remove this officer?')) return;
+                const res = await api('delete_wizard_officer', { id });
+                if (res && res.status === 'success') {
+                    wiz.officers = wiz.officers.filter(o => o.id !== id);
+                    renderStepContent();
+                    toast('Officer removed.', 'success');
+                } else {
+                    toast(res?.message || 'Failed to remove.', 'danger');
+                }
+            });
+        });
+        document.getElementById('wiz-of-save')?.addEventListener('click', async () => {
+            const id = wiz.officersDirtyId === 'new' ? 0 : wiz.officersDirtyId;
+            const payload = {
+                id,
+                position:       document.getElementById('wiz-of-position')?.value || 'president',
+                position_label: document.getElementById('wiz-of-label')?.value?.trim() || '',
+                full_name:      document.getElementById('wiz-of-name')?.value?.trim() || '',
+                email:          document.getElementById('wiz-of-email')?.value?.trim() || '',
+                phone:          document.getElementById('wiz-of-phone')?.value?.trim() || '',
+            };
+            if (!payload.full_name) { toast('Officer name is required.', 'warning'); return; }
+            if (payload.position === 'other' && !payload.position_label) { toast('Custom label is required for "other".', 'warning'); return; }
+            const res = await api('save_wizard_officer', payload);
+            if (res && res.status === 'success') {
+                toast('Officer saved.', 'success');
+                wiz.officersDirtyId = null;
+                await loadOfficers(container);
+            } else {
+                toast(res?.message || 'Failed to save officer.', 'danger');
+            }
+        });
+    }
+
+    // ── Step 8 helpers: Properties CSV ──────────────────────────────────────────
+    function _csvParse(text) {
+        const rows = [];
+        const errors = [];
+        if (!text || !text.trim()) return { rows, errors };
+
+        // Robust CSV: quoted fields, escaped quotes, CRLF/LF handling.
+        const lines = [];
+        let cur = '', inQ = false;
+        for (let i = 0; i < text.length; i++) {
+            const c = text[i];
+            if (c === '"') { inQ = !inQ; cur += c; continue; }
+            if ((c === '\n' || c === '\r') && !inQ) {
+                if (c === '\r' && text[i + 1] === '\n') i++;
+                if (cur.trim() !== '' || cur === '') lines.push(cur);
+                cur = '';
+                continue;
+            }
+            cur += c;
+        }
+        if (cur !== '') lines.push(cur);
+
+        if (lines.length === 0) return { rows, errors };
+
+        const splitRow = (row) => {
+            const out = []; let s = '', q = false;
+            for (let i = 0; i < row.length; i++) {
+                const c = row[i];
+                if (c === '"') {
+                    if (q && row[i + 1] === '"') { s += '"'; i++; continue; }
+                    q = !q; continue;
+                }
+                if (c === ',' && !q) { out.push(s); s = ''; continue; }
+                s += c;
+            }
+            out.push(s);
+            return out;
+        };
+
+        const headers = splitRow(lines.shift()).map(h => h.trim().toLowerCase());
+        const required = ['block', 'lot', 'lot_area'];
+        for (const r of required) {
+            if (!headers.includes(r)) {
+                errors.push(`Missing required column: "${r}".`);
+            }
+        }
+        if (errors.length > 0) return { rows, errors };
+
+        const dataLines = lines.filter(l => l.trim() !== '');
+        if (dataLines.length > 2000) {
+            errors.push(`File has ${dataLines.length} rows; only the first 2,000 will be imported.`);
+        }
+
+        for (let i = 0; i < Math.min(dataLines.length, 2000); i++) {
+            const cols = splitRow(dataLines[i]);
+            const row = {};
+            headers.forEach((h, j) => { row[h] = (cols[j] ?? '').trim(); });
+            rows.push(row);
+        }
+        return { rows, errors };
+    }
+
+    function bindPropertyEvents() {
+        const file = document.getElementById('wiz-prop-file');
+        document.getElementById('wiz-prop-browse')?.addEventListener('click', () => file?.click());
+        document.getElementById('wiz-prop-clear')?.addEventListener('click', () => {
+            wiz.propertyRows = []; wiz.propertyImportErrors = [];
+            renderStepContent();
+        });
+        file?.addEventListener('change', async (e) => {
+            const f = e.target.files?.[0];
+            if (!f) return;
+            if (f.size > 5 * 1024 * 1024) { toast('CSV file too large (max 5 MB).', 'warning'); return; }
+            const txt = await f.text();
+            const parsed = _csvParse(txt);
+            wiz.propertyRows = parsed.rows;
+            wiz.propertyImportErrors = parsed.errors;
+            renderStepContent();
+            toast(`${parsed.rows.length} rows ready to import.`, 'success');
+        });
+        document.getElementById('wiz-prop-import')?.addEventListener('click', async () => {
+            if (wiz.propertyRows.length === 0) return;
+            wiz.propertiesImporting = true;
+            renderStepContent();
+            const res = await api('save_wizard_properties', { rows: wiz.propertyRows });
+            wiz.propertiesImporting = false;
+            if (res && res.status === 'success') {
+                wiz.propertiesImported += (res.inserted || 0);
+                wiz.propertyRows = [];
+                wiz.propertyImportErrors = res.errors || [];
+                toast(`Imported ${res.inserted} properties${res.skipped ? ` (${res.skipped} skipped)` : ''}.`, 'success');
+            } else {
+                toast(res?.message || 'Import failed.', 'danger');
+            }
+            renderStepContent();
+        });
+    }
+
+    // Step 8 helpers: Team & Permissions
+    async function loadTeam(container) {
+        wiz.teamLoading = true;
+        renderStepContent();
+        const res = await api('get_wizard_team', {}, 'GET');
+        wiz.teamLoading = false;
+        wiz.team = (res && res.status === 'success') ? (res.data || []) : [];
+        renderStepContent();
+    }
+
+    function bindTeamEvents() {
+        document.getElementById('wiz-tm-add')?.addEventListener('click', () => {
+            wiz.teamDirtyId = 'new';
+            renderStepContent();
+        });
+        document.getElementById('wiz-tm-cancel')?.addEventListener('click', () => {
+            wiz.teamDirtyId = null;
+            renderStepContent();
+        });
+        document.querySelectorAll('.wiz-team-edit').forEach(btn => {
+            btn.addEventListener('click', () => {
+                wiz.teamDirtyId = parseInt(btn.dataset.id);
+                renderStepContent();
+            });
+        });
+        document.querySelectorAll('.wiz-team-del').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const id = parseInt(btn.dataset.id);
+                if (!confirm('Remove this team invite?')) return;
+                const res = await api('delete_wizard_team', { id });
+                if (res && res.status === 'success') {
+                    wiz.team = res.data || wiz.team.filter(m => m.id !== id);
+                    renderStepContent();
+                    toast('Invite removed.', 'success');
+                } else {
+                    toast(res?.message || 'Failed to remove.', 'danger');
+                }
+            });
+        });
+        // Visual hint on selected role card
+        document.querySelectorAll('.wiz-tm-role').forEach(radio => {
+            radio.addEventListener('change', function() {
+                document.querySelectorAll('.wiz-tm-role').forEach(r => {
+                    const card = r.closest('.card');
+                    if (card) card.classList.toggle('border-success', r.checked);
+                });
+            });
+        });
+        document.getElementById('wiz-tm-save')?.addEventListener('click', async () => {
+            const id = wiz.teamDirtyId === 'new' ? 0 : wiz.teamDirtyId;
+            const role = document.querySelector('.wiz-tm-role:checked')?.value || 'admin';
+            const payload = {
+                id,
+                full_name: document.getElementById('wiz-tm-name')?.value?.trim() || '',
+                email:     document.getElementById('wiz-tm-email')?.value?.trim().toLowerCase() || '',
+                role,
+            };
+            if (!payload.full_name) { toast('Full name is required.', 'warning'); return; }
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)) {
+                toast('Please enter a valid email.', 'warning'); return;
+            }
+            const res = await api('save_wizard_team', payload);
+            if (res && res.status === 'success') {
+                wiz.team = res.data || wiz.team;
+                wiz.teamDirtyId = null;
+                renderStepContent();
+                toast('Invite saved.', 'success');
+            } else {
+                toast(res?.message || 'Failed to save invite.', 'danger');
+            }
+        });
     }
 
     return { init, render, reset };

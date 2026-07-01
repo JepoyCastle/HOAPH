@@ -21,9 +21,13 @@ function handle_get_announcements(PDO $pdo, array $data, int $user_id, string $r
             WHERE COALESCE(a.is_recalled, 0) = 0
             ORDER BY a.is_pinned DESC, a.created_at DESC";
     if ($limit) {
-        $sql .= " LIMIT " . $limit;
+        $sql .= " LIMIT ?";
     }
-    $stmt = $pdo->query($sql);
+    $stmt = $pdo->prepare($sql);
+    if ($limit) {
+        $stmt->bindValue(1, $limit, PDO::PARAM_INT);
+    }
+    $stmt->execute();
     return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
 }
 
@@ -35,13 +39,34 @@ function handle_get_announcements(PDO $pdo, array $data, int $user_id, string $r
 function handle_save_announcement(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
     $id = $data['id'] ?? null;
+
+    // mod_announcements_require_category — when ON, server rejects an empty
+    // or missing category so admins must classify each announcement.
+    $category = trim((string)($data['category'] ?? ''));
+    if (get_setting($pdo, 'mod_announcements_require_category') === '1' && $category === '') {
+        http_response_code(400);
+        return [
+            'status'  => 'error',
+            'message' => 'Category is required by HOA policy. Pick a category before saving.',
+        ];
+    }
+
     $params = [
         ':title'      => $data['title'] ?? '',
         ':content'    => $data['content'] ?? '',
         ':priority'   => $data['priority'] ?? 'normal',
-        ':category'   => $data['category'] ?? 'general',
+        ':category'   => $category !== '' ? $category : 'general',
         ':expires_at' => !empty($data['expires_at']) ? $data['expires_at'] : null,
     ];
+
+    // mod_announcements_auto_expire_days — when no explicit expiry is given,
+    // auto-set expires_at to N days from today so old notices roll off.
+    if ($params[':expires_at'] === null) {
+        $autoDays = (int)(get_setting($pdo, 'mod_announcements_auto_expire_days') ?: 0);
+        if ($autoDays > 0) {
+            $params[':expires_at'] = date('Y-m-d', strtotime("+{$autoDays} days"));
+        }
+    }
 
     if ($id) {
         $sql = "UPDATE announcements SET title=:title, content=:content, priority=:priority,

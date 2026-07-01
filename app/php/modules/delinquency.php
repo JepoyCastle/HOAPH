@@ -8,6 +8,14 @@ declare(strict_types=1);
  * delinquency snapshot PDF, bulk delinquent letter PDF+ZIP, delinquent recipients, email.
  */
 
+// L1: load gate-pass revocation helper when available (may already be loaded)
+if (!function_exists('revoke_gate_passes_for_delinquent_property')) {
+    $gp_module = __DIR__ . '/gate_passes.php';
+    if (file_exists($gp_module)) {
+        require_once $gp_module;
+    }
+}
+
 // ── Get Delinquents List ─────────────────────────────────────────────────────
 
 /**
@@ -126,15 +134,34 @@ function handle_generate_delinquency_snapshot(PDO $pdo, array $data, int $user_i
     $standing_data = calculate_standing_as_of($pdo, $date);
 
     $summary = ['delinquent' => 0, 'good_standing' => 0, 'on_terms' => 0, 'total' => 0];
+    $revoked_total = 0;
+
     foreach ($standing_data as $row) {
         $s = $row['standing'] ?? 'good_standing';
         if (isset($summary[$s])) {
             $summary[$s]++;
         }
         $summary['total']++;
+
+        // L1 fix: revoke active contractor/move_in passes for delinquent properties
+        if ($s === 'delinquent') {
+            $pid = (int)($row['property_id'] ?? 0);
+            if ($pid > 0 && function_exists('revoke_gate_passes_for_delinquent_property')) {
+                try {
+                    $revoked_total += revoke_gate_passes_for_delinquent_property($pdo, $pid, $user_id);
+                } catch (\Throwable $e) {
+                    error_log("[L1] Gate pass revoke failed for property {$pid}: " . $e->getMessage());
+                }
+            }
+        }
     }
 
-    return ['status' => 'success', 'summary' => $summary, 'snapshot_date' => $date];
+    return [
+        'status'        => 'success',
+        'summary'       => $summary,
+        'snapshot_date' => $date,
+        'passes_revoked'=> $revoked_total,
+    ];
 }
 
 // ── Get Property Standing History ────────────────────────────────────────────

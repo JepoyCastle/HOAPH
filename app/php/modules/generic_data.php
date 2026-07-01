@@ -49,7 +49,14 @@ function handle_get_data(PDO $pdo, array $data, int $user_id, string $role, bool
             return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
 
         case 'tenants':
-            $stmt = $pdo->query("SELECT * FROM tenant_tracking ORDER BY created_at DESC");
+            $stmt = $pdo->query(
+                "SELECT t.*, CONCAT('Blk ', p.block, ' Lot ', p.lot) AS property_label,
+                        o.first_name AS owner_first_name, o.last_name AS owner_last_name
+                 FROM tenants t
+                 JOIN properties p ON t.property_id = p.id
+                 LEFT JOIN owners o ON p.owner_id = o.id
+                 ORDER BY t.last_name, t.first_name"
+            );
             return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
 
         case 'users':
@@ -61,7 +68,10 @@ function handle_get_data(PDO $pdo, array $data, int $user_id, string $role, bool
             return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
 
         case 'payments':
-            $sql = "SELECT py.*, CONCAT('Blk ',p.block,' Lot ',p.lot) AS property_label, CONCAT(o.first_name,' ',o.last_name) AS owner_name
+            $sql = "SELECT py.*, p.block, p.lot,
+                           CONCAT('Blk ',p.block,' Lot ',p.lot) AS property_label,
+                           o.first_name AS owner_first_name, o.last_name AS owner_last_name,
+                           CONCAT(o.first_name,' ',o.last_name) AS owner_name
                     FROM payments py JOIN properties p ON py.property_id = p.id LEFT JOIN owners o ON p.owner_id = o.id WHERE 1=1";
             $params = [];
             if ($month) { $sql .= " AND MONTH(py.payment_date) = ?"; $params[] = (int)$month; }
@@ -98,7 +108,7 @@ function handle_get_data(PDO $pdo, array $data, int $user_id, string $role, bool
             return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
 
         case 'documents':
-            $stmt = $pdo->query("SELECT * FROM documents ORDER BY created_at DESC");
+            $stmt = $pdo->query("SELECT * FROM documents ORDER BY uploaded_at DESC");
             return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
 
         case 'stickers':
@@ -168,6 +178,19 @@ function handle_get_pos_data(PDO $pdo, array $data, int $user_id, string $role, 
     $prop_id = (int)($_GET['property_id'] ?? 0);
 
     if (!$prop_id) {
+        // When the caller (e.g. POS or "New Payment" modal) asks for
+        // billable_only, exclude properties that are not yet billable —
+        // i.e. those without an owner or without a buyer's acceptance date.
+        // Edit Payment intentionally omits the flag so previously-paid
+        // non-billable units still appear in the dropdown.
+        $billableOnly = !empty($_GET['billable_only']) && $_GET['billable_only'] !== '0';
+
+        $billableClause = $billableOnly
+            ? " AND p.owner_id IS NOT NULL
+                AND p.buyers_acceptance_date IS NOT NULL
+                AND p.buyers_acceptance_date <> '0000-00-00' "
+            : '';
+
         $stmt = $pdo->query("
             SELECT p.id, p.block, p.lot, p.acquired_by_developer,
                    o.first_name, o.last_name
@@ -175,6 +198,7 @@ function handle_get_pos_data(PDO $pdo, array $data, int $user_id, string $role, 
             WHERE (p.model IS NULL OR p.model NOT LIKE '%CONSOLIDATED%')
               AND (p.consolidated_with_id IS NULL OR p.consolidated_with_id = 0)
               AND (o.id IS NULL OR o.id <> 1)
+              {$billableClause}
             ORDER BY CAST(p.block AS UNSIGNED), CAST(p.lot AS UNSIGNED)
         ");
         return ['status' => 'success', 'properties' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
@@ -224,6 +248,12 @@ function handle_get_pos_data(PDO $pdo, array $data, int $user_id, string $role, 
 
     $next_or = function_exists('get_next_receipt_number') ? get_next_receipt_number($pdo, 'OR') : null;
     $next_ar = function_exists('get_next_receipt_number') ? get_next_receipt_number($pdo, 'AR') : null;
+    // Apply tenant OR/AR formatting (prefix + zero-pad width).
+    $orPrefix = (string)(get_setting($pdo, 'mod_payments_or_prefix') ?: 'OR-');
+    $arPrefix = (string)(get_setting($pdo, 'mod_payments_ar_prefix') ?: 'AR-');
+    $padWidth = max(1, min(10, (int)(get_setting($pdo, 'mod_payments_or_pad_width') ?: 6)));
+    $next_or_formatted = $next_or !== null ? $orPrefix . str_pad((string)$next_or, $padWidth, '0', STR_PAD_LEFT) : null;
+    $next_ar_formatted = $next_ar !== null ? $arPrefix . str_pad((string)$next_ar, $padWidth, '0', STR_PAD_LEFT) : null;
     $recent_payments = function_exists('get_recent_property_payments') ? get_recent_property_payments($pdo, $prop_id, 5) : [];
 
     return ['status' => 'success', 'data' => [
@@ -247,6 +277,8 @@ function handle_get_pos_data(PDO $pdo, array $data, int $user_id, string $role, 
         'is_new_owner_scenario'   => (count($unpaid_arrears) === 0 && $membership_due !== null && $membership_balance > 0.01 && !$has_acceptance),
         'next_or'                 => $next_or,
         'next_ar'                 => $next_ar,
+        'next_or_formatted'       => $next_or_formatted,
+        'next_ar_formatted'       => $next_ar_formatted,
         'recent_payments'         => $recent_payments,
     ]];
 }
@@ -396,7 +428,20 @@ function handle_bulk_delete(PDO $pdo, array $data, int $user_id, string $role, b
 function handle_get_all_bond_types(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
     try {
-        $stmt = $pdo->query("SELECT id, code, display_name, total_amount, non_refundable_amount, active, created_at FROM bond_types ORDER BY display_name ASC");
+        $stmt = $pdo->query(
+            "SELECT ps.id,
+                    LOWER(REPLACE(ps.code, 'BOND_', '')) AS code,
+                    ps.name AS display_name,
+                    ps.unit_amount AS total_amount,
+                    COALESCE(nr.unit_amount, 0.00) AS non_refundable_amount,
+                    CASE ps.status WHEN 'active' THEN 1 ELSE 0 END AS active,
+                    ps.created_at
+             FROM products_services ps
+             LEFT JOIN products_services nr
+                 ON nr.code = CONCAT('BOND_NR_', REPLACE(ps.code, 'BOND_', ''))
+             WHERE ps.code IN ('BOND_INTERIOR', 'BOND_EXTERIOR')
+             ORDER BY ps.name ASC"
+        );
         return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
     } catch (\Throwable $e) {
         return ['status' => 'error', 'message' => 'Failed to load bond types.'];

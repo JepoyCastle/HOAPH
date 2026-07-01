@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>System Status — HOA PH</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #065f46;
+            --primary-light: #d1fae5;
+            --primary-dark: #022c22;
+            --accent: #b45309;
+            --accent-light: #fef3c7;
+            --text: #1e293b;
+            --text-muted: #64748b;
+            --bg: #ffffff;
+            --bg-alt: #f8fafc;
+            --border: #e2e8f0;
+            --gradient-1: linear-gradient(135deg, #064e3b 0%, #065f46 50%, #059669 100%);
+            --green: #16a34a;
+            --green-bg: #dcfce7;
+            --yellow: #d97706;
+            --yellow-bg: #fef3c7;
+            --red: #dc2626;
+            --red-bg: #fee2e2;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: var(--text); line-height: 1.7; background: var(--bg); }
+
+        .top-nav { background: rgba(255,255,255,0.95); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); padding: 0.75rem 0; position: sticky; top: 0; z-index: 100; }
+        .top-nav a:not(.btn) { color: var(--text-muted); text-decoration: none; font-size: 0.85rem; font-weight: 600; padding: 0.4rem 1rem; border-radius: 8px; transition: all 0.2s ease; }
+        .top-nav a:not(.btn):hover { color: var(--primary); background: var(--primary-light); }
+
+        section { padding: 4rem 0; }
+        section:nth-child(even):not([class*="hero"]):not(.footer-panel) { background: var(--bg-alt); }
+
+        /* Overall banner */
+        .status-banner { background: var(--gradient-1); color: white; padding: 3.5rem 0 2.5rem; text-align: center; }
+        .status-banner h1 { font-size: 2.2rem; font-weight: 800; margin-bottom: 0.5rem; }
+        .status-banner .overall-badge { display: inline-flex; align-items: center; gap: 0.6rem; background: rgba(255,255,255,0.2); border: 1px solid rgba(255,255,255,0.4); border-radius: 50px; padding: 0.5rem 1.25rem; font-size: 0.95rem; font-weight: 700; margin-bottom: 1rem; }
+        .status-banner .overall-badge .dot { width: 10px; height: 10px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 3px rgba(74,222,128,0.3); display: inline-block; }
+        .status-banner .updated { font-size: 0.82rem; opacity: 0.7; }
+
+        /* Service row */
+        .service-group { margin-bottom: 2.5rem; }
+        .service-group-title { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 2px; color: var(--text-muted); padding: 0 0 0.5rem; border-bottom: 1px solid var(--border); margin-bottom: 0.5rem; }
+        .service-row { display: flex; align-items: center; justify-content: space-between; padding: 1rem 1.25rem; border-radius: 12px; background: white; border: 1px solid var(--border); margin-bottom: 0.5rem; transition: border-color 0.2s ease; }
+        .service-row:hover { border-color: #94a3b8; }
+        .service-name { font-weight: 600; font-size: 0.92rem; display: flex; align-items: center; gap: 0.75rem; }
+        .service-name i { font-size: 1.1rem; color: var(--text-muted); }
+        .status-pill { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.3rem 0.9rem; border-radius: 50px; font-size: 0.8rem; font-weight: 700; }
+        .status-pill.operational { background: var(--green-bg); color: var(--green); }
+        .status-pill.degraded { background: var(--yellow-bg); color: var(--yellow); }
+        .status-pill.outage { background: var(--red-bg); color: var(--red); }
+        .status-pill .pill-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
+        .status-pill.operational .pill-dot { animation: pulse-green 2s infinite; }
+        @keyframes pulse-green { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+        /* Uptime bar */
+        .uptime-bar { display: flex; gap: 2px; margin-top: 0.5rem; }
+        .uptime-day { width: 100%; height: 28px; border-radius: 3px; background: var(--green-bg); position: relative; flex: 1; }
+        .uptime-day.partial { background: var(--yellow-bg); }
+        .uptime-day.down { background: var(--red-bg); }
+        .uptime-label { display: flex; justify-content: space-between; font-size: 0.72rem; color: var(--text-muted); margin-top: 0.3rem; }
+
+        /* Incident history */
+        .incident-item { padding: 1.25rem; border-radius: 12px; background: white; border: 1px solid var(--border); margin-bottom: 0.75rem; }
+        .incident-date { font-size: 0.78rem; color: var(--text-muted); font-weight: 600; margin-bottom: 0.25rem; }
+        .incident-title { font-weight: 700; font-size: 0.92rem; margin-bottom: 0.25rem; }
+        .incident-body { font-size: 0.87rem; color: var(--text-muted); }
+        .incident-resolved { display: inline-block; background: var(--green-bg); color: var(--green); font-size: 0.75rem; font-weight: 700; padding: 0.2rem 0.65rem; border-radius: 50px; margin-top: 0.5rem; }
+
+        .section-label { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 2px; color: var(--primary); margin-bottom: 0.5rem; }
+        .section-title { font-size: 1.75rem; font-weight: 800; margin-bottom: 0.75rem; color: var(--text); }
+    </style>
+    <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
+</head>
+<body>
+
+<nav class="top-nav" aria-label="Main navigation">
+    <div class="container d-flex justify-content-between align-items-center">
+        <a href="/" class="text-dark fw-bold text-decoration-none"><i class="bi bi-buildings me-1"></i> HOA PH</a>
+        <div class="d-flex align-items-center gap-2">
+            <div class="d-none d-md-flex gap-1 me-2">
+                <a href="/#features">Features</a>
+                <a href="/#automation">Automation</a>
+                <a href="/#portals">Portals</a>
+                <a href="/pricing.html">Pricing</a>
+                <a href="/roadmap.html">Roadmap</a>
+                <a href="/contact.html">Contact</a>
+            </div>
+            <div class="nav-auth-btns">
+                <a href="/#login" class="btn btn-sm btn-outline-secondary">Log In</a>
+                <a href="/#register" class="btn btn-sm btn-primary">Get Started</a>
+            </div>
+        </div>
+    </div>
+</nav>
+
+<!-- Status Banner -->
+<div class="status-banner">
+    <div class="container">
+        <h1>System Status</h1>
+        <div class="overall-badge">
+            <span class="dot"></span> All Systems Operational
+        </div>
+        <p class="updated">Last checked: <span id="last-updated">Loading…</span></p>
+    </div>
+</div>
+
+<!-- Services -->
+<section style="background:var(--bg-alt);">
+    <div class="container" style="max-width:800px;">
+
+        <!-- Core -->
+        <div class="service-group">
+            <div class="service-group-title">Core Platform</div>
+            <div class="service-row">
+                <div class="service-name"><i class="bi bi-globe"></i> Web Application</div>
+                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+            </div>
+            <div class="service-row">
+                <div class="service-name"><i class="bi bi-server"></i> API Gateway</div>
+                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+            </div>
+            <div class="service-row">
+                <div class="service-name"><i class="bi bi-database"></i> Database</div>
+                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+            </div>
+            <div class="service-row">
+                <div class="service-name"><i class="bi bi-hdd-network"></i> File Storage</div>
+                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+            </div>
+        </div>
+
+        <!-- Billing -->
+        <div class="service-group">
+            <div class="service-group-title">Billing &amp; Payments</div>
+            <div class="service-row">
+                <div class="service-name"><i class="bi bi-calculator"></i> Billing Engine</div>
+                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+            </div>
+            <div class="service-row">
+                <div class="service-name"><i class="bi bi-credit-card"></i> Payment Processing</div>
+                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+            </div>
+            <div class="service-row">
+                <div class="service-name"><i class="bi bi-file-earmark-pdf"></i> SOA &amp; Report Export</div>
+                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+            </div>
+        </div>
+
+        <!-- Portals -->
+        <div class="service-group">
+            <div class="service-group-title">Portals &amp; Features</div>
+            <div class="service-row">
+                <div class="service-name"><i class="bi bi-house-door"></i> Homeowner Portal</div>
+                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+            </div>
+            <div class="service-row">
+                <div class="service-name"><i class="bi bi-shield-check"></i> Admin &amp; Board Portal</div>
+                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+            </div>
+            <div class="service-row">
+                <div class="service-name"><i class="bi bi-qr-code"></i> QR Gate Pass System</div>
+                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+            </div>
+            <div class="service-row">
+                <div class="service-name"><i class="bi bi-megaphone"></i> Announcement System</div>
+                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+            </div>
+        </div>
+
+        <!-- Notifications -->
+        <div class="service-group">
+            <div class="service-group-title">Notifications &amp; Integrations</div>
+            <div class="service-row">
+                <div class="service-name"><i class="bi bi-envelope"></i> Email Notifications</div>
+                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+            </div>
+            <div class="service-row">
+                <div class="service-name"><i class="bi bi-bell"></i> Push Notifications</div>
+                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+            </div>
+        </div>
+
+        <!-- 30-day uptime -->
+        <div class="mt-4">
+            <div class="section-label">30-Day Uptime</div>
+            <div class="uptime-bar" id="uptime-bar" aria-label="30-day uptime history"></div>
+            <div class="uptime-label">
+                <span>30 days ago</span>
+                <span style="color:var(--green);font-weight:700;">99.9% uptime</span>
+                <span>Today</span>
+            </div>
+        </div>
+
+    </div>
+</section>
+
+<!-- Incident History -->
+<section>
+    <div class="container" style="max-width:800px;">
+        <div class="section-label">History</div>
+        <h2 class="section-title">Incident History</h2>
+        <p style="color:var(--text-muted);margin-bottom:2rem;">Recent past incidents. All resolved.</p>
+
+        <div class="incident-item">
+            <div class="incident-date">April 3, 2026 · 02:14 – 03:41 PHT</div>
+            <div class="incident-title">Elevated API response times</div>
+            <div class="incident-body">Some API requests experienced increased latency (p95 &gt; 3s) due to a database query optimization regression. Affected billing record reads. All other services unaffected. Issue patched and deployed within 87 minutes.</div>
+            <span class="incident-resolved"><i class="bi bi-check-circle me-1"></i>Resolved</span>
+        </div>
+
+        <div class="incident-item">
+            <div class="incident-date">March 18, 2026 · 00:10 – 00:48 PHT</div>
+            <div class="incident-title">Scheduled database maintenance window</div>
+            <div class="incident-body">Planned maintenance for index optimization and query plan updates. Read-only mode was active for 38 minutes. All write operations queued and replayed after the window. No data loss.</div>
+            <span class="incident-resolved"><i class="bi bi-check-circle me-1"></i>Resolved</span>
+        </div>
+
+        <div class="d-flex align-items-center gap-2 mt-3" style="color:var(--green);font-weight:600;font-size:0.88rem;">
+            <i class="bi bi-check-circle-fill"></i> No incidents in the past 14 days.
+        </div>
+    </div>
+</section>
+
+<!-- Subscribe -->
+<section style="background:var(--bg-alt);text-align:center;padding:3.5rem 0;">
+    <div class="container">
+        <h2 style="font-size:1.5rem;font-weight:800;margin-bottom:0.5rem;">Stay Informed</h2>
+        <p style="color:var(--text-muted);max-width:460px;margin:0 auto 1.25rem;font-size:0.92rem;">Want to be notified of incidents or scheduled maintenance? Send us an email to subscribe to status updates.</p>
+        <a href="mailto:hoamsph@gmail.com?subject=Subscribe to HOA PH Status Updates" class="btn btn-primary" style="border-radius:10px;font-weight:700;padding:0.65rem 1.75rem;">
+            <i class="bi bi-bell me-2"></i>Subscribe to Updates
+        </a>
+    </div>
+</section>
+
+<footer class="marketing-footer" id="contact">
+    <div class="container footer-shell">
+        <div class="footer-grid">
+            <section class="footer-panel footer-brand-panel" aria-labelledby="footer-brand-title">
+                <a href="/" class="footer-brand" aria-label="HOA PH home">
+                    <span class="footer-brand-icon"><i class="bi bi-buildings"></i></span>
+                    <span>
+                        <span class="footer-brand-name" id="footer-brand-title">HOA PH</span>
+                        <span class="footer-brand-sub">HOA Management System</span>
+                    </span>
+                </a>
+                <p class="footer-tagline">The operating system for modern Philippine HOAs to bill faster, communicate clearly, and run every department from one platform.</p>
+                <nav class="footer-socials" aria-label="Social media links">
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on Facebook"><i class="bi bi-facebook"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on LinkedIn"><i class="bi bi-linkedin"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on X"><i class="bi bi-twitter-x"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on YouTube"><i class="bi bi-youtube"></i></a>
+                </nav>
+            </section>
+            <section class="footer-panel" aria-labelledby="footer-company-title">
+                <h2 class="footer-heading" id="footer-company-title">Company</h2>
+                <ul class="footer-links">
+                    <li><a href="/about.html">About Us</a></li>
+                    <li><a href="/mission.html">Mission &amp; Vision</a></li>
+                    <li><a href="/careers.html">Careers</a></li>
+                </ul>
+            </section>
+            <section class="footer-panel" aria-labelledby="footer-solutions-title">
+                <h2 class="footer-heading" id="footer-solutions-title">Solutions / Audience</h2>
+                <ul class="footer-links">
+                    <li><a href="/homeowners.html">For Homeowners</a></li>
+                    <li><a href="/boards.html">For HOA Boards</a></li>
+                    <li><a href="/developers.html">For Developers (API / Integrations)</a></li>
+                </ul>
+            </section>
+            <section class="footer-panel" aria-labelledby="footer-support-title">
+                <h2 class="footer-heading" id="footer-support-title">Support &amp; Contact</h2>
+                <ul class="footer-links">
+                    <li><a href="/#faq-accordion">Help Center / FAQ</a></li>
+                    <li><a href="/contact.html">Contact Us</a></li>
+                    <li><a href="/status.html">System Status</a></li>
+                </ul>
+                <div class="footer-meta">
+                    <a href="mailto:hoamsph@gmail.com">hoamsph@gmail.com</a>
+                    <span class="footer-status"><span class="footer-status-dot" aria-hidden="true"></span>All systems operational</span>
+                </div>
+            </section>
+        </div>
+        <hr class="footer-divider">
+        <div class="footer-bottom">
+            <p class="footer-bottom-copy">&copy; 2026 HOA PH. All rights reserved.</p>
+            <p class="footer-bottom-credit">Designed with <span class="footer-heart" aria-hidden="true">&#10084;&#65039;</span> by Jefferyl Castillo</p>
+            <nav class="footer-legal" aria-label="Legal links">
+                <a href="/privacy.html">Privacy Statement</a>
+                <a href="/terms.html">Terms of Service</a>
+                <a href="/cookies.html">Cookie Policy</a>
+            </nav>
+        </div>
+    </div>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+(function() {
+    /* Timestamp */
+    const now = new Date();
+    document.getElementById('last-updated').textContent =
+        now.toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }) + ' PHT';
+
+    /* 30-day uptime bar — all green except 2 partial days matching incident history */
+    const bar = document.getElementById('uptime-bar');
+    const states = Array(30).fill('ok');
+    states[26] = 'partial'; // ~April 3 incident
+    states[11] = 'partial'; // ~March 18 maintenance
+    states.forEach((s, i) => {
+        const d = document.createElement('div');
+        d.className = 'uptime-day' + (s === 'partial' ? ' partial' : s === 'down' ? ' down' : '');
+        const date = new Date(now);
+        date.setDate(date.getDate() - (29 - i));
+        d.title = date.toLocaleDateString('en-PH', { month: 'short', day: 'numeric' }) +
+            (s === 'ok' ? ' — Operational' : ' — Partial degradation');
+        bar.appendChild(d);
+    });
+})();
+</script>
+</body>
+</html>

@@ -34,27 +34,30 @@ function handle_save_tenant(PDO $pdo, array $data, int $user_id, string $role, b
 {
     $id = $data['id'] ?? null;
     $params = [
-        ':property_id' => (int)($data['property_id'] ?? 0),
-        ':first_name'  => mb_strtoupper(trim($data['first_name'] ?? ''), 'UTF-8'),
-        ':last_name'   => mb_strtoupper(trim($data['last_name'] ?? ''), 'UTF-8'),
-        ':email'       => trim($data['email'] ?? '') ?: null,
-        ':phone'       => trim($data['phone'] ?? '') ?: null,
-        ':move_in_date' => $data['move_in_date'] ?? null,
-        ':move_out_date'=> $data['move_out_date'] ?? null,
-        ':status'      => $data['status'] ?? 'active',
+        ':property_id'  => (int)($data['property_id'] ?? 0),
+        ':first_name'   => mb_strtoupper(trim($data['first_name'] ?? ''), 'UTF-8'),
+        ':last_name'    => mb_strtoupper(trim($data['last_name'] ?? ''), 'UTF-8'),
+        ':email'        => trim($data['email'] ?? '') ?: null,
+        ':phone'        => trim($data['phone'] ?? '') ?: null,
+        ':lease_start'  => trim($data['lease_start'] ?? '') ?: null,
+        ':lease_end'    => trim($data['lease_end'] ?? '') ?: null,
+        ':monthly_rent' => trim($data['monthly_rent'] ?? '') !== '' ? (float)$data['monthly_rent'] : null,
+        ':status'       => $data['status'] ?? 'active',
+        ':notes'        => trim($data['notes'] ?? '') ?: null,
     ];
 
     if ($id) {
         $params[':id'] = (int)$id;
         $pdo->prepare(
             "UPDATE tenants SET property_id=:property_id, first_name=:first_name, last_name=:last_name,
-             email=:email, phone=:phone, move_in_date=:move_in_date, move_out_date=:move_out_date, status=:status
+             email=:email, phone=:phone, lease_start=:lease_start, lease_end=:lease_end,
+             monthly_rent=:monthly_rent, status=:status, notes=:notes
              WHERE id=:id"
         )->execute($params);
     } else {
         $pdo->prepare(
-            "INSERT INTO tenants (property_id, first_name, last_name, email, phone, move_in_date, move_out_date, status)
-             VALUES (:property_id, :first_name, :last_name, :email, :phone, :move_in_date, :move_out_date, :status)"
+            "INSERT INTO tenants (property_id, first_name, last_name, email, phone, lease_start, lease_end, monthly_rent, status, notes)
+             VALUES (:property_id, :first_name, :last_name, :email, :phone, :lease_start, :lease_end, :monthly_rent, :status, :notes)"
         )->execute($params);
     }
 

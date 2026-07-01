@@ -190,7 +190,7 @@ App._gpLoadPasses = async function(container) {
                                 <small class="text-muted">#${p.id}</small>
                             </div>
                             <h6 class="card-title mb-1"><i class="bi bi-person me-1"></i>${this.sanitizeHTML(p.visitor_name)}</h6>
-                            <p class="text-muted small mb-2">Blk ${this.sanitizeHTML(String(p.block || ''))} Lot ${this.sanitizeHTML(String(p.lot || ''))} &mdash; ${this.sanitizeHTML(p.owner_name || '')}</p>
+                            <p class="text-muted small mb-2">Blk ${this.sanitizeHTML(String(p.block || ''))} Lot ${this.sanitizeHTML(String(p.lot || ''))} ${typeof App.renderStandingPill === 'function' ? App.renderStandingPill(p, { size: 'sm' }) : ''} &mdash; ${this.sanitizeHTML(p.owner_name || '')}</p>
                             <div class="d-flex justify-content-between align-items-center small">
                                 <span ${isExpired ? 'class="text-danger"' : ''}><i class="bi bi-calendar3 me-1"></i>${this.sanitizeHTML(p.valid_from || '')} — ${this.sanitizeHTML(p.valid_until || '')}</span>
                                 <span><i class="bi bi-door-open me-1"></i>${p.entry_count || 0}/${p.max_entries || 1}</span>
@@ -291,7 +291,7 @@ App._gpLoadScanLog = async function(container) {
                             <td><small>${new Date(s.scanned_at).toLocaleString()}</small></td>
                             <td>${this.sanitizeHTML(s.visitor_name)}</td>
                             <td><span class="badge bg-${(GATE_PASS_TYPES[s.pass_type]?.color) || 'secondary'} bg-opacity-75">${this.sanitizeHTML(GATE_PASS_TYPES[s.pass_type]?.label || s.pass_type)}</span></td>
-                            <td>Blk ${this.sanitizeHTML(String(s.block || ''))} Lot ${this.sanitizeHTML(String(s.lot || ''))}</td>
+                            <td>Blk ${this.sanitizeHTML(String(s.block || ''))} Lot ${this.sanitizeHTML(String(s.lot || ''))} ${typeof App.renderStandingPill === 'function' ? App.renderStandingPill(s, { size: 'sm' }) : ''}</td>
                             <td><span class="badge ${s.scan_type === 'entry' ? 'bg-success' : 'bg-warning text-dark'}">${this.sanitizeHTML(s.scan_type)}</span></td>
                             <td>${this.sanitizeHTML(s.scan_method || '-')}</td>
                             <td>${this.sanitizeHTML(s.guard_name || '-')}</td>
@@ -461,7 +461,7 @@ App._gpShowDetailModal = async function(id) {
                         <div class="row g-3 mb-3">
                             <div class="col-sm-6"><strong>Visitor:</strong> ${this.sanitizeHTML(p.visitor_name)}</div>
                             <div class="col-sm-6"><strong>Type:</strong> <span class="badge bg-${typeInfo.color} bg-opacity-75">${typeInfo.label}</span></div>
-                            <div class="col-sm-6"><strong>Property:</strong> Blk ${this.sanitizeHTML(String(p.block || ''))} Lot ${this.sanitizeHTML(String(p.lot || ''))}</div>
+                            <div class="col-sm-6"><strong>Property:</strong> Blk ${this.sanitizeHTML(String(p.block || ''))} Lot ${this.sanitizeHTML(String(p.lot || ''))} ${typeof App.renderStandingPill === 'function' ? App.renderStandingPill(p, { size: 'sm' }) : ''}</div>
                             <div class="col-sm-6"><strong>Owner:</strong> ${this.sanitizeHTML(p.owner_name || '-')}</div>
                             <div class="col-sm-6"><strong>Status:</strong> <span class="badge ${GATE_STATUS_BADGES[p.status] || 'bg-secondary'}">${this.sanitizeHTML(p.status)}</span></div>
                             <div class="col-sm-6"><strong>Entries:</strong> ${p.entry_count || 0} / ${p.max_entries || 1}</div>
@@ -506,7 +506,7 @@ App._gpShowQrModal = async function(id) {
                         <div id="gp-qr-canvas" class="mb-3" aria-label="QR code for gate pass"></div>
                         <p class="fw-semibold mb-1">${this.sanitizeHTML(p.visitor_name)}</p>
                         <p class="text-muted small mb-1">${this.sanitizeHTML(GATE_PASS_TYPES[p.pass_type]?.label || p.pass_type)}</p>
-                        <p class="text-muted small mb-1">Blk ${this.sanitizeHTML(String(p.block || ''))} Lot ${this.sanitizeHTML(String(p.lot || ''))}</p>
+                        <p class="text-muted small mb-1">Blk ${this.sanitizeHTML(String(p.block || ''))} Lot ${this.sanitizeHTML(String(p.lot || ''))} ${typeof App.renderStandingPill === 'function' ? App.renderStandingPill(p, { size: 'sm' }) : ''}</p>
                         <p class="text-muted small">Valid: ${this.sanitizeHTML(p.valid_from || '')} — ${this.sanitizeHTML(p.valid_until || '')}</p>
                         <span class="badge ${GATE_STATUS_BADGES[p.status] || 'bg-secondary'}">${this.sanitizeHTML(p.status)}</span>
                     </div>

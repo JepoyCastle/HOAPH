@@ -22,6 +22,8 @@ function handle_transfer_property(PDO $pdo, array $data, int $user_id, string $r
     $toOwnerId    = (int)($data['to_owner_id'] ?? 0);
     $transferDate = $data['transfer_date'] ?? date('Y-m-d');
     $remarks      = trim($data['remarks'] ?? '');
+    // M6: explicit "buyer assumes outstanding HOA arrears" flag (pasalo)
+    $assumedByBuyer = !empty($data['assumed_by_buyer']) ? 1 : 0;
 
     if (!$propertyId || !$toOwnerId) {
         http_response_code(400);
@@ -43,26 +45,86 @@ function handle_transfer_property(PDO $pdo, array $data, int $user_id, string $r
             throw new \Exception('New owner is the same as current owner.');
         }
 
-        // Record transfer
-        $pdo->prepare(
-            "INSERT INTO property_transfers
-             (property_id, from_owner_id, to_owner_id, transfer_date, remarks, created_by)
-             VALUES (?, ?, ?, ?, ?, ?)"
-        )->execute([$propertyId, $fromOwnerId, $toOwnerId, $transferDate, $remarks ?: null, $user_id]);
+        // ─── M6: Settlement gate ─────────────────────────────────────────
+        // Compute outstanding unpaid HOA balance for the property. Block the
+        // transfer when there is an outstanding balance UNLESS:
+        //   (a) mod_transfer_require_settlement = 0 (admin override), or
+        //   (b) buyer explicitly assumes balances (assumed_by_buyer=1).
+        $balStmt = $pdo->prepare(
+            "SELECT COALESCE(SUM(amount), 0) AS balance
+               FROM arrears
+              WHERE property_id = ?
+                AND status = 'unpaid'
+                AND type IN ('dues','penalty','fine')"
+        );
+        $balStmt->execute([$propertyId]);
+        $outstanding = (string)($balStmt->fetchColumn() ?: '0');
+        $requireSettlement = (get_setting($pdo, 'mod_transfer_require_settlement') ?? '1') !== '0';
+
+        if ($requireSettlement
+            && bccomp($outstanding, '0.01', 2) >= 0
+            && !$assumedByBuyer) {
+            throw new \Exception(
+                'Property has an outstanding balance of ₱' . $outstanding
+                . '. Settle the arrears OR mark the transfer as "assumed by buyer" (pasalo).'
+            );
+        }
+
+        // Detect the migration-028 audit columns (graceful fallback).
+        $hasAuditCols = (bool)$pdo->query(
+            "SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+              WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'property_transfers'
+                AND COLUMN_NAME = 'assumed_by_buyer' LIMIT 1"
+        )->fetchColumn();
+
+        if ($hasAuditCols) {
+            $pdo->prepare(
+                "INSERT INTO property_transfers
+                  (property_id, from_owner_id, to_owner_id, transfer_date, remarks, created_by,
+                   assumed_by_buyer, outstanding_at_transfer)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+            )->execute([
+                $propertyId, $fromOwnerId, $toOwnerId, $transferDate, $remarks ?: null, $user_id,
+                $assumedByBuyer, bcadd($outstanding, '0', 2),
+            ]);
+        } else {
+            $pdo->prepare(
+                "INSERT INTO property_transfers
+                  (property_id, from_owner_id, to_owner_id, transfer_date, remarks, created_by)
+                  VALUES (?, ?, ?, ?, ?, ?)"
+            )->execute([$propertyId, $fromOwnerId, $toOwnerId, $transferDate, $remarks ?: null, $user_id]);
+        }
+        $transferId = (int)$pdo->lastInsertId();
+
+        // ─── M6: When buyer assumes balances, audit-stamp transfer_id ───
+        if ($assumedByBuyer && bccomp($outstanding, '0.01', 2) >= 0) {
+            $hasTransferCol = (bool)$pdo->query(
+                "SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+                  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'arrears'
+                    AND COLUMN_NAME = 'transfer_id' LIMIT 1"
+            )->fetchColumn();
+            if ($hasTransferCol) {
+                $pdo->prepare(
+                    "UPDATE arrears
+                        SET transfer_id = ?, sync_status = 0, last_synced_at = NULL
+                      WHERE property_id = ? AND status = 'unpaid' AND transfer_id IS NULL"
+                )->execute([$transferId, $propertyId]);
+            }
+        }
 
         // Update property
         $pdo->prepare(
             "UPDATE properties
-             SET previous_owner_id = owner_id, owner_id = ?, is_pasalo = 1,
+             SET previous_owner_id = owner_id, owner_id = ?, is_pasalo = 0,
+                 assumed_by_name = NULL,
                  sync_status = 0, last_synced_at = NULL
              WHERE id = ?"
         )->execute([$toOwnerId, $propertyId]);
 
-        // Update assumed_by_name
+        // Get new owner name for logging
         $nameStmt = $pdo->prepare("SELECT CONCAT(first_name, ' ', last_name) FROM owners WHERE id = ?");
         $nameStmt->execute([$toOwnerId]);
         $newName = $nameStmt->fetchColumn() ?: 'Unknown';
-        $pdo->prepare("UPDATE properties SET assumed_by_name = ? WHERE id = ?")->execute([$newName, $propertyId]);
 
         // Get old owner name for logging
         $nameStmt->execute([$fromOwnerId]);
@@ -70,11 +132,14 @@ function handle_transfer_property(PDO $pdo, array $data, int $user_id, string $r
 
         log_property_event(
             $pdo, $propertyId, 'OWNERSHIP_TRANSFER',
-            "Ownership transferred from {$oldName} to {$newName}. Remarks: {$remarks}",
+            "Ownership transferred from {$oldName} to {$newName}"
+              . ($assumedByBuyer ? ' (buyer assumed ₱' . $outstanding . ' arrears)' : '')
+              . ". Remarks: {$remarks}",
             $user_id, $toOwnerId
         );
         log_action($pdo, $user_id, 'PROPERTY_TRANSFER',
-            "Transferred property #{$propertyId} from owner #{$fromOwnerId} to #{$toOwnerId}");
+            "Transferred property #{$propertyId} from owner #{$fromOwnerId} to #{$toOwnerId}"
+              . ($assumedByBuyer ? " (assumed_by_buyer)" : ""));
 
         // Reset membership fee if setting enabled
         if (get_setting($pdo, 'reset_membership_on_owner_change') === '1') {

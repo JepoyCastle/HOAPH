@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>About Us — HOA PH</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #065f46;
+            --primary-light: #d1fae5;
+            --primary-dark: #022c22;
+            --accent: #b45309;
+            --accent-light: #fef3c7;
+            --text: #1e293b;
+            --text-muted: #64748b;
+            --bg: #ffffff;
+            --bg-alt: #f8fafc;
+            --border: #e2e8f0;
+            --gradient-1: linear-gradient(135deg, #064e3b 0%, #065f46 50%, #059669 100%);
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: var(--text); line-height: 1.7; background: var(--bg); }
+
+        .top-nav { background: rgba(255,255,255,0.95); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); padding: 0.75rem 0; position: sticky; top: 0; z-index: 100; }
+        .top-nav a:not(.btn) { color: var(--text-muted); text-decoration: none; font-size: 0.85rem; font-weight: 600; padding: 0.4rem 1rem; border-radius: 8px; transition: all 0.2s ease; }
+        .top-nav a:not(.btn):hover { color: var(--primary); background: var(--primary-light); }
+
+        .page-hero { background: var(--gradient-1); color: white; padding: 4rem 0 3rem; text-align: center; }
+        .page-hero h1 { font-size: 2.4rem; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 0.75rem; }
+        .page-hero .lead { font-size: 1.1rem; opacity: 0.9; max-width: 600px; margin: 0 auto; }
+
+        section { padding: 5rem 0; }
+        section:nth-child(even):not([class*="hero"]):not(.footer-panel) { background: var(--bg-alt); }
+
+        .section-label { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 2px; color: var(--primary); margin-bottom: 0.5rem; }
+        .section-title { font-size: 2rem; font-weight: 800; margin-bottom: 0.75rem; color: var(--text); }
+        .section-subtitle { font-size: 1.05rem; color: var(--text-muted); max-width: 650px; }
+
+        /* Origin story */
+        .story-block { max-width: 780px; margin: 0 auto; }
+        .story-block p { font-size: 1.05rem; color: var(--text-muted); margin-bottom: 1.5rem; }
+        .story-block p:last-child { margin-bottom: 0; }
+        .story-quote { border-left: 4px solid var(--primary); padding: 1.25rem 1.5rem; background: var(--primary-light); border-radius: 0 12px 12px 0; margin: 2rem 0; font-size: 1.1rem; font-style: italic; color: var(--primary-dark); }
+
+        /* Values cards */
+        .value-card { background: white; border-radius: 16px; padding: 2rem; height: 100%; border: 1px solid var(--border); transition: all 0.3s ease; }
+        .value-card:hover { transform: translateY(-4px); box-shadow: 0 20px 40px rgba(0,0,0,0.08); border-color: var(--primary); }
+        .value-card .icon-wrap { width: 56px; height: 56px; border-radius: 14px; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; margin-bottom: 1.25rem; background: var(--primary-light); color: var(--primary); }
+        .value-card h5 { font-weight: 700; margin-bottom: 0.5rem; }
+        .value-card p { color: var(--text-muted); font-size: 0.9rem; margin: 0; }
+
+        /* Differentiator strip */
+        .diff-strip { background: var(--gradient-1); color: white; padding: 4rem 0; text-align: center; }
+        .diff-strip h2 { font-size: 1.75rem; font-weight: 800; margin-bottom: 0.5rem; }
+        .diff-strip p { opacity: 0.85; max-width: 600px; margin: 0 auto 2rem; }
+        .diff-stat { padding: 1.5rem; }
+        .diff-stat .num { font-size: 2.5rem; font-weight: 800; display: block; }
+        .diff-stat .lbl { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 1px; opacity: 0.8; }
+    </style>
+    <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
+</head>
+<body>
+
+<nav class="top-nav" aria-label="Main navigation">
+    <div class="container d-flex justify-content-between align-items-center">
+        <a href="/" class="text-dark fw-bold text-decoration-none"><i class="bi bi-buildings me-1"></i> HOA PH</a>
+        <div class="d-flex align-items-center gap-2">
+            <div class="d-none d-md-flex gap-1 me-2">
+                <a href="/#features">Features</a>
+                <a href="/#automation">Automation</a>
+                <a href="/#portals">Portals</a>
+                <a href="/pricing.html">Pricing</a>
+                <a href="/roadmap.html">Roadmap</a>
+                <a href="/contact.html">Contact</a>
+            </div>
+            <div class="nav-auth-btns">
+                <a href="/#login" class="btn btn-sm btn-outline-secondary">Log In</a>
+                <a href="/#register" class="btn btn-sm btn-primary">Get Started</a>
+            </div>
+        </div>
+    </div>
+</nav>
+
+<!-- Hero -->
+<section class="page-hero" style="padding:4rem 0 3rem;">
+    <div class="container">
+        <div class="d-inline-block px-3 py-1 mb-3 rounded-pill" style="background:rgba(255,255,255,0.25);border:1px solid rgba(255,255,255,0.5);font-size:0.85rem;font-weight:700;color:#fff">
+            <i class="bi bi-buildings me-1"></i> Our Story
+        </div>
+        <h1>Built by Someone Who Gets It</h1>
+        <p class="lead">HOA PH wasn't designed in a boardroom. It was built in the trenches — by someone who also serves their community as a HOA officer.</p>
+    </div>
+</section>
+
+<!-- Origin Story -->
+<section>
+    <div class="container">
+        <div class="story-block">
+            <div class="section-label text-center">The Origin</div>
+            <h2 class="section-title text-center mb-4">Why We Built This</h2>
+
+            <p>HOA PH was born from a very real frustration: managing a homeowners association in the Philippines shouldn't require endless spreadsheets, manually encoded ledgers, and mismatched monthly Statement of Accounts. Yet for most communities, that was — and still is — the norm.</p>
+
+            <p>The idea took shape even before the founding team was officially sworn in as HOA officers. The question was simple: <em>"What if homeowners could check their accounts, submit payments, and stay updated — all from their phones?"</em></p>
+
+            <div class="story-quote">
+                "Every feature here was built with care — not just as a developer building software, but as a community officer who has personally felt the pain of manual HOA management."
+            </div>
+
+            <p>What followed were countless late nights of coding, debugging, and problem-solving. Manually encoding historical data, cross-checking mismatched records, fixing formula errors one row at a time — tedious, sometimes frustrating, but always worth it.</p>
+
+            <p>The result is HOA PH: a platform built from the inside out. Not by a startup that guessed what HOA officers need, but by someone who actually sits in that chair. Every billing rule, every report format, every notification flow was shaped by lived experience in Philippine community management.</p>
+
+            <p>It isn't perfect — and we're the first to admit that. But it's honest, it's improving every day, and it's built with a genuine desire to make life easier for every HOA officer, board member, and homeowner across the Philippines.</p>
+        </div>
+    </div>
+</section>
+
+<!-- Stats Strip -->
+<div class="diff-strip">
+    <div class="container">
+        <h2>Growing One HOA at a Time</h2>
+        <p>Every community that adopts HOA PH is proof that technology can close the gap between intention and execution in Philippine community management.</p>
+        <div class="row justify-content-center">
+            <div class="col-6 col-md-3"><div class="diff-stat"><span class="num">65+</span><span class="lbl">Features Shipped</span></div></div>
+            <div class="col-6 col-md-3"><div class="diff-stat"><span class="num">8</span><span class="lbl">Management Modules</span></div></div>
+            <div class="col-6 col-md-3"><div class="diff-stat"><span class="num">100%</span><span class="lbl">Cloud-Hosted</span></div></div>
+            <div class="col-6 col-md-3"><div class="diff-stat"><span class="num">0</span><span class="lbl">Spreadsheets Needed</span></div></div>
+        </div>
+    </div>
+</div>
+
+<!-- Values -->
+<section>
+    <div class="container">
+        <div class="text-center mb-5">
+            <div class="section-label">What Drives Us</div>
+            <h2 class="section-title">Our Core Values</h2>
+            <p class="section-subtitle mx-auto">These principles shape every feature we build and every decision we make.</p>
+        </div>
+        <div class="row g-4">
+            <div class="col-md-4">
+                <div class="value-card">
+                    <div class="icon-wrap"><i class="bi bi-eye"></i></div>
+                    <h5>Transparency First</h5>
+                    <p>Every peso collected and disbursed should be visible and auditable. We build tools that make HOA finances honest and open to every homeowner.</p>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="value-card">
+                    <div class="icon-wrap"><i class="bi bi-people"></i></div>
+                    <h5>Community-Centered</h5>
+                    <p>Features are driven by real HOA officers with real problems — not by market trends or investor decks. The community's voice shapes the roadmap.</p>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="value-card">
+                    <div class="icon-wrap"><i class="bi bi-shield-check"></i></div>
+                    <h5>Accountability</h5>
+                    <p>From automatic audit trails to role-based access, we build accountability into the platform's DNA so trust is never left to chance.</p>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="value-card">
+                    <div class="icon-wrap"><i class="bi bi-lightbulb"></i></div>
+                    <h5>Continuous Improvement</h5>
+                    <p>We ship updates regularly based on user feedback. If something can be done better, we rebuild it — no matter how long it took the first time.</p>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="value-card">
+                    <div class="icon-wrap"><i class="bi bi-phone"></i></div>
+                    <h5>Accessibility</h5>
+                    <p>Not every homeowner has a desktop. Every feature is built mobile-first so the platform works for everyone, regardless of device.</p>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="value-card">
+                    <div class="icon-wrap"><i class="bi bi-flag-fill"></i></div>
+                    <h5>Philippine Context</h5>
+                    <p>DHSUD compliance, peso-based billing, Philippine address formats, local payment channels — HOA PH is built specifically for Philippine communities.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<footer class="marketing-footer" id="contact">
+    <div class="container footer-shell">
+        <div class="footer-grid">
+            <section class="footer-panel footer-brand-panel" aria-labelledby="footer-brand-title">
+                <a href="/" class="footer-brand" aria-label="HOA PH home">
+                    <span class="footer-brand-icon"><i class="bi bi-buildings"></i></span>
+                    <span>
+                        <span class="footer-brand-name" id="footer-brand-title">HOA PH</span>
+                        <span class="footer-brand-sub">HOA Management System</span>
+                    </span>
+                </a>
+                <p class="footer-tagline">The operating system for modern Philippine HOAs to bill faster, communicate clearly, and run every department from one platform.</p>
+                <nav class="footer-socials" aria-label="Social media links">
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on Facebook"><i class="bi bi-facebook"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on LinkedIn"><i class="bi bi-linkedin"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on X"><i class="bi bi-twitter-x"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on YouTube"><i class="bi bi-youtube"></i></a>
+                </nav>
+            </section>
+            <section class="footer-panel" aria-labelledby="footer-company-title">
+                <h2 class="footer-heading" id="footer-company-title">Company</h2>
+                <ul class="footer-links">
+                    <li><a href="/about.html">About Us</a></li>
+                    <li><a href="/mission.html">Mission &amp; Vision</a></li>
+                    <li><a href="/careers.html">Careers</a></li>
+                </ul>
+            </section>
+            <section class="footer-panel" aria-labelledby="footer-solutions-title">
+                <h2 class="footer-heading" id="footer-solutions-title">Solutions / Audience</h2>
+                <ul class="footer-links">
+                    <li><a href="/homeowners.html">For Homeowners</a></li>
+                    <li><a href="/boards.html">For HOA Boards</a></li>
+                    <li><a href="/developers.html">For Developers (API / Integrations)</a></li>
+                </ul>
+            </section>
+            <section class="footer-panel" aria-labelledby="footer-support-title">
+                <h2 class="footer-heading" id="footer-support-title">Support &amp; Contact</h2>
+                <ul class="footer-links">
+                    <li><a href="/#faq-accordion">Help Center / FAQ</a></li>
+                    <li><a href="/contact.html">Contact Us</a></li>
+                    <li><a href="/status.html">System Status</a></li>
+                </ul>
+                <div class="footer-meta">
+                    <a href="mailto:hoamsph@gmail.com">hoamsph@gmail.com</a>
+                    <span class="footer-status"><span class="footer-status-dot" aria-hidden="true"></span>All systems operational</span>
+                </div>
+            </section>
+        </div>
+        <hr class="footer-divider">
+        <div class="footer-bottom">
+            <p class="footer-bottom-copy">&copy; 2026 HOA PH. All rights reserved.</p>
+            <p class="footer-bottom-credit">Designed with <span class="footer-heart" aria-hidden="true">&#10084;&#65039;</span> by Jefferyl Castillo</p>
+            <nav class="footer-legal" aria-label="Legal links">
+                <a href="/privacy.html">Privacy Statement</a>
+                <a href="/terms.html">Terms of Service</a>
+                <a href="/cookies.html">Cookie Policy</a>
+            </nav>
+        </div>
+    </div>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

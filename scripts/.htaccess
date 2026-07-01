@@ -1,0 +1,2 @@
+# Phase 0 containment — build/deploy scripts must never be reachable over HTTP.
+Require all denied

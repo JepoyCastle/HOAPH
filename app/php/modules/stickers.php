@@ -30,19 +30,65 @@ function handle_get_stickers(PDO $pdo, array $data, int $user_id, string $role, 
  */
 function handle_save_sticker(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
-    if (empty($data['sticker_number']) || !is_numeric($data['sticker_number'])) {
+    if (empty(trim($data['sticker_number'] ?? ''))) {
         http_response_code(400);
-        return ['status' => 'error', 'message' => 'Sticker Number is required and must be numeric.'];
+        return ['status' => 'error', 'message' => 'Sticker Number is required.'];
     }
 
-    $id = $data['id'] ?? null;
+    if (!ctype_digit(trim((string)($data['sticker_number'] ?? '')))) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Sticker Number must be numeric.'];
+    }
+
+    $id          = $data['id'] ?? null;
+    $property_id = (int)$data['property_id'];
+
+    // ── Module setting: max stickers per property ─────────────────────────
+    // mod_stickers_max_per_property (default 3, 0 = unlimited)
+    $maxPerProp = (int)(get_setting($pdo, 'mod_stickers_max_per_property') ?: '3');
+    if ($maxPerProp > 0) {
+        $countSql    = "SELECT COUNT(*) FROM car_stickers WHERE property_id = ?";
+        $countParams = [$property_id];
+        if ($id) {
+            $countSql      .= " AND id != ?";
+            $countParams[]  = (int)$id;
+        }
+        $cs = $pdo->prepare($countSql);
+        $cs->execute($countParams);
+        $existing = (int)$cs->fetchColumn();
+        if ($existing >= $maxPerProp) {
+            http_response_code(400);
+            return [
+                'status'  => 'error',
+                'message' => "This property already has {$existing} sticker(s); the per-property limit is {$maxPerProp}. Adjust the limit in Settings → Modules → Car Stickers.",
+            ];
+        }
+    }
+
+    // ── Module setting: sticker validity window (years) ───────────────────
+    // mod_stickers_validity_months — server rejects year_issued older than
+    // this window so admins cannot accidentally back-date a sticker beyond
+    // its expiry policy. 0 keeps the legacy unbounded behavior.
+    $validMonths = (int)(get_setting($pdo, 'mod_stickers_validity_months') ?: '12');
+    $yearIssued  = (int)($data['year_issued'] ?? date('Y'));
+    if ($validMonths > 0 && $yearIssued > 0) {
+        $earliestAllowedYear = (int)date('Y') - (int)ceil($validMonths / 12);
+        if ($yearIssued < $earliestAllowedYear) {
+            http_response_code(400);
+            return [
+                'status'  => 'error',
+                'message' => "Year Issued ({$yearIssued}) is older than the configured sticker validity window ({$validMonths} months).",
+            ];
+        }
+    }
+
     $params = [
-        ':property_id'       => (int)$data['property_id'],
+        ':property_id'       => $property_id,
         ':sticker_number'    => $data['sticker_number'],
         ':plate_number'      => $data['plate_number'] ?? '',
         ':vehicle_make_model' => $data['vehicle_make_model'] ?? '',
         ':vehicle_color'     => $data['vehicle_color'] ?? null,
-        ':year_issued'       => $data['year_issued'] ?? date('Y'),
+        ':year_issued'       => $yearIssued,
     ];
 
     if ($id) {

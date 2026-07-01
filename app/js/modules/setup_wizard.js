@@ -1,38 +1,91 @@
 /**
  * Setup Wizard Module — First-login configuration for new HOA tenants.
  *
- * 7-step guided wizard:
- *   1. Welcome & HOA Identity
- *   2. Monthly Dues & Billing
- *   3. Penalties & Late Fees
- *   4. Payment Reminders
- *   5. Email / SMTP Setup
- *   6. Modules & Features
- *   7. Review & Launch
+ * 10-step guided onboarding:
+ *   1.  Welcome & HOA Identity   (organization details, address, fiscal/timezone)
+ *   2.  HOA Officers / Board     (officer roster used in DHSUD reports & SOA signatures)
+ *   3.  Team & Permissions       (invite admins, treasurers, auditors)
+ *   4.  Monthly Dues & Billing   (rate model, billing start date, delinquency)
+ *   5.  Penalties & Late Fees    (late-payment policy, effective date)
+ *   6.  Email / SMTP Setup       (provider preset, from-name, language)
+ *   7.  Payment Reminders        (cadence, due-day offset)
+ *   8.  Modules & Chart of Accts (feature toggles, optional COA seed)
+ *   9.  Properties Import        (CSV upload to seed lots/blocks)
+ *   10. Review, Terms & Launch   (consolidated review + ToS / DPA acceptance)
+ *
+ * Designed for users who have never operated an HOA management system before:
+ * every step opens with a plain-language explainer, includes contextual help,
+ * and never assumes prior knowledge of HOA jargon, accounting, or DHSUD/RA9904
+ * compliance.
  */
 
 // ── State ──────────────────────────────────────────────────────────────────
 App.setupWizardState = {
     currentStep: 1,
-    totalSteps: 7,
+    totalSteps: 10,
     settings: {},
-    dirty: {},       // Unsaved changes per step
+    dirty: {},               // Unsaved changes per step
     saving: false,
     smtpTesting: false,
     smtpVerified: false,
-    loaded: false
+    loaded: false,
+
+    // Step-2 (Officers) — roster fetched from get_hoa_officers
+    officers: [],
+    officersLoading: false,
+    officersDirtyId: null,    // currently-edited officer id ('new' or numeric)
+
+    // Step-3 (Team) — counts + invite-result feedback
+    teamCounts: { admins: 0, total: 0 },
+    teamInviting: false,
+
+    // Step-8 (Modules) — COA seed status
+    coaCount: 0,
+    coaSeeding: false,
+
+    // Step-9 (Properties) — CSV staging
+    propertyRows: [],         // parsed rows awaiting import
+    propertiesCount: 0,
+    propertiesImporting: false,
+    propertyImportErrors: [],
+
+    // Step-10 (Review) — terms/DPA acceptance
+    acceptTerms: false,
+    acceptDpa: false,
+    launching: false,
 };
 
 // ── Step Definitions ───────────────────────────────────────────────────────
+// Each step has a `key` matching the backend `wizard_step_<key>_completed_at`
+// settings key, and a `mandatory` flag used by the skip-step gate.
 const WIZARD_STEPS = [
-    { num: 1, key: 'identity',   icon: 'bi-building',       title: 'HOA Identity',       desc: 'Tell us about your HOA' },
-    { num: 2, key: 'billing',    icon: 'bi-receipt',         title: 'Monthly Dues',       desc: 'How you charge homeowners' },
-    { num: 3, key: 'penalties',  icon: 'bi-exclamation-triangle', title: 'Penalties & Fees', desc: 'Late payment policies' },
-    { num: 4, key: 'reminders',  icon: 'bi-bell',           title: 'Payment Reminders',  desc: 'Automated notices' },
-    { num: 5, key: 'email',      icon: 'bi-envelope-at',    title: 'Email Setup',        desc: 'Configure your outgoing email' },
-    { num: 6, key: 'modules',    icon: 'bi-grid-3x3-gap',   title: 'Features',           desc: 'Choose what to enable' },
-    { num: 7, key: 'review',     icon: 'bi-rocket-takeoff', title: 'Review & Launch',    desc: 'Confirm and go live' },
+    { num: 1,  key: 'identity',   icon: 'bi-building',              title: 'HOA Identity',           desc: "Tell us about your homeowners association",          mandatory: true  },
+    { num: 2,  key: 'officers',   icon: 'bi-people-fill',           title: 'HOA Officers',           desc: 'Who serves on your current board',                    mandatory: false },
+    { num: 3,  key: 'team',       icon: 'bi-person-plus',           title: 'Team & Permissions',     desc: 'Invite the people who will operate the system',       mandatory: false },
+    { num: 4,  key: 'billing',    icon: 'bi-receipt',               title: 'Monthly Dues',           desc: 'How dues are computed and when billing starts',       mandatory: true  },
+    { num: 5,  key: 'penalties',  icon: 'bi-exclamation-triangle',  title: 'Penalties & Fees',       desc: 'Late-payment policy (optional but recommended)',      mandatory: false },
+    { num: 6,  key: 'email',      icon: 'bi-envelope-at',           title: 'Email Setup',            desc: 'Outbound email for SOAs and reminders',               mandatory: false },
+    { num: 7,  key: 'reminders',  icon: 'bi-bell',                  title: 'Payment Reminders',      desc: 'When automated reminders are sent',                   mandatory: false },
+    { num: 8,  key: 'modules',    icon: 'bi-grid-3x3-gap',          title: 'Modules & Accounting',   desc: 'Choose features, optionally seed accounting',         mandatory: false },
+    { num: 9,  key: 'properties', icon: 'bi-houses',                title: 'Properties Import',      desc: 'Upload your lots, blocks, and ownership',             mandatory: false },
+    { num: 10, key: 'review',     icon: 'bi-rocket-takeoff',        title: 'Review & Launch',        desc: 'Confirm settings, accept terms, go live',             mandatory: true  },
 ];
+
+// ── Step → render-function map ─────────────────────────────────────────────
+// Centralised so adding/reordering steps does not require touching switch
+// statements in render/collect/validate/bind.
+const WIZARD_STEP_HANDLERS = {
+    1:  { render: '_wizardStep1',          collect: '_wizardCollectStep1',  validate: '_wizardValidateStep1',  bind: '_wizardBindStep1'  },
+    2:  { render: '_wizardStepOfficers',   collect: null,                    validate: null,                    bind: '_wizardBindStepOfficers' },
+    3:  { render: '_wizardStepTeam',       collect: null,                    validate: null,                    bind: '_wizardBindStepTeam' },
+    4:  { render: '_wizardStep2',          collect: '_wizardCollectStep4',  validate: '_wizardValidateStep4',  bind: '_wizardBindStep4'  },
+    5:  { render: '_wizardStep3',          collect: '_wizardCollectStep5',  validate: null,                    bind: '_wizardBindStep5'  },
+    6:  { render: '_wizardStep5',          collect: '_wizardCollectStep6',  validate: '_wizardValidateStep6',  bind: '_wizardBindStep6'  },
+    7:  { render: '_wizardStep4',          collect: '_wizardCollectStep7',  validate: null,                    bind: '_wizardBindStep7'  },
+    8:  { render: '_wizardStep6',          collect: '_wizardCollectStep8',  validate: null,                    bind: '_wizardBindStep8'  },
+    9:  { render: '_wizardStepProperties', collect: null,                    validate: null,                    bind: '_wizardBindStepProperties' },
+    10: { render: '_wizardStep7',          collect: null,                    validate: '_wizardValidateStep10', bind: '_wizardBindStep10' },
+};
 
 // ── SMTP Provider Presets ──────────────────────────────────────────────────
 const SMTP_PRESETS = {
@@ -50,14 +103,42 @@ App.renderSetupWizardPage = async function(container) {
     // Load wizard data if not yet loaded
     if (!st.loaded) {
         container.innerHTML = `<div class="d-flex align-items-center justify-content-center" style="min-height:60vh">
-            <div class="text-center text-muted"><div class="spinner-border text-success mb-3"></div><p>Loading setup wizard...</p></div></div>`;
-        const res = await this.api('get_setup_wizard', {}, 'GET');
-        if (!res || res.status !== 'success') {
-            container.innerHTML = '<div class="alert alert-danger m-4">Failed to load wizard data.</div>';
+            <div class="text-center text-muted">
+                <div class="spinner-border text-success mb-3" role="status">
+                    <span class="visually-hidden">Loading setup wizard…</span>
+                </div>
+                <p>Loading setup wizard…</p>
+            </div></div>`;
+
+        // Run base + extension fetches in parallel.
+        const [baseRes, extRes] = await Promise.all([
+            this.api('get_setup_wizard', {}, 'GET'),
+            this.api('get_wizard_extension_data', {}, 'GET').catch(() => null),
+        ]);
+        if (!baseRes || baseRes.status !== 'success') {
+            container.innerHTML = `<div class="alert alert-danger m-4">
+                <h5 class="mb-1"><i class="bi bi-exclamation-octagon me-2"></i>Could not load the setup wizard</h5>
+                <p class="mb-0 small">${this.sanitizeHTML(baseRes?.message || 'Please refresh the page or contact support.')}</p>
+            </div>`;
             return;
         }
-        st.settings = res.data.settings || {};
-        // Always start at step 1 — let user navigate forward. Backend step is a suggestion only.
+        st.settings = baseRes.data.settings || {};
+
+        if (extRes && extRes.status === 'success' && extRes.data) {
+            // Merge extension settings (does not overwrite base values).
+            Object.assign(st.settings, extRes.data.settings || {});
+            const counts = extRes.data.counts || {};
+            st.teamCounts = {
+                admins: Number.parseInt(counts.admins || 0, 10),
+                total:  Number.parseInt(counts.total_users || 0, 10),
+            };
+            st.coaCount = Number.parseInt(counts.coa_accounts || 0, 10);
+            st.propertiesCount = Number.parseInt(counts.properties || 0, 10);
+            st.acceptTerms = !!extRes.data.terms_accepted;
+            st.acceptDpa   = !!extRes.data.dpa_accepted;
+        }
+
+        // Always start at step 1 — backend step is a hint only.
         st.currentStep = 1;
         st.loaded = true;
     }
@@ -122,9 +203,9 @@ App._wizardShell = function() {
             </div>
             <div class="d-flex gap-2">
                 ${st.currentStep < st.totalSteps
-                    ? `${st.currentStep > 2 ? '<button class="btn btn-link text-muted btn-sm" id="wizard-skip-step">Skip this step</button>' : ''}
-                       <button class="btn btn-success" id="wizard-next">Save & Continue <i class="bi bi-arrow-right ms-1"></i></button>`
-                    : '<button class="btn btn-success btn-lg px-4" id="wizard-launch"><i class="bi bi-rocket-takeoff me-2"></i>Launch My HOA System</button>'}
+                    ? `${WIZARD_STEPS[st.currentStep - 1] && !WIZARD_STEPS[st.currentStep - 1].mandatory ? '<button class="btn btn-link text-muted btn-sm" id="wizard-skip-step" type="button">Skip this step</button>' : ''}
+                       <button class="btn btn-success" id="wizard-next" type="button">Save &amp; Continue <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i></button>`
+                    : '<button class="btn btn-success btn-lg px-4" id="wizard-launch" type="button"><i class="bi bi-rocket-takeoff me-2" aria-hidden="true"></i>Launch My HOA System</button>'}
             </div>
         </div>
     </div>`;
@@ -136,74 +217,131 @@ App._wizardRenderStep = function(container) {
     const content = container.querySelector('#wizard-step-content');
     if (!content) return;
 
-    switch (st.currentStep) {
-        case 1: content.innerHTML = this._wizardStep1(); break;
-        case 2: content.innerHTML = this._wizardStep2(); break;
-        case 3: content.innerHTML = this._wizardStep3(); break;
-        case 4: content.innerHTML = this._wizardStep4(); break;
-        case 5: content.innerHTML = this._wizardStep5(); break;
-        case 6: content.innerHTML = this._wizardStep6(); break;
-        case 7: content.innerHTML = this._wizardStep7(); break;
+    const handler = WIZARD_STEP_HANDLERS[st.currentStep];
+    if (handler && typeof this[handler.render] === 'function') {
+        content.innerHTML = this[handler.render]();
+    } else {
+        content.innerHTML = '<div class="alert alert-warning">Step not available.</div>';
+        return;
     }
 
     // Bind step-specific events after rendering
-    this._wizardBindStepEvents(container, st.currentStep);
+    if (handler.bind && typeof this[handler.bind] === 'function') {
+        this[handler.bind](container);
+    }
 };
 
 // ── Step 1: HOA Identity ───────────────────────────────────────────────────
 App._wizardStep1 = function() {
     const s = this.setupWizardState.settings;
-    const name = this.sanitizeHTML(s.company_name || '');
-    const addr = this.sanitizeHTML(s.hoa_address || '');
+    const name     = this.sanitizeHTML(s.company_name || '');
+    const addr     = this.sanitizeHTML(s.hoa_address || '');
+    const street   = this.sanitizeHTML(s.hoa_address_street || '');
+    const barangay = this.sanitizeHTML(s.hoa_address_barangay || '');
+    const city     = this.sanitizeHTML(s.hoa_address_city || '');
+    const province = this.sanitizeHTML(s.hoa_address_province || '');
+    const zip      = this.sanitizeHTML(s.hoa_address_zip || '');
     const email = this.sanitizeHTML(s.hoa_contact_email || '');
     const phone = this.sanitizeHTML(s.hoa_contact_phone || '');
     const tin = this.sanitizeHTML(s.tin_id || '');
     const dhsud = this.sanitizeHTML(s.dhsud_registration_number || '');
+    const fiscalMonth = Number.parseInt(s.hoa_fiscal_year_start_month || '1', 10);
+    const tz = this.sanitizeHTML(s.hoa_timezone || 'Asia/Manila');
+    const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+    const tzOptions = ['Asia/Manila','Asia/Singapore','Asia/Hong_Kong','Asia/Tokyo','UTC'];
 
     return `
-    <div class="alert alert-info alert-dismissible fade show small" role="alert">
-        <i class="bi bi-lightbulb me-1"></i> Start with the basics — your HOA's name, address, and contact information. This appears on invoices, emails, and reports.
-        <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert" aria-label="Close"></button>
+    <div class="alert alert-info small d-flex gap-2" role="alert">
+        <i class="bi bi-info-circle-fill flex-shrink-0 mt-1"></i>
+        <div>
+            <strong>Welcome!</strong> Don't worry if you've never used a homeowners-association management
+            system before — we'll guide you through every step. Start with your community's basic
+            information; this appears on invoices, official receipts, DHSUD reports, and outgoing emails.
+        </div>
     </div>
     <div class="row g-3">
         <div class="col-12">
-            <label class="form-label fw-semibold" for="wiz-company-name">HOA / Subdivision Name <span class="text-danger">*</span></label>
+            <label class="form-label fw-semibold" for="wiz-company-name">HOA / Subdivision Name <span class="text-danger" aria-hidden="true">*</span></label>
             <input type="text" class="form-control form-control-lg" id="wiz-company-name" value="${name}"
-                placeholder="e.g. Greenfield Heights HOA" maxlength="200" required>
-            <div class="form-text">The official name of your homeowners association.</div>
+                placeholder="e.g. Greenfield Heights HOA" maxlength="200" required aria-required="true">
+            <div class="form-text">The official name of your homeowners association as registered with DHSUD.</div>
         </div>
         <div class="col-12">
-            <label class="form-label fw-semibold" for="wiz-hoa-address">Complete Address</label>
+            <label class="form-label fw-semibold" for="wiz-hoa-address">Complete Address <span class="text-muted small fw-normal">(single line, used on invoices)</span></label>
             <textarea class="form-control" id="wiz-hoa-address" rows="2" maxlength="500"
                 placeholder="e.g. Greenfield Heights Subdivision, Brgy. San Lucas, Lipa City, Batangas">${addr}</textarea>
         </div>
+        <div class="col-12">
+            <details class="wizard-collapsible">
+                <summary class="fw-semibold small text-success">
+                    <i class="bi bi-geo-alt me-1"></i>Structured address fields
+                    <span class="text-muted fw-normal">(optional — recommended for DHSUD reports)</span>
+                </summary>
+                <div class="row g-2 mt-2">
+                    <div class="col-md-6">
+                        <label class="form-label small" for="wiz-addr-street">Street / House No.</label>
+                        <input type="text" class="form-control form-control-sm" id="wiz-addr-street" value="${street}" maxlength="200">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small" for="wiz-addr-barangay">Barangay</label>
+                        <input type="text" class="form-control form-control-sm" id="wiz-addr-barangay" value="${barangay}" maxlength="100">
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label small" for="wiz-addr-city">City / Municipality</label>
+                        <input type="text" class="form-control form-control-sm" id="wiz-addr-city" value="${city}" maxlength="100">
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label small" for="wiz-addr-province">Province</label>
+                        <input type="text" class="form-control form-control-sm" id="wiz-addr-province" value="${province}" maxlength="100">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small" for="wiz-addr-zip">ZIP</label>
+                        <input type="text" class="form-control form-control-sm" id="wiz-addr-zip" value="${zip}" maxlength="20">
+                    </div>
+                </div>
+            </details>
+        </div>
         <div class="col-md-6">
-            <label class="form-label fw-semibold" for="wiz-contact-email">Contact Email <span class="text-danger">*</span></label>
+            <label class="form-label fw-semibold" for="wiz-contact-email">Contact Email <span class="text-danger" aria-hidden="true">*</span></label>
             <input type="email" class="form-control" id="wiz-contact-email" value="${email}"
-                placeholder="admin@yourhoa.com">
-            <div class="form-text">Used as the reply-to address for system emails.</div>
+                placeholder="admin@yourhoa.com" autocomplete="email" required aria-required="true">
+            <div class="form-text">Used as the reply-to address for system emails sent to homeowners.</div>
         </div>
         <div class="col-md-6">
             <label class="form-label fw-semibold" for="wiz-contact-phone">Contact Phone</label>
             <input type="tel" class="form-control" id="wiz-contact-phone" value="${phone}"
-                placeholder="(043) 555-1234" maxlength="50">
+                placeholder="(043) 555-1234" maxlength="50" autocomplete="tel">
         </div>
         <div class="col-md-6">
-            <label class="form-label fw-semibold" for="wiz-tin">TIN (Tax ID)</label>
+            <label class="form-label fw-semibold" for="wiz-tin">TIN (Tax Identification Number)</label>
             <input type="text" class="form-control" id="wiz-tin" value="${tin}"
                 placeholder="000-000-000-000" maxlength="50">
-            <div class="form-text">Appears on official receipts and financial documents.</div>
+            <div class="form-text">From the BIR. Appears on your official receipts.</div>
         </div>
         <div class="col-md-6">
             <label class="form-label fw-semibold" for="wiz-dhsud">DHSUD Registration Number</label>
             <input type="text" class="form-control" id="wiz-dhsud" value="${dhsud}"
                 placeholder="e.g. DHSUD-IV-0001-2024" maxlength="100">
-            <div class="form-text">Your HOA's DHSUD registration per RA 9904. Optional but recommended.</div>
+            <div class="form-text">From your Certificate of Registration. Optional but required for DHSUD report filings.</div>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label fw-semibold" for="wiz-fiscal-month">Fiscal Year Starts In</label>
+            <select class="form-select" id="wiz-fiscal-month">
+                ${months.map((m, i) => `<option value="${i+1}" ${fiscalMonth === i+1 ? 'selected' : ''}>${m}</option>`).join('')}
+            </select>
+            <div class="form-text">Most Philippine HOAs use January (calendar year). Fiscal year-end reports group transactions starting from this month.</div>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label fw-semibold" for="wiz-timezone">Timezone</label>
+            <select class="form-select" id="wiz-timezone">
+                ${tzOptions.map(t => `<option value="${t}" ${tz === t ? 'selected' : ''}>${t}</option>`).join('')}
+            </select>
+            <div class="form-text">Timestamps on receipts, audit logs, and reminders use this timezone.</div>
         </div>
         <div class="col-md-6">
             <label class="form-label fw-semibold" for="wiz-logo">HOA Logo</label>
             <input type="file" class="form-control" id="wiz-logo" accept="image/jpeg,image/png,image/gif,image/webp">
-            <div class="form-text">JPG, PNG, GIF or WEBP. Used on invoices & emails.</div>
+            <div class="form-text">JPG, PNG, GIF, or WEBP. Used on invoices, statements, and emails.</div>
         </div>
     </div>`;
 };
@@ -415,6 +553,11 @@ App._wizardStep3 = function() {
                 </div>
                 <div class="form-text">Maximum penalty as % of original amount. 0 = no cap.</div>
             </div>
+            <div class="col-md-6">
+                <label class="form-label fw-semibold" for="wiz-penalty-effective">Penalty Effective Date</label>
+                <input type="date" class="form-control" id="wiz-penalty-effective" value="${this.sanitizeHTML(s.penalty_effective_date || '')}">
+                <div class="form-text">Penalties only apply to invoices dated on or after this date. Leave blank to apply going forward from today.</div>
+            </div>
         </div>
 
         <hr>
@@ -466,7 +609,15 @@ App._wizardStep4 = function() {
 
     <div id="wiz-reminder-details" style="${enabled ? '' : 'display:none'}">
         <div class="row g-3">
-            <div class="col-md-6">
+            <div class="col-md-4">
+                <label class="form-label fw-semibold" for="wiz-due-day-offset">Days Until Invoice is Due</label>
+                <div class="input-group">
+                    <input type="number" class="form-control" id="wiz-due-day-offset" value="${this.sanitizeHTML(s.dues_due_day_offset || '15')}" min="0" max="60">
+                    <span class="input-group-text">days</span>
+                </div>
+                <div class="form-text">After an invoice is generated, homeowners have this many days to pay before it counts as overdue. Common: 15.</div>
+            </div>
+            <div class="col-md-4">
                 <label class="form-label fw-semibold" for="wiz-reminder-day">Send Reminder On</label>
                 <select class="form-select" id="wiz-reminder-day">
                     ${Array.from({length: 28}, (_, i) => i + 1).map(d =>
@@ -475,7 +626,7 @@ App._wizardStep4 = function() {
                 </select>
                 <div class="form-text">Reminders are sent on this day every month.</div>
             </div>
-            <div class="col-md-6">
+            <div class="col-md-4">
                 <label class="form-label fw-semibold" for="wiz-reminder-freq">Reminder Frequency</label>
                 <select class="form-select" id="wiz-reminder-freq">
                     <option value="weekly" ${freq === 'weekly' ? 'selected' : ''}>Weekly</option>
@@ -557,14 +708,32 @@ App._wizardStep5 = function() {
             <input type="email" class="form-control" id="wiz-smtp-user" value="${user === 'greenfieldhoa@example.com' ? '' : user}" placeholder="yourhoa@gmail.com">
         </div>
         <div class="col-md-6">
-            <label class="form-label fw-semibold" for="wiz-smtp-pass">Password / App Password <span class="text-danger">*</span></label>
+            <label class="form-label fw-semibold" for="wiz-smtp-pass">Password / App Password <span class="text-danger" aria-hidden="true">*</span></label>
             <div class="input-group">
-                <input type="password" class="form-control" id="wiz-smtp-pass" value="" placeholder="${hasPass ? '(saved — enter new to change)' : 'Enter your email password'}">
-                <button class="btn btn-outline-secondary" type="button" id="wiz-smtp-toggle-pass" title="Show/hide password">
-                    <i class="bi bi-eye"></i>
+                <input type="password" class="form-control" id="wiz-smtp-pass" value="" placeholder="${hasPass ? '(saved — enter new to change)' : 'Enter your email password'}" autocomplete="new-password">
+                <button class="btn btn-outline-secondary" type="button" id="wiz-smtp-toggle-pass" aria-label="Show or hide password" title="Show / hide password">
+                    <i class="bi bi-eye" aria-hidden="true"></i>
                 </button>
             </div>
             <div class="form-text">For Gmail: use an <strong>App Password</strong>, not your regular password.</div>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label fw-semibold" for="wiz-smtp-from-name">"From" Display Name</label>
+            <input type="text" class="form-control" id="wiz-smtp-from-name" value="${this.sanitizeHTML(s.smtp_from_name || s.company_name || '')}" maxlength="100" placeholder="e.g. Greenfield Heights HOA">
+            <div class="form-text">The friendly name homeowners will see in their inbox.</div>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label fw-semibold" for="wiz-smtp-reply-to">Reply-To Address</label>
+            <input type="email" class="form-control" id="wiz-smtp-reply-to" value="${this.sanitizeHTML(s.smtp_reply_to || s.hoa_contact_email || '')}" maxlength="255" placeholder="replies@yourhoa.com" autocomplete="email">
+            <div class="form-text">When a homeowner replies, the message goes here. Defaults to your HOA contact email.</div>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label fw-semibold" for="wiz-reminder-language">Reminder / SOA Language</label>
+            <select class="form-select" id="wiz-reminder-language">
+                <option value="en" ${(s.reminder_language || 'en') === 'en' ? 'selected' : ''}>English</option>
+                <option value="fil" ${s.reminder_language === 'fil' ? 'selected' : ''}>Filipino (Tagalog)</option>
+            </select>
+            <div class="form-text">Language used in automated emails (SOA notices, reminders, receipts).</div>
         </div>
     </div>
 
@@ -725,8 +894,32 @@ App._wizardStep6 = function() {
     </div>
 
     <div class="text-end mt-3">
-        <button class="btn btn-sm btn-outline-success me-1" id="wiz-enable-all">Enable All</button>
-        <button class="btn btn-sm btn-outline-secondary" id="wiz-disable-all">Disable Optional</button>
+        <button class="btn btn-sm btn-outline-success me-1" id="wiz-enable-all" type="button">Enable All</button>
+        <button class="btn btn-sm btn-outline-secondary" id="wiz-disable-all" type="button">Disable Optional</button>
+    </div>
+
+    <hr class="my-4">
+    <div class="card border-success-subtle bg-success bg-opacity-10">
+        <div class="card-body d-flex flex-column flex-md-row align-items-md-center gap-3">
+            <div class="flex-shrink-0">
+                <i class="bi bi-journal-text text-success" style="font-size:2rem"></i>
+            </div>
+            <div class="flex-grow-1">
+                <h6 class="fw-semibold mb-1">Seed Starter Chart of Accounts</h6>
+                <p class="small text-muted mb-0">
+                    Adds 25 ready-made accounts (Cash, Reserve Fund, Dues Revenue, Maintenance, Utilities, etc.)
+                    aligned with <strong>RA 9904</strong> and standard HOA bookkeeping. Safe to run more than once —
+                    only missing accounts are added.
+                    Currently in your books: <strong id="wiz-coa-count-display">${this.setupWizardState.coaCount}</strong> accounts.
+                </p>
+            </div>
+            <div class="flex-shrink-0">
+                <button class="btn btn-success" id="wiz-seed-coa" type="button">
+                    <i class="bi bi-plus-circle me-1"></i>Seed Accounts
+                </button>
+            </div>
+        </div>
+        <div id="wiz-coa-result" class="px-3 pb-3" aria-live="polite"></div>
     </div>`;
 };
 
@@ -827,110 +1020,177 @@ App._wizardStep7 = function() {
         </div>
     </div>
 
-    <div class="alert alert-success mt-4 mb-0 text-center">
+    <div class="alert alert-success mt-4 mb-3 text-center">
         <i class="bi bi-rocket-takeoff me-2"></i>
-        <strong>Ready to go!</strong> Click <strong>"Launch My HOA System"</strong> below to complete setup and start managing your community.
+        <strong>Almost ready!</strong> Please confirm the legal acknowledgements below, then click
+        <strong>"Launch My HOA System"</strong> to complete setup.
+    </div>
+
+    <div class="card border-warning-subtle">
+        <div class="card-body">
+            <h6 class="fw-semibold mb-3"><i class="bi bi-shield-check me-2 text-warning"></i>Final Acknowledgements</h6>
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" id="wiz-accept-terms" ${this.setupWizardState.acceptTerms ? 'checked' : ''}>
+                <label class="form-check-label small" for="wiz-accept-terms">
+                    I confirm that the operating board has reviewed and accepted the
+                    <a href="https://hoaph.site/terms.html" target="_blank" rel="noopener">Terms of Service</a>
+                    on behalf of our homeowners association.
+                </label>
+            </div>
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="wiz-accept-dpa" ${this.setupWizardState.acceptDpa ? 'checked' : ''}>
+                <label class="form-check-label small" for="wiz-accept-dpa">
+                    I acknowledge that under <strong>RA 10173 (Data Privacy Act of 2012)</strong>,
+                    our HOA is the <strong>Personal Information Controller</strong> for homeowner
+                    data we upload, and we will handle it in accordance with the
+                    <a href="https://hoaph.site/privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.
+                </label>
+            </div>
+        </div>
     </div>`;
 };
 
 // ── Collect Step Data ──────────────────────────────────────────────────────
 App._wizardCollectStepData = function(step) {
-    const data = {};
-    switch (step) {
-        case 1:
-            data.company_name = document.getElementById('wiz-company-name')?.value?.trim() || '';
-            data.hoa_address = document.getElementById('wiz-hoa-address')?.value?.trim() || '';
-            data.hoa_contact_email = document.getElementById('wiz-contact-email')?.value?.trim() || '';
-            data.hoa_contact_phone = document.getElementById('wiz-contact-phone')?.value?.trim() || '';
-            data.tin_id = document.getElementById('wiz-tin')?.value?.trim() || '';
-            data.dhsud_registration_number = document.getElementById('wiz-dhsud')?.value?.trim() || '';
-            break;
-        case 2:
-            data.dues_billing_mode = document.querySelector('input[name="wiz-billing-mode"]:checked')?.value || 'per_sqm';
-            data.pesos_per_sqm = document.getElementById('wiz-per-sqm')?.value || '8.00';
-            data.flat_rate_amount = document.getElementById('wiz-flat-rate')?.value || '0.00';
-            data.soa_cutoff_day = document.getElementById('wiz-cutoff-day')?.value || '17';
-            data.esoa_generation_mode = document.getElementById('wiz-gen-mode')?.value || 'generate_only';
-            data.hoa_billing_start_month = document.getElementById('wiz-hoa-start-month')?.value || String(new Date().getMonth() + 1);
-            data.hoa_billing_start_year  = document.getElementById('wiz-hoa-start-year')?.value  || String(new Date().getFullYear());
-            data.delinquency_unpaid_months_threshold = document.getElementById('wiz-delinq-threshold')?.value || '4';
-            break;
-        case 3:
-            data.penalty_enabled = document.getElementById('wiz-penalty-enabled')?.checked ? '1' : '0';
-            data.penalty_type = document.getElementById('wiz-penalty-type')?.value || 'percentage';
-            data.penalty_rate = document.getElementById('wiz-penalty-rate')?.value || '2.00';
-            data.penalty_grace_days = document.getElementById('wiz-grace-days')?.value || '30';
-            data.penalty_cap_pct = document.getElementById('wiz-penalty-cap')?.value || '0';
-            data.auto_calculate_late_fees = document.getElementById('wiz-auto-late')?.checked ? '1' : '0';
-            data.late_fee_percentage = document.getElementById('wiz-late-pct')?.value || '5';
-            data.late_fee_cap_days = document.getElementById('wiz-late-cap')?.value || '90';
-            break;
-        case 4:
-            data.overdue_reminder_enabled = document.getElementById('wiz-reminder-enabled')?.checked ? '1' : '0';
-            data.overdue_reminder_day = document.getElementById('wiz-reminder-day')?.value || '14';
-            data.overdue_reminder_frequency = document.getElementById('wiz-reminder-freq')?.value || 'monthly';
-            data.enable_collection_tracking = document.getElementById('wiz-collection-tracking')?.checked ? '1' : '0';
-            break;
-        case 5: {
-            const host = document.getElementById('wiz-smtp-host')?.value?.trim() || '';
-            const pass = document.getElementById('wiz-smtp-pass')?.value || '';
-            if (host) data.smtp_host = host;
-            data.smtp_port = document.getElementById('wiz-smtp-port')?.value || '587';
-            data.smtp_secure = document.getElementById('wiz-smtp-secure')?.value || 'tls';
-            const smtpUser = document.getElementById('wiz-smtp-user')?.value?.trim() || '';
-            if (smtpUser) data.smtp_user = smtpUser;
-            // Only send password if user typed a new one (not the masked placeholder)
-            if (pass && pass !== '') data.smtp_pass = pass;
-            break;
-        }
-        case 6:
-            document.querySelectorAll('.wiz-module-toggle, .wiz-feature-toggle').forEach(el => {
-                // Collect all toggles, including disabled dependents (save their off state)
-                data[el.dataset.key] = el.checked ? '1' : '0';
-            });
-            // Ensure required modules stay on
-            data.module_properties_enabled = '1';
-            break;
-        case 7:
-            // No data to collect — just confirmation
-            break;
+    const handler = WIZARD_STEP_HANDLERS[step];
+    if (handler && handler.collect && typeof this[handler.collect] === 'function') {
+        return this[handler.collect]();
     }
+    // Steps 2 (officers), 3 (team), 9 (properties), 10 (review) save inline
+    // through their own dedicated endpoints rather than save_setup_wizard.
+    return {};
+};
+
+App._wizardCollectStep1 = function() {
+    const data = {};
+    data.company_name              = document.getElementById('wiz-company-name')?.value?.trim() || '';
+    data.hoa_address               = document.getElementById('wiz-hoa-address')?.value?.trim() || '';
+    data.hoa_address_street        = document.getElementById('wiz-addr-street')?.value?.trim() || '';
+    data.hoa_address_barangay      = document.getElementById('wiz-addr-barangay')?.value?.trim() || '';
+    data.hoa_address_city          = document.getElementById('wiz-addr-city')?.value?.trim() || '';
+    data.hoa_address_province      = document.getElementById('wiz-addr-province')?.value?.trim() || '';
+    data.hoa_address_zip           = document.getElementById('wiz-addr-zip')?.value?.trim() || '';
+    data.hoa_contact_email         = document.getElementById('wiz-contact-email')?.value?.trim() || '';
+    data.hoa_contact_phone         = document.getElementById('wiz-contact-phone')?.value?.trim() || '';
+    data.tin_id                    = document.getElementById('wiz-tin')?.value?.trim() || '';
+    data.dhsud_registration_number = document.getElementById('wiz-dhsud')?.value?.trim() || '';
+    data.hoa_fiscal_year_start_month = document.getElementById('wiz-fiscal-month')?.value || '1';
+    data.hoa_timezone              = document.getElementById('wiz-timezone')?.value || 'Asia/Manila';
+    return data;
+};
+
+App._wizardCollectStep4 = function() {
+    const data = {};
+    data.dues_billing_mode = document.querySelector('input[name="wiz-billing-mode"]:checked')?.value || 'per_sqm';
+    data.pesos_per_sqm = document.getElementById('wiz-per-sqm')?.value || '8.00';
+    data.flat_rate_amount = document.getElementById('wiz-flat-rate')?.value || '0.00';
+    data.soa_cutoff_day = document.getElementById('wiz-cutoff-day')?.value || '17';
+    data.esoa_generation_mode = document.getElementById('wiz-gen-mode')?.value || 'generate_only';
+    data.hoa_billing_start_month = document.getElementById('wiz-hoa-start-month')?.value || String(new Date().getMonth() + 1);
+    data.hoa_billing_start_year  = document.getElementById('wiz-hoa-start-year')?.value  || String(new Date().getFullYear());
+    data.delinquency_unpaid_months_threshold = document.getElementById('wiz-delinq-threshold')?.value || '4';
+    return data;
+};
+
+App._wizardCollectStep5 = function() {
+    const data = {};
+    data.penalty_enabled = document.getElementById('wiz-penalty-enabled')?.checked ? '1' : '0';
+    data.penalty_type = document.getElementById('wiz-penalty-type')?.value || 'percentage';
+    data.penalty_rate = document.getElementById('wiz-penalty-rate')?.value || '2.00';
+    data.penalty_grace_days = document.getElementById('wiz-grace-days')?.value || '30';
+    data.penalty_cap_pct = document.getElementById('wiz-penalty-cap')?.value || '0';
+    data.auto_calculate_late_fees = document.getElementById('wiz-auto-late')?.checked ? '1' : '0';
+    data.late_fee_percentage = document.getElementById('wiz-late-pct')?.value || '5';
+    data.late_fee_cap_days = document.getElementById('wiz-late-cap')?.value || '90';
+    data.penalty_effective_date = document.getElementById('wiz-penalty-effective')?.value || '';
+    return data;
+};
+
+App._wizardCollectStep6 = function() {
+    const data = {};
+    const host = document.getElementById('wiz-smtp-host')?.value?.trim() || '';
+    const pass = document.getElementById('wiz-smtp-pass')?.value || '';
+    if (host) data.smtp_host = host;
+    data.smtp_port = document.getElementById('wiz-smtp-port')?.value || '587';
+    data.smtp_secure = document.getElementById('wiz-smtp-secure')?.value || 'tls';
+    const smtpUser = document.getElementById('wiz-smtp-user')?.value?.trim() || '';
+    if (smtpUser) data.smtp_user = smtpUser;
+    if (pass && pass !== '') data.smtp_pass = pass;
+    data.smtp_from_name = document.getElementById('wiz-smtp-from-name')?.value?.trim() || '';
+    data.smtp_reply_to  = document.getElementById('wiz-smtp-reply-to')?.value?.trim() || '';
+    data.reminder_language = document.getElementById('wiz-reminder-language')?.value || 'en';
+    return data;
+};
+
+App._wizardCollectStep7 = function() {
+    const data = {};
+    data.overdue_reminder_enabled = document.getElementById('wiz-reminder-enabled')?.checked ? '1' : '0';
+    data.overdue_reminder_day = document.getElementById('wiz-reminder-day')?.value || '14';
+    data.overdue_reminder_frequency = document.getElementById('wiz-reminder-freq')?.value || 'monthly';
+    data.enable_collection_tracking = document.getElementById('wiz-collection-tracking')?.checked ? '1' : '0';
+    data.dues_due_day_offset = document.getElementById('wiz-due-day-offset')?.value || '15';
+    return data;
+};
+
+App._wizardCollectStep8 = function() {
+    const data = {};
+    document.querySelectorAll('.wiz-module-toggle, .wiz-feature-toggle').forEach(el => {
+        data[el.dataset.key] = el.checked ? '1' : '0';
+    });
+    data.module_properties_enabled = '1';
     return data;
 };
 
 // ── Validate Step Data ─────────────────────────────────────────────────────
 App._wizardValidateStep = function(step, data) {
-    switch (step) {
-        case 1:
-            if (!data.company_name) return 'Please enter your HOA / Subdivision name.';
-            if (!data.hoa_contact_email) return 'Please enter a contact email address.';
-            if (data.hoa_contact_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.hoa_contact_email)) {
-                return 'Please enter a valid email address.';
-            }
-            break;
-        case 2:
-            if (!data.hoa_billing_start_month || !data.hoa_billing_start_year
-                || Number.parseInt(data.hoa_billing_start_year, 10) < 2000 || Number.parseInt(data.hoa_billing_start_year, 10) > 2100) {
-                return 'Please set a valid HOA billing start month and year.';
-            }
-            if (!data.delinquency_unpaid_months_threshold || Number.parseInt(data.delinquency_unpaid_months_threshold, 10) < 1) {
-                return 'Delinquency threshold must be at least 1 month.';
-            }
-            if (data.dues_billing_mode === 'per_sqm' && (!data.pesos_per_sqm || Number.parseFloat(data.pesos_per_sqm) <= 0)) {
-                return 'Please enter a valid rate per square meter.';
-            }
-            if (data.dues_billing_mode === 'flat_rate' && (!data.flat_rate_amount || Number.parseFloat(data.flat_rate_amount) <= 0)) {
-                return 'Please enter a valid flat rate amount.';
-            }
-            break;
-        case 5: {
-            const host = data.smtp_host || this.setupWizardState.settings.smtp_host || '';
-            const user = data.smtp_user || this.setupWizardState.settings.smtp_user || '';
-            // Allow skipping — these are validated on save, not blocking
-            if (host && !user) return 'Please enter the SMTP username/email.';
-            break;
-        }
+    const handler = WIZARD_STEP_HANDLERS[step];
+    if (handler && handler.validate && typeof this[handler.validate] === 'function') {
+        return this[handler.validate](data);
     }
+    return null;
+};
+
+App._wizardValidateStep1 = function(data) {
+    if (!data.company_name) return 'Please enter your HOA / Subdivision name.';
+    if (!data.hoa_contact_email) return 'Please enter a contact email address.';
+    if (data.hoa_contact_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.hoa_contact_email)) {
+        return 'Please enter a valid email address.';
+    }
+    return null;
+};
+
+App._wizardValidateStep4 = function(data) {
+    if (!data.hoa_billing_start_month || !data.hoa_billing_start_year
+        || Number.parseInt(data.hoa_billing_start_year, 10) < 2000
+        || Number.parseInt(data.hoa_billing_start_year, 10) > 2100) {
+        return 'Please set a valid HOA billing start month and year.';
+    }
+    if (!data.delinquency_unpaid_months_threshold
+        || Number.parseInt(data.delinquency_unpaid_months_threshold, 10) < 1) {
+        return 'Delinquency threshold must be at least 1 month.';
+    }
+    if (data.dues_billing_mode === 'per_sqm'
+        && (!data.pesos_per_sqm || Number.parseFloat(data.pesos_per_sqm) <= 0)) {
+        return 'Please enter a valid rate per square meter.';
+    }
+    if (data.dues_billing_mode === 'flat_rate'
+        && (!data.flat_rate_amount || Number.parseFloat(data.flat_rate_amount) <= 0)) {
+        return 'Please enter a valid flat rate amount.';
+    }
+    return null;
+};
+
+App._wizardValidateStep6 = function(data) {
+    const host = data.smtp_host || this.setupWizardState.settings.smtp_host || '';
+    const user = data.smtp_user || this.setupWizardState.settings.smtp_user || '';
+    if (host && !user) return 'Please enter the SMTP username/email.';
+    return null;
+};
+
+App._wizardValidateStep10 = function() {
+    const st = this.setupWizardState;
+    if (!st.acceptTerms) return 'Please tick the Terms of Service checkbox to continue.';
+    if (!st.acceptDpa)   return 'Please tick the Data Privacy Act acknowledgement to continue.';
     return null;
 };
 
@@ -964,160 +1224,157 @@ App._wizardBindEvents = function(container) {
 };
 
 App._wizardBindStepEvents = function(container, step) {
-    switch (step) {
-        case 2:
-            // Billing mode toggle
-            container.querySelectorAll('input[name="wiz-billing-mode"]').forEach(radio => {
-                radio.addEventListener('change', () => {
-                    const isSqm = radio.value === 'per_sqm';
-                    const sqmGroup = container.querySelector('#wiz-sqm-rate-group');
-                    const flatGroup = container.querySelector('#wiz-flat-rate-group');
-                    if (sqmGroup) sqmGroup.style.display = isSqm ? '' : 'none';
-                    if (flatGroup) flatGroup.style.display = isSqm ? 'none' : '';
-                    // Update card borders
-                    radio.closest('.card')?.classList.add('border-success');
-                    container.querySelectorAll('input[name="wiz-billing-mode"]').forEach(r => {
-                        if (r !== radio) r.closest('.card')?.classList.remove('border-success');
-                    });
-                });
+    const handler = WIZARD_STEP_HANDLERS[step];
+    if (handler && handler.bind && typeof this[handler.bind] === 'function') {
+        this[handler.bind](container);
+    }
+};
+
+App._wizardBindStep1 = function(/* container */) {
+    // Identity step has no special bindings beyond default change tracking.
+};
+
+App._wizardBindStep4 = function(container) {
+    // Billing mode toggle
+    container.querySelectorAll('input[name="wiz-billing-mode"]').forEach(radio => {
+        radio.addEventListener('change', () => {
+            const isSqm = radio.value === 'per_sqm';
+            const sqmGroup = container.querySelector('#wiz-sqm-rate-group');
+            const flatGroup = container.querySelector('#wiz-flat-rate-group');
+            if (sqmGroup) sqmGroup.style.display = isSqm ? '' : 'none';
+            if (flatGroup) flatGroup.style.display = isSqm ? 'none' : '';
+            radio.closest('.card')?.classList.add('border-success');
+            container.querySelectorAll('input[name="wiz-billing-mode"]').forEach(r => {
+                if (r !== radio) r.closest('.card')?.classList.remove('border-success');
             });
-            break;
+        });
+    });
+};
 
-        case 3:
-            // Penalty toggle
-            container.querySelector('#wiz-penalty-enabled')?.addEventListener('change', function() {
-                const details = container.querySelector('#wiz-penalty-details');
-                if (details) details.style.display = this.checked ? '' : 'none';
-            });
-            // Penalty type → suffix
-            container.querySelector('#wiz-penalty-type')?.addEventListener('change', function() {
-                const suffix = container.querySelector('#wiz-penalty-suffix');
-                if (suffix) suffix.innerHTML = this.value === 'percentage' ? '%' : '&#8369;';
-            });
-            break;
+App._wizardBindStep5 = function(container) {
+    container.querySelector('#wiz-penalty-enabled')?.addEventListener('change', function() {
+        const details = container.querySelector('#wiz-penalty-details');
+        if (details) details.style.display = this.checked ? '' : 'none';
+    });
+    container.querySelector('#wiz-penalty-type')?.addEventListener('change', function() {
+        const suffix = container.querySelector('#wiz-penalty-suffix');
+        if (suffix) suffix.innerHTML = this.value === 'percentage' ? '%' : '&#8369;';
+    });
+};
 
-        case 4:
-            // Reminder toggle
-            container.querySelector('#wiz-reminder-enabled')?.addEventListener('change', function() {
-                const details = container.querySelector('#wiz-reminder-details');
-                if (details) details.style.display = this.checked ? '' : 'none';
-            });
-            break;
+App._wizardBindStep7 = function(container) {
+    container.querySelector('#wiz-reminder-enabled')?.addEventListener('change', function() {
+        const details = container.querySelector('#wiz-reminder-details');
+        if (details) details.style.display = this.checked ? '' : 'none';
+    });
+};
 
-        case 5:
-            // SMTP preset buttons
-            container.querySelectorAll('.wiz-smtp-preset').forEach(btn => {
-                btn.addEventListener('click', () => {
-                    const provider = btn.dataset.provider;
-                    const preset = SMTP_PRESETS[provider];
-                    if (!preset) return;
-                    container.querySelectorAll('.wiz-smtp-preset').forEach(b => b.classList.replace('btn-success', 'btn-outline-secondary'));
-                    btn.classList.replace('btn-outline-secondary', 'btn-success');
-                    if (preset.host) {
-                        container.querySelector('#wiz-smtp-host').value = preset.host;
-                        container.querySelector('#wiz-smtp-port').value = preset.port;
-                        container.querySelector('#wiz-smtp-secure').value = preset.secure;
-                    }
-                    const note = container.querySelector('#wiz-smtp-provider-note');
-                    if (note) {
-                        note.innerHTML = preset.note;
-                        note.style.display = preset.note ? '' : 'none';
-                    }
-                });
-            });
+App._wizardBindStep6 = function(container) {
+    // SMTP preset buttons
+    container.querySelectorAll('.wiz-smtp-preset').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const provider = btn.dataset.provider;
+            const preset = SMTP_PRESETS[provider];
+            if (!preset) return;
+            container.querySelectorAll('.wiz-smtp-preset').forEach(b => b.classList.replace('btn-success', 'btn-outline-secondary'));
+            btn.classList.replace('btn-outline-secondary', 'btn-success');
+            if (preset.host) {
+                container.querySelector('#wiz-smtp-host').value = preset.host;
+                container.querySelector('#wiz-smtp-port').value = preset.port;
+                container.querySelector('#wiz-smtp-secure').value = preset.secure;
+            }
+            const note = container.querySelector('#wiz-smtp-provider-note');
+            if (note) {
+                note.innerHTML = preset.note;
+                note.style.display = preset.note ? '' : 'none';
+            }
+        });
+    });
 
-            // Toggle password visibility
-            container.querySelector('#wiz-smtp-toggle-pass')?.addEventListener('click', () => {
-                const input = container.querySelector('#wiz-smtp-pass');
-                const icon = container.querySelector('#wiz-smtp-toggle-pass i');
-                if (input.type === 'password') {
-                    input.type = 'text';
-                    icon.className = 'bi bi-eye-slash';
-                } else {
-                    input.type = 'password';
-                    icon.className = 'bi bi-eye';
-                }
-            });
+    // Toggle password visibility
+    container.querySelector('#wiz-smtp-toggle-pass')?.addEventListener('click', () => {
+        const input = container.querySelector('#wiz-smtp-pass');
+        const icon = container.querySelector('#wiz-smtp-toggle-pass i');
+        if (!input || !icon) return;
+        if (input.type === 'password') {
+            input.type = 'text';
+            icon.className = 'bi bi-eye-slash';
+        } else {
+            input.type = 'password';
+            icon.className = 'bi bi-eye';
+        }
+    });
 
-            // Test connection
-            container.querySelector('#wiz-smtp-test-conn')?.addEventListener('click', () => this._wizardTestSmtp(container, false));
+    container.querySelector('#wiz-smtp-test-conn')?.addEventListener('click', () => this._wizardTestSmtp(container, false));
+    container.querySelector('#wiz-smtp-test-send')?.addEventListener('click', () => this._wizardTestSmtp(container, true));
+};
 
-            // Send test email
-            container.querySelector('#wiz-smtp-test-send')?.addEventListener('click', () => this._wizardTestSmtp(container, true));
-            break;
-
-        case 6:
-            // Enable/disable all buttons
-            container.querySelector('#wiz-enable-all')?.addEventListener('click', () => {
-                // First enable parents, then dependents
-                container.querySelectorAll('.wiz-module-toggle:not(:disabled), .wiz-feature-toggle').forEach(el => {
+App._wizardBindStep8 = function(container) {
+    // Enable/disable all buttons
+    container.querySelector('#wiz-enable-all')?.addEventListener('click', () => {
+        container.querySelectorAll('.wiz-module-toggle:not(:disabled), .wiz-feature-toggle').forEach(el => {
+            el.checked = true;
+            const card = el.closest('.card');
+            if (card) { card.classList.add('border-success'); card.classList.remove('opacity-50'); }
+        });
+        container.querySelectorAll('.wiz-module-toggle[disabled]').forEach(el => {
+            const reqKey = el.dataset.requires;
+            if (reqKey) {
+                const parent = container.querySelector(`#wiz-${reqKey}`);
+                if (parent?.checked) {
+                    el.disabled = false;
                     el.checked = true;
                     const card = el.closest('.card');
                     if (card) { card.classList.add('border-success'); card.classList.remove('opacity-50'); }
-                });
-                // Unlock dependent toggles whose parents are now enabled
-                container.querySelectorAll('.wiz-module-toggle[disabled]').forEach(el => {
-                    const reqKey = el.dataset.requires;
-                    if (reqKey) {
-                        const parent = container.querySelector(`#wiz-${reqKey}`);
-                        if (parent?.checked) {
-                            el.disabled = false;
-                            el.checked = true;
-                            const card = el.closest('.card');
-                            if (card) { card.classList.add('border-success'); card.classList.remove('opacity-50'); }
-                        }
-                    }
-                });
-            });
-            container.querySelector('#wiz-disable-all')?.addEventListener('click', () => {
-                container.querySelectorAll('.wiz-module-toggle, .wiz-feature-toggle').forEach(el => {
-                    if (el.closest('.card')?.querySelector('.badge.bg-success-subtle')) return; // skip required
+                }
+            }
+        });
+    });
+    container.querySelector('#wiz-disable-all')?.addEventListener('click', () => {
+        container.querySelectorAll('.wiz-module-toggle, .wiz-feature-toggle').forEach(el => {
+            if (el.closest('.card')?.querySelector('.badge.bg-success-subtle')) return; // skip required
+            el.checked = false;
+            const card = el.closest('.card');
+            if (card) card.classList.remove('border-success');
+        });
+        container.querySelectorAll('.wiz-module-toggle[data-requires]').forEach(el => {
+            const reqKey = el.dataset.requires;
+            if (reqKey) {
+                const parent = container.querySelector(`#wiz-${reqKey}`);
+                if (!parent?.checked) {
                     el.checked = false;
+                    el.disabled = true;
                     const card = el.closest('.card');
-                    if (card) card.classList.remove('border-success');
-                });
-                // Disable dependent toggles
-                container.querySelectorAll('.wiz-module-toggle[data-requires]').forEach(el => {
-                    const reqKey = el.dataset.requires;
-                    if (reqKey) {
-                        const parent = container.querySelector(`#wiz-${reqKey}`);
-                        if (!parent?.checked) {
-                            el.checked = false;
-                            el.disabled = true;
-                            const card = el.closest('.card');
-                            if (card) { card.classList.remove('border-success'); card.classList.add('opacity-50'); }
-                        }
-                    }
-                });
-            });
-            // Toggle card border on switch + handle dependency cascade
-            container.querySelectorAll('.wiz-module-toggle, .wiz-feature-toggle').forEach(el => {
-                el.addEventListener('change', function() {
-                    const card = this.closest('.card');
-                    if (card) card.classList.toggle('border-success', this.checked);
+                    if (card) { card.classList.remove('border-success'); card.classList.add('opacity-50'); }
+                }
+            }
+        });
+    });
+    container.querySelectorAll('.wiz-module-toggle, .wiz-feature-toggle').forEach(el => {
+        el.addEventListener('change', function() {
+            const card = this.closest('.card');
+            if (card) card.classList.toggle('border-success', this.checked);
 
-                    const myKey = this.dataset.key;
-                    // If disabling a parent module, disable its dependents
-                    if (!this.checked) {
-                        container.querySelectorAll(`.wiz-module-toggle[data-requires="${myKey}"]`).forEach(dep => {
-                            dep.checked = false;
-                            dep.disabled = true;
-                            const depCard = dep.closest('.card');
-                            if (depCard) { depCard.classList.remove('border-success'); depCard.classList.add('opacity-50'); }
-                        });
-                    }
-                    // If enabling a parent module, unlock (but don't auto-enable) its dependents
-                    if (this.checked) {
-                        container.querySelectorAll(`.wiz-module-toggle[data-requires="${myKey}"]`).forEach(dep => {
-                            dep.disabled = false;
-                            const depCard = dep.closest('.card');
-                            if (depCard) depCard.classList.remove('opacity-50');
-                        });
-                    }
+            const myKey = this.dataset.key;
+            if (!this.checked) {
+                container.querySelectorAll(`.wiz-module-toggle[data-requires="${myKey}"]`).forEach(dep => {
+                    dep.checked = false;
+                    dep.disabled = true;
+                    const depCard = dep.closest('.card');
+                    if (depCard) { depCard.classList.remove('border-success'); depCard.classList.add('opacity-50'); }
                 });
-            });
-            break;
-    }
+            } else {
+                container.querySelectorAll(`.wiz-module-toggle[data-requires="${myKey}"]`).forEach(dep => {
+                    dep.disabled = false;
+                    const depCard = dep.closest('.card');
+                    if (depCard) depCard.classList.remove('opacity-50');
+                });
+            }
+        });
+    });
+
+    // Chart of Accounts seed button (Step 8 extension)
+    container.querySelector('#wiz-seed-coa')?.addEventListener('click', () => this._wizardSeedCoa(container));
 };
 
 // ── Navigation Actions ─────────────────────────────────────────────────────
@@ -1179,9 +1436,9 @@ App._wizardPrev = function(container) {
 
 App._wizardSkipStep = async function(container) {
     const st = this.setupWizardState;
-    // Steps 1 and 2 are mandatory — cannot be skipped
-    if (st.currentStep <= 2) {
-        this.showNotification('This step is required and cannot be skipped. Please fill in the mandatory fields.', 'warning');
+    const stepDef = WIZARD_STEPS[st.currentStep - 1];
+    if (stepDef?.mandatory) {
+        this.showNotification(`"${stepDef.title}" is required and cannot be skipped. Please complete the highlighted fields.`, 'warning');
         return;
     }
     st.currentStep++;
@@ -1203,19 +1460,37 @@ App._wizardSkipAll = async function(container) {
 
 App._wizardLaunch = async function(container) {
     const st = this.setupWizardState;
-    if (st.saving) return;
+    if (st.saving || st.launching) return;
 
-    st.saving = true;
+    // Final consent gate — enforced server-side too.
+    if (!st.acceptTerms || !st.acceptDpa) {
+        this.showNotification('Please accept both the Terms of Service and the Data Privacy Act notice before launching.', 'warning');
+        return;
+    }
+
+    st.launching = true;
     const btn = container.querySelector('#wizard-launch');
     if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Launching...'; }
 
-    const res = await this.api('complete_setup_wizard', {}, 'POST');
+    // Step 1 — record the operating board's acceptance.
+    const consent = await this.api('accept_terms_and_dpa', {
+        accept_terms: true,
+        accept_dpa: true,
+    }, 'POST');
+    if (!consent || consent.status !== 'success') {
+        st.launching = false;
+        if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-rocket-takeoff me-2"></i>Launch My HOA System'; }
+        this.showNotification(consent?.message || 'Could not record your consent. Please try again.', 'danger');
+        return;
+    }
 
-    st.saving = false;
+    // Step 2 — mark the wizard complete.
+    const res = await this.api('complete_setup_wizard', {}, 'POST');
+    st.launching = false;
 
     if (res?.status === 'success') {
         st.loaded = false;
-        this.settings = null; // Force reload
+        this.settings = null; // Force settings reload on next page render.
         this.showNotification(res.message || 'Your HOA system is ready!', 'success');
         window.location.hash = '/dashboard';
     } else {
@@ -1287,4 +1562,623 @@ App._wizardTestSmtp = async function(container, sendEmail) {
             resultDiv.innerHTML = `<span class="text-danger"><i class="bi bi-x-circle me-1"></i>${this.sanitizeHTML(res?.message || 'Test failed.')}</span>`;
         }
     }
+};
+
+// ═══════════════════════════════════════════════════════════════════════════
+// NEW STEPS — Officers (#2), Team (#3), Properties Import (#9), Step 10 bind
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ── Position labels (must match backend HOA_OFFICER_POSITIONS) ─────────────
+const HOA_OFFICER_POSITIONS = [
+    { value: 'president',      label: 'President' },
+    { value: 'vice_president', label: 'Vice President' },
+    { value: 'treasurer',      label: 'Treasurer' },
+    { value: 'secretary',      label: 'Secretary' },
+    { value: 'auditor',        label: 'Auditor' },
+    { value: 'board_member',   label: 'Board Member' },
+    { value: 'other',          label: 'Other (specify)' },
+];
+
+const HOA_INVITE_ROLES = [
+    { value: 'admin',     label: 'Administrator',   desc: 'Full operational access (recommended for HOA Manager).' },
+    { value: 'treasurer', label: 'Treasurer',       desc: 'Billing, payments, financial reports.' },
+    { value: 'auditor',   label: 'Auditor',         desc: 'Read-only access to all financial records.' },
+    { value: 'staff',     label: 'Office Staff',    desc: 'Limited operational access (no financial editing).' },
+];
+
+// ── Step 2: HOA Officers / Board ───────────────────────────────────────────
+App._wizardStepOfficers = function() {
+    const st = this.setupWizardState;
+    const officers = Array.isArray(st.officers) ? st.officers : [];
+
+    const editingNew = st.officersDirtyId === 'new';
+    const draftRow = editingNew ? this._wizardOfficerEditorRow({}, 'new') : '';
+
+    const rowsHtml = officers.length === 0 && !editingNew
+        ? `<tr><td colspan="5">
+                <div class="text-center text-muted py-4">
+                    <i class="bi bi-people" style="font-size:2rem"></i>
+                    <p class="mb-0 mt-2 small">No officers added yet. Use the button above to add your first one.</p>
+                </div>
+           </td></tr>`
+        : officers.map(o => {
+            if (st.officersDirtyId === o.id) return this._wizardOfficerEditorRow(o, o.id);
+            const positionLabel = HOA_OFFICER_POSITIONS.find(p => p.value === o.position)?.label
+                || this.sanitizeHTML(o.position_label || o.position);
+            return `
+                <tr data-officer-id="${o.id}">
+                    <td class="fw-medium">${this.sanitizeHTML(o.full_name)}</td>
+                    <td><span class="badge bg-success-subtle text-success">${this.sanitizeHTML(positionLabel)}</span></td>
+                    <td class="small text-muted">${this.sanitizeHTML(o.term_start || '')}${o.term_end ? ' &rarr; ' + this.sanitizeHTML(o.term_end) : ''}</td>
+                    <td class="small">${o.is_active === '1' || o.is_active === 1 ? '<span class="text-success"><i class="bi bi-check-circle"></i> Active</span>' : '<span class="text-muted"><i class="bi bi-circle"></i> Inactive</span>'}</td>
+                    <td class="text-end">
+                        <button class="btn btn-sm btn-outline-secondary wiz-officer-edit" data-id="${o.id}" type="button" aria-label="Edit ${this.sanitizeHTML(o.full_name)}"><i class="bi bi-pencil"></i></button>
+                        <button class="btn btn-sm btn-outline-danger wiz-officer-delete" data-id="${o.id}" type="button" aria-label="Delete ${this.sanitizeHTML(o.full_name)}"><i class="bi bi-trash"></i></button>
+                    </td>
+                </tr>`;
+        }).join('');
+
+    return `
+    <div class="alert alert-info small d-flex gap-2" role="alert">
+        <i class="bi bi-info-circle-fill flex-shrink-0 mt-1"></i>
+        <div>
+            <strong>What is this for?</strong> Your board officers' names appear on official receipts,
+            DHSUD reports, statements of account, and the public board page. Add at least the
+            <strong>President</strong> and <strong>Treasurer</strong>. You can update this list anytime
+            in <em>Settings &rarr; HOA Officers</em>.
+        </div>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h6 class="fw-semibold mb-0"><i class="bi bi-people me-2 text-success"></i>Current Board Roster</h6>
+        <button class="btn btn-sm btn-success" id="wiz-officer-add" type="button" ${editingNew ? 'disabled' : ''}>
+            <i class="bi bi-plus-circle me-1"></i>Add Officer
+        </button>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th scope="col">Name</th>
+                    <th scope="col">Position</th>
+                    <th scope="col">Term</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="text-end">Actions</th>
+                </tr>
+            </thead>
+            <tbody id="wiz-officers-tbody">
+                ${draftRow}
+                ${rowsHtml}
+            </tbody>
+        </table>
+    </div>
+
+    ${st.officersLoading ? '<div class="text-center text-muted py-3"><span class="spinner-border spinner-border-sm me-2"></span>Loading officers&hellip;</div>' : ''}
+
+    <p class="small text-muted mt-3 mb-0">
+        <i class="bi bi-shield-lock me-1"></i>Officer phone numbers and email addresses are stored
+        privately and are never shown on the public homeowner portal.
+    </p>`;
+};
+
+// ── Officer edit row (inline form) ─────────────────────────────────────────
+App._wizardOfficerEditorRow = function(officer, id) {
+    const o = officer || {};
+    const idStr = String(id);
+    return `
+    <tr class="table-light wiz-officer-editor" data-officer-id="${idStr}">
+        <td colspan="5">
+            <div class="row g-2">
+                <div class="col-md-4">
+                    <label class="form-label small mb-1" for="wiz-of-name-${idStr}">Full Name <span class="text-danger" aria-hidden="true">*</span></label>
+                    <input type="text" class="form-control form-control-sm" id="wiz-of-name-${idStr}" value="${this.sanitizeHTML(o.full_name || '')}" maxlength="150" required>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small mb-1" for="wiz-of-pos-${idStr}">Position <span class="text-danger" aria-hidden="true">*</span></label>
+                    <select class="form-select form-select-sm" id="wiz-of-pos-${idStr}" required>
+                        ${HOA_OFFICER_POSITIONS.map(p => `<option value="${p.value}" ${o.position === p.value ? 'selected' : ''}>${p.label}</option>`).join('')}
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small mb-1" for="wiz-of-start-${idStr}">Term Start</label>
+                    <input type="date" class="form-control form-control-sm" id="wiz-of-start-${idStr}" value="${this.sanitizeHTML(o.term_start || '')}">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small mb-1" for="wiz-of-end-${idStr}">Term End</label>
+                    <input type="date" class="form-control form-control-sm" id="wiz-of-end-${idStr}" value="${this.sanitizeHTML(o.term_end || '')}">
+                </div>
+                <div class="col-md-1 d-flex align-items-end pb-1">
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" id="wiz-of-active-${idStr}" ${o.is_active === undefined || o.is_active === '1' || o.is_active === 1 ? 'checked' : ''}>
+                        <label class="form-check-label small" for="wiz-of-active-${idStr}">Active</label>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small mb-1" for="wiz-of-pos-label-${idStr}">Position Label <span class="text-muted">(if "Other")</span></label>
+                    <input type="text" class="form-control form-control-sm" id="wiz-of-pos-label-${idStr}" value="${this.sanitizeHTML(o.position_label || '')}" maxlength="100" placeholder="e.g. PRO, Asst. Treasurer">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small mb-1" for="wiz-of-email-${idStr}">Email <span class="text-muted">(private)</span></label>
+                    <input type="email" class="form-control form-control-sm" id="wiz-of-email-${idStr}" value="${this.sanitizeHTML(o.email || '')}" maxlength="255" autocomplete="off">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small mb-1" for="wiz-of-phone-${idStr}">Phone <span class="text-muted">(private)</span></label>
+                    <input type="tel" class="form-control form-control-sm" id="wiz-of-phone-${idStr}" value="${this.sanitizeHTML(o.phone || '')}" maxlength="50" autocomplete="off">
+                </div>
+                <div class="col-12 d-flex justify-content-end gap-2 mt-2">
+                    <button class="btn btn-sm btn-outline-secondary wiz-officer-cancel" data-id="${idStr}" type="button">Cancel</button>
+                    <button class="btn btn-sm btn-success wiz-officer-save" data-id="${idStr}" type="button">
+                        <i class="bi bi-check-lg me-1"></i>Save Officer
+                    </button>
+                </div>
+            </div>
+        </td>
+    </tr>`;
+};
+
+// ── Officer step bindings + load ───────────────────────────────────────────
+App._wizardBindStepOfficers = function(container) {
+    const st = this.setupWizardState;
+
+    // Initial fetch (only the first time we visit this step in a session)
+    if (!st.officersLoading && (!st.officers || st.officers.length === 0)) {
+        this._wizardLoadOfficers(container);
+    }
+
+    container.querySelector('#wiz-officer-add')?.addEventListener('click', () => {
+        st.officersDirtyId = 'new';
+        this._wizardRenderStep(container);
+    });
+
+    container.querySelectorAll('.wiz-officer-edit').forEach(btn => {
+        btn.addEventListener('click', () => {
+            st.officersDirtyId = Number.parseInt(btn.dataset.id, 10);
+            // L-2: re-fetch with PII so the editor pre-fills email/phone.
+            this._wizardLoadOfficers(container, true);
+        });
+    });
+
+    container.querySelectorAll('.wiz-officer-cancel').forEach(btn => {
+        btn.addEventListener('click', () => {
+            st.officersDirtyId = null;
+            this._wizardRenderStep(container);
+        });
+    });
+
+    container.querySelectorAll('.wiz-officer-save').forEach(btn => {
+        btn.addEventListener('click', () => this._wizardSaveOfficer(container, btn.dataset.id));
+    });
+
+    container.querySelectorAll('.wiz-officer-delete').forEach(btn => {
+        btn.addEventListener('click', () => this._wizardDeleteOfficer(container, btn.dataset.id));
+    });
+};
+
+App._wizardLoadOfficers = async function(container, withPii = false) {
+    const st = this.setupWizardState;
+    st.officersLoading = true;
+    // L-2 fix (2026-04): principle of least exposure — only ship PII
+    // (email/phone/notes) to the browser when an editor row is actually open.
+    // The read-only roster table never displays those fields.
+    const includePii = withPii || st.officersDirtyId !== null ? 1 : 0;
+    const res = await this.api('get_hoa_officers', { include_pii: includePii }, 'GET').catch(() => null);
+    st.officersLoading = false;
+    if (res?.status === 'success') {
+        st.officers = Array.isArray(res.data) ? res.data : [];
+    } else {
+        st.officers = [];
+        this.showNotification(res?.message || 'Could not load officers.', 'danger');
+    }
+    this._wizardRenderStep(container);
+};
+
+App._wizardSaveOfficer = async function(container, idStr) {
+    const st = this.setupWizardState;
+    const idSafe = idStr.replaceAll(/[^a-zA-Z0-9]/g, '');
+    const fullName = container.querySelector(`#wiz-of-name-${idSafe}`)?.value?.trim() || '';
+    const position = container.querySelector(`#wiz-of-pos-${idSafe}`)?.value || '';
+    if (!fullName) { this.showNotification('Officer full name is required.', 'warning'); return; }
+    if (!position) { this.showNotification('Please choose a position.', 'warning'); return; }
+
+    const payload = {
+        full_name:      fullName,
+        position:       position,
+        position_label: container.querySelector(`#wiz-of-pos-label-${idSafe}`)?.value?.trim() || '',
+        email:          container.querySelector(`#wiz-of-email-${idSafe}`)?.value?.trim() || '',
+        phone:          container.querySelector(`#wiz-of-phone-${idSafe}`)?.value?.trim() || '',
+        term_start:     container.querySelector(`#wiz-of-start-${idSafe}`)?.value || '',
+        term_end:       container.querySelector(`#wiz-of-end-${idSafe}`)?.value || '',
+        is_active:      container.querySelector(`#wiz-of-active-${idSafe}`)?.checked ? 1 : 0,
+    };
+    if (idStr !== 'new') payload.id = Number.parseInt(idStr, 10);
+
+    const saveBtn = container.querySelector(`.wiz-officer-save[data-id="${idStr}"]`);
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving…'; }
+
+    const res = await this.api('save_hoa_officer', payload, 'POST');
+    if (res?.status === 'success') {
+        st.officersDirtyId = null;
+        this.showNotification(res.message || 'Officer saved.', 'success');
+        await this._wizardLoadOfficers(container);
+    } else {
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.innerHTML = '<i class="bi bi-check-lg me-1"></i>Save Officer'; }
+        this.showNotification(res?.message || 'Failed to save officer.', 'danger');
+    }
+};
+
+App._wizardDeleteOfficer = async function(container, idStr) {
+    const st = this.setupWizardState;
+    const id = Number.parseInt(idStr, 10);
+    const officer = st.officers.find(o => Number.parseInt(o.id, 10) === id);
+    if (!officer) return;
+    if (!window.confirm(`Remove ${officer.full_name} from the officer roster? This cannot be undone.`)) return;
+
+    const res = await this.api('delete_hoa_officer', { id }, 'POST');
+    if (res?.status === 'success') {
+        this.showNotification('Officer removed.', 'success');
+        await this._wizardLoadOfficers(container);
+    } else {
+        this.showNotification(res?.message || 'Failed to delete officer.', 'danger');
+    }
+};
+
+// ── Step 3: Team & Permissions ─────────────────────────────────────────────
+App._wizardStepTeam = function() {
+    const st = this.setupWizardState;
+    return `
+    <div class="alert alert-info small d-flex gap-2" role="alert">
+        <i class="bi bi-info-circle-fill flex-shrink-0 mt-1"></i>
+        <div>
+            <strong>Why invite teammates now?</strong> The system works best when each role has its own
+            login — so the Treasurer cannot accidentally edit board minutes, and the Secretary cannot
+            see homeowner card numbers. Each invited person receives an email with their temporary
+            password and is required to change it on first sign-in.
+        </div>
+    </div>
+
+    <div class="row g-3 mb-4" aria-live="polite">
+        <div class="col-md-6">
+            <div class="card border-0 bg-light h-100">
+                <div class="card-body">
+                    <div class="text-muted small">Active admin / staff accounts</div>
+                    <div class="display-6 fw-bold text-success" id="wiz-team-admins">${st.teamCounts.admins}</div>
+                    <div class="small text-muted">${st.teamCounts.total} total user accounts in this HOA.</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6 d-flex align-items-center">
+            <p class="small text-muted mb-0">
+                You can come back to <em>Administration &rarr; Users</em> at any time to invite, lock,
+                or remove accounts. Skipping this step is safe — but you'll need at least one
+                administrator besides yourself before launching real billing.
+            </p>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header bg-success bg-opacity-10 fw-semibold">
+            <i class="bi bi-person-plus me-2"></i>Invite a Teammate
+        </div>
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label class="form-label small fw-semibold" for="wiz-invite-first">First Name <span class="text-danger" aria-hidden="true">*</span></label>
+                    <input type="text" class="form-control" id="wiz-invite-first" maxlength="50" required>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small fw-semibold" for="wiz-invite-last">Last Name <span class="text-danger" aria-hidden="true">*</span></label>
+                    <input type="text" class="form-control" id="wiz-invite-last" maxlength="50" required>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small fw-semibold" for="wiz-invite-email">Email Address <span class="text-danger" aria-hidden="true">*</span></label>
+                    <input type="email" class="form-control" id="wiz-invite-email" maxlength="255" autocomplete="off" required>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label small fw-semibold" for="wiz-invite-phone">Phone</label>
+                    <input type="tel" class="form-control" id="wiz-invite-phone" maxlength="50" autocomplete="off">
+                </div>
+                <div class="col-12">
+                    <label class="form-label small fw-semibold" for="wiz-invite-role">Role <span class="text-danger" aria-hidden="true">*</span></label>
+                    <select class="form-select" id="wiz-invite-role">
+                        ${HOA_INVITE_ROLES.map(r => `<option value="${r.value}">${r.label} — ${r.desc}</option>`).join('')}
+                    </select>
+                </div>
+            </div>
+            <div class="text-end mt-3">
+                <button class="btn btn-success" id="wiz-invite-submit" type="button" ${st.teamInviting ? 'disabled' : ''}>
+                    <i class="bi bi-send me-1"></i>Send Invite
+                </button>
+            </div>
+            <div id="wiz-invite-result" class="small mt-2" aria-live="polite"></div>
+        </div>
+    </div>`;
+};
+
+App._wizardBindStepTeam = function(container) {
+    container.querySelector('#wiz-invite-submit')?.addEventListener('click', () => this._wizardInviteUser(container));
+};
+
+App._wizardInviteUser = async function(container) {
+    const st = this.setupWizardState;
+    if (st.teamInviting) return;
+
+    const first = container.querySelector('#wiz-invite-first')?.value?.trim() || '';
+    const last  = container.querySelector('#wiz-invite-last')?.value?.trim()  || '';
+    const email = container.querySelector('#wiz-invite-email')?.value?.trim() || '';
+    const phone = container.querySelector('#wiz-invite-phone')?.value?.trim() || '';
+    const role  = container.querySelector('#wiz-invite-role')?.value || 'admin';
+
+    if (!first || !last) { this.showNotification('First and last name are required.', 'warning'); return; }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { this.showNotification('Please enter a valid email address.', 'warning'); return; }
+
+    st.teamInviting = true;
+    const btn = container.querySelector('#wiz-invite-submit');
+    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Sending&hellip;'; }
+    const result = container.querySelector('#wiz-invite-result');
+    if (result) result.innerHTML = '';
+
+    const res = await this.api('invite_admin_user', {
+        first_name: first, last_name: last, email, phone, role,
+    }, 'POST');
+
+    st.teamInviting = false;
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-send me-1"></i>Send Invite'; }
+
+    if (res?.status === 'success') {
+        // Clear form, refresh counter (optimistic +1).
+        ['wiz-invite-first', 'wiz-invite-last', 'wiz-invite-email', 'wiz-invite-phone'].forEach(id => {
+            const el = container.querySelector(`#${id}`);
+            if (el) el.value = '';
+        });
+        st.teamCounts.admins += 1;
+        st.teamCounts.total  += 1;
+        const counter = container.querySelector('#wiz-team-admins');
+        if (counter) counter.textContent = String(st.teamCounts.admins);
+        if (result) {
+            result.innerHTML = `<span class="text-success"><i class="bi bi-check-circle me-1"></i>${this.sanitizeHTML(res.message || 'Invitation sent.')} Username: <code>${this.sanitizeHTML(res.username || '')}</code></span>`;
+        }
+    } else {
+        if (result) {
+            result.innerHTML = `<span class="text-danger"><i class="bi bi-x-circle me-1"></i>${this.sanitizeHTML(res?.message || 'Invitation failed.')}</span>`;
+        }
+    }
+};
+
+// ── Step 9: Properties Import ──────────────────────────────────────────────
+App._wizardStepProperties = function() {
+    const st = this.setupWizardState;
+    const stagedCount = st.propertyRows.length;
+    const errCount = st.propertyImportErrors.length;
+
+    return `
+    <div class="alert alert-info small d-flex gap-2" role="alert">
+        <i class="bi bi-info-circle-fill flex-shrink-0 mt-1"></i>
+        <div>
+            <strong>Bulk-import your lots so billing can begin.</strong> Upload a CSV file with one
+            row per property. The minimum required columns are <code>block</code>, <code>lot</code>,
+            <code>lot_area</code>, and <code>model</code>. Owner records can be added later from the
+            <em>Homeowners</em> page. Skipping is safe — you can also add properties one-by-one later.
+        </div>
+    </div>
+
+    <div class="row g-3 align-items-start">
+        <div class="col-md-7">
+            <div class="card">
+                <div class="card-body">
+                    <h6 class="fw-semibold mb-2"><i class="bi bi-upload me-2 text-success"></i>Upload CSV</h6>
+                    <input type="file" class="form-control" id="wiz-prop-file" accept=".csv,text/csv">
+                    <div class="form-text">
+                        Maximum 2,000 rows per file. Larger uploads should be split.
+                        <a href="#" id="wiz-prop-template">Download CSV template</a>
+                    </div>
+
+                    <div class="mt-3" id="wiz-prop-status" aria-live="polite">
+                        ${stagedCount > 0
+                            ? `<div class="alert alert-success small mb-2 py-2"><i class="bi bi-check-circle me-1"></i><strong>${stagedCount}</strong> rows ready to import.</div>`
+                            : ''}
+                        ${errCount > 0
+                            ? `<div class="alert alert-warning small mb-2 py-2"><i class="bi bi-exclamation-triangle me-1"></i>${errCount} rows had problems and will be skipped. <a href="#" id="wiz-prop-show-errors">Show details</a></div>`
+                            : ''}
+                    </div>
+
+                    <div class="d-flex justify-content-end gap-2 mt-3">
+                        <button class="btn btn-outline-secondary" id="wiz-prop-clear" type="button" ${stagedCount === 0 ? 'disabled' : ''}>Clear</button>
+                        <button class="btn btn-success" id="wiz-prop-import" type="button" ${stagedCount === 0 || st.propertiesImporting ? 'disabled' : ''}>
+                            ${st.propertiesImporting
+                                ? '<span class="spinner-border spinner-border-sm me-1"></span>Importing&hellip;'
+                                : `<i class="bi bi-database-add me-1"></i>Import ${stagedCount} Properties`}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-5">
+            <div class="card border-0 bg-light h-100">
+                <div class="card-body">
+                    <div class="text-muted small">Properties currently in the system</div>
+                    <div class="display-6 fw-bold text-success">${st.propertiesCount}</div>
+                    <hr class="my-2">
+                    <h6 class="fw-semibold small">CSV column reference</h6>
+                    <ul class="small mb-0 ps-3">
+                        <li><code>block</code>, <code>lot</code> — integers, both required.</li>
+                        <li><code>lot_area</code> — square meters (decimal allowed).</li>
+                        <li><code>model</code> — house model or unit type.</li>
+                        <li><code>buyers_acceptance_date</code> — optional, YYYY-MM-DD.</li>
+                        <li><code>move_in_date</code> — optional, YYYY-MM-DD.</li>
+                        <li><code>status</code> — one of: <em>occupied, unoccupied, for_sale, foreclosed, turnover_pending</em>.</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>`;
+};
+
+App._wizardBindStepProperties = function(container) {
+    container.querySelector('#wiz-prop-file')?.addEventListener('change', (ev) => this._wizardParsePropertyCsv(container, ev.target.files?.[0]));
+    container.querySelector('#wiz-prop-clear')?.addEventListener('click', () => {
+        const st = this.setupWizardState;
+        st.propertyRows = [];
+        st.propertyImportErrors = [];
+        const fileInput = container.querySelector('#wiz-prop-file');
+        if (fileInput) fileInput.value = '';
+        this._wizardRenderStep(container);
+    });
+    container.querySelector('#wiz-prop-import')?.addEventListener('click', () => this._wizardImportProperties(container));
+    container.querySelector('#wiz-prop-template')?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        const csv = 'block,lot,lot_area,model,buyers_acceptance_date,move_in_date,status\n'
+                  + '1,1,120.50,Standard,2024-01-15,2024-02-01,occupied\n'
+                  + '1,2,150.00,Deluxe,,,unoccupied\n';
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = 'properties_template.csv';
+        document.body.append(a); a.click(); a.remove();
+        URL.revokeObjectURL(url);
+    });
+    container.querySelector('#wiz-prop-show-errors')?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        const st = this.setupWizardState;
+        const status = container.querySelector('#wiz-prop-status');
+        if (!status) return;
+        const items = st.propertyImportErrors.slice(0, 50).map(e => `<li>${this.sanitizeHTML(e)}</li>`).join('');
+        const more = st.propertyImportErrors.length > 50 ? `<li class="text-muted">…and ${st.propertyImportErrors.length - 50} more.</li>` : '';
+        status.insertAdjacentHTML('beforeend', `<div class="border rounded p-2 small bg-white"><strong>Issues found:</strong><ul class="mb-0 ps-3">${items}${more}</ul></div>`);
+        ev.target.style.display = 'none';
+    });
+};
+
+App._wizardParsePropertyCsv = function(container, file) {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+        this.showNotification('CSV file is larger than 5 MB. Please split it into smaller files.', 'warning');
+        return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+        const text = String(reader.result || '');
+        const parsed = this._wizardCsvParse(text);
+        if (!parsed.rows.length) {
+            this.showNotification('No data rows found in the CSV. Check that the file has a header row.', 'warning');
+            return;
+        }
+        this.setupWizardState.propertyRows = parsed.rows;
+        this.setupWizardState.propertyImportErrors = parsed.errors;
+        this._wizardRenderStep(container);
+    };
+    reader.onerror = () => this.showNotification('Could not read the CSV file.', 'danger');
+    reader.readAsText(file);
+};
+
+// Tiny CSV parser — handles quoted fields, comma inside quotes, CRLF/LF.
+App._wizardCsvParse = function(text) {
+    const rows = [];
+    const errors = [];
+    const lines = text.replaceAll('\r\n', '\n').split('\n').filter(l => l.trim() !== '');
+    if (lines.length < 2) return { rows, errors };
+
+    const splitLine = (line) => {
+        const out = [];
+        let cur = '';
+        let inQuotes = false;
+        for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            if (ch === '"') {
+                if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
+                else { inQuotes = !inQuotes; }
+            } else if (ch === ',' && !inQuotes) {
+                out.push(cur); cur = '';
+            } else {
+                cur += ch;
+            }
+        }
+        out.push(cur);
+        return out.map(s => s.trim());
+    };
+
+    const headers = splitLine(lines[0]).map(h => h.toLowerCase());
+    const required = ['block', 'lot', 'lot_area', 'model'];
+    for (const r of required) {
+        if (!headers.includes(r)) {
+            errors.push(`Required column "${r}" is missing from the header row.`);
+        }
+    }
+    if (errors.length) return { rows, errors };
+
+    for (let i = 1; i < lines.length; i++) {
+        const cols = splitLine(lines[i]);
+        if (cols.length === 1 && cols[0] === '') continue;
+        const row = {};
+        headers.forEach((h, idx) => { row[h] = cols[idx] !== undefined ? cols[idx] : ''; });
+        rows.push(row);
+    }
+    if (rows.length > 2000) {
+        errors.push(`File has ${rows.length} rows; only the first 2,000 will be imported.`);
+        rows.length = 2000;
+    }
+    return { rows, errors };
+};
+
+App._wizardImportProperties = async function(container) {
+    const st = this.setupWizardState;
+    if (st.propertiesImporting || st.propertyRows.length === 0) return;
+
+    st.propertiesImporting = true;
+    this._wizardRenderStep(container);
+
+    const res = await this.api('import_properties_csv', { rows: st.propertyRows }, 'POST');
+    st.propertiesImporting = false;
+
+    if (res?.status === 'success') {
+        const inserted = Number.parseInt(res.inserted || 0, 10);
+        const skipped  = Number.parseInt(res.skipped  || 0, 10);
+        const apiErrors = Array.isArray(res.errors) ? res.errors : [];
+        st.propertiesCount += inserted;
+        st.propertyRows = [];
+        st.propertyImportErrors = apiErrors;
+        this.showNotification(`Imported ${inserted} properties${skipped ? ` (${skipped} duplicates skipped)` : ''}${apiErrors.length ? `, ${apiErrors.length} rows had problems.` : '.'}`, apiErrors.length ? 'warning' : 'success');
+    } else {
+        this.showNotification(res?.message || 'Import failed.', 'danger');
+    }
+    this._wizardRenderStep(container);
+};
+
+// ── Step 8 helper: Seed Chart of Accounts ──────────────────────────────────
+App._wizardSeedCoa = async function(container) {
+    const st = this.setupWizardState;
+    if (st.coaSeeding) return;
+    const btn = container.querySelector('#wiz-seed-coa');
+    const result = container.querySelector('#wiz-coa-result');
+
+    st.coaSeeding = true;
+    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Seeding&hellip;'; }
+    if (result) result.innerHTML = '';
+
+    const res = await this.api('seed_chart_of_accounts', {}, 'POST');
+    st.coaSeeding = false;
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-plus-circle me-1"></i>Seed Accounts'; }
+
+    if (res?.status === 'success') {
+        const inserted = Number.parseInt(res.inserted || 0, 10);
+        st.coaCount += inserted;
+        const counter = container.querySelector('#wiz-coa-count-display');
+        if (counter) counter.textContent = String(st.coaCount);
+        if (result) {
+            result.innerHTML = inserted > 0
+                ? `<div class="alert alert-success small py-2 mb-0"><i class="bi bi-check-circle me-1"></i>${this.sanitizeHTML(res.message || `Added ${inserted} accounts.`)}</div>`
+                : `<div class="alert alert-light small py-2 mb-0 border"><i class="bi bi-info-circle me-1"></i>${this.sanitizeHTML(res.message || 'Your chart of accounts is already seeded.')}</div>`;
+        }
+    } else {
+        if (result) result.innerHTML = `<div class="alert alert-danger small py-2 mb-0">${this.sanitizeHTML(res?.message || 'Failed to seed accounts.')}</div>`;
+    }
+};
+
+// ── Step 10 (Review) bind: consent checkboxes ─────────────────────────────
+App._wizardBindStep10 = function(container) {
+    const st = this.setupWizardState;
+    const terms = container.querySelector('#wiz-accept-terms');
+    const dpa   = container.querySelector('#wiz-accept-dpa');
+    if (terms) terms.addEventListener('change', () => { st.acceptTerms = terms.checked; });
+    if (dpa)   dpa.addEventListener('change',   () => { st.acceptDpa   = dpa.checked; });
 };

@@ -74,6 +74,98 @@ function handle_save_booking(PDO $pdo, array $data, int $user_id, string $role, 
         return ['status' => 'error', 'message' => 'Property, amenity, start and end time are required.'];
     }
 
+    // ─── M3: Standing & prior-fee gate ──────────────────────────────────────
+    // Block bookings when the host property is delinquent (per
+    // mod_good_standing_max_arrears_months) OR has unpaid prior booking fees
+    // exceeding the deposit_paid amount. Admins/staff bypass.
+    $bypassStanding = in_array($role, ['superadmin', 'admin', 'staff'], true);
+    $standingEnforced = get_setting($pdo, 'mod_bookings_require_good_standing') !== '0'; // default ON
+    if (!$bypassStanding && $standingEnforced) {
+        $threshold = (int)(get_setting($pdo, 'mod_good_standing_max_arrears_months') ?: 0);
+        if ($threshold <= 0) {
+            $threshold = (int)(get_setting($pdo, 'delinquency_unpaid_months_threshold') ?: 4);
+        }
+        $arrChk = $pdo->prepare(
+            "SELECT COUNT(*) AS unpaid_months, COALESCE(SUM(amount), 0) AS balance
+               FROM arrears
+              WHERE property_id = ?
+                AND status = 'unpaid'
+                AND type IN ('dues','penalty','fine')"
+        );
+        $arrChk->execute([$propertyId]);
+        $arrRow = $arrChk->fetch(PDO::FETCH_ASSOC) ?: [];
+        if ((int)($arrRow['unpaid_months'] ?? 0) >= $threshold
+            && bccomp((string)($arrRow['balance'] ?? '0'), '0.01', 2) >= 0) {
+            http_response_code(403);
+            return [
+                'status'  => 'error',
+                'message' => 'This property is delinquent. Settle outstanding HOA arrears before booking facilities.',
+            ];
+        }
+
+        // Unpaid prior booking fees: bookings with payment_amount > 0
+        // that are confirmed/used but not marked paid.
+        try {
+            $hasPaidCol = (bool)$pdo->query(
+                "SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+                  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bookings'
+                    AND COLUMN_NAME = 'payment_status' LIMIT 1"
+            )->fetchColumn();
+        } catch (\Throwable $e) {
+            $hasPaidCol = false;
+        }
+        if ($hasPaidCol) {
+            $feeChk = $pdo->prepare(
+                "SELECT COUNT(*) FROM bookings
+                  WHERE property_id = ?
+                    AND payment_amount > 0
+                    AND status IN ('confirmed','completed','used')
+                    AND (payment_status IS NULL OR payment_status <> 'paid')"
+            );
+            $feeChk->execute([$propertyId]);
+            if ((int)$feeChk->fetchColumn() > 0) {
+                http_response_code(403);
+                return [
+                    'status'  => 'error',
+                    'message' => 'Settle unpaid fees from previous bookings before reserving another facility.',
+                ];
+            }
+        }
+    }
+
+    // ─── Behavior settings (mod_bookings_*) ───────────────────────────────
+    $maxAdvanceDays   = (int)(get_setting($pdo, 'mod_bookings_advance_days') ?: 60);
+    $allowSameDay     = get_setting($pdo, 'mod_bookings_allow_same_day') !== '0';
+    $autoApprove      = get_setting($pdo, 'mod_bookings_auto_approve') !== '0';
+    $maxDurationHours = (int)(get_setting($pdo, 'mod_bookings_max_duration_hours') ?: 8);
+    $minAdvanceHours  = (int)(get_setting($pdo, 'mod_bookings_min_advance_hours') ?: 0);
+
+    $startTs = strtotime((string)$startTime);
+    $endTs   = strtotime((string)$endTime);
+    $nowTs   = time();
+    if ($startTs && $endTs) {
+        if (!$allowSameDay && date('Y-m-d', $startTs) === date('Y-m-d', $nowTs)) {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => 'Same-day bookings are disabled. Please book at least one day in advance.'];
+        }
+        if ($maxAdvanceDays > 0) {
+            $cap = strtotime("+{$maxAdvanceDays} days");
+            if ($startTs > $cap) {
+                http_response_code(400);
+                return ['status' => 'error', 'message' => "Bookings can only be made up to {$maxAdvanceDays} days in advance."];
+            }
+        }
+        if ($minAdvanceHours > 0 && ($startTs - $nowTs) < ($minAdvanceHours * 3600)) {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => "Bookings require at least {$minAdvanceHours} hours advance notice."];
+        }
+        if ($maxDurationHours > 0 && ($endTs - $startTs) > ($maxDurationHours * 3600)) {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => "Booking duration cannot exceed {$maxDurationHours} hours."];
+        }
+    }
+    $bookingStatus = $autoApprove ? 'confirmed' : 'pending';
+
     $bookingsCreated  = 0;
     $conflictsSkipped = 0;
     $parentBookingId  = null;
@@ -81,7 +173,7 @@ function handle_save_booking(PDO $pdo, array $data, int $user_id, string $role, 
     // Conflict-check + create helper
     $createBooking = function (string $start, string $end, ?int $parentId = null) use (
         $pdo, $propertyId, $user_id, $amenity, $title, $remarks,
-        $paymentAmount, &$conflictsSkipped, &$bookingsCreated
+        $paymentAmount, $bookingStatus, &$conflictsSkipped, &$bookingsCreated
     ): ?int {
         $check = $pdo->prepare(
             "SELECT id FROM bookings WHERE amenity = ? AND status = 'confirmed'
@@ -95,11 +187,11 @@ function handle_save_booking(PDO $pdo, array $data, int $user_id, string $role, 
 
         $pdo->prepare(
             "INSERT INTO bookings (property_id, user_id, amenity, title, remarks, payment_amount,
-             start_time, end_time, parent_booking_id, is_recurring)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+             start_time, end_time, parent_booking_id, is_recurring, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )->execute([
             $propertyId, $user_id, $amenity, $title, $remarks, $paymentAmount,
-            $start, $end, $parentId, $parentId !== null ? 1 : 0,
+            $start, $end, $parentId, $parentId !== null ? 1 : 0, $bookingStatus,
         ]);
         $bookingsCreated++;
         return (int)$pdo->lastInsertId();

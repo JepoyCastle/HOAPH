@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>For Developers — HOA PH</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #065f46;
+            --primary-light: #d1fae5;
+            --primary-dark: #022c22;
+            --accent: #b45309;
+            --accent-light: #fef3c7;
+            --text: #1e293b;
+            --text-muted: #64748b;
+            --bg: #ffffff;
+            --bg-alt: #f8fafc;
+            --border: #e2e8f0;
+            --gradient-1: linear-gradient(135deg, #064e3b 0%, #065f46 50%, #059669 100%);
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: var(--text); line-height: 1.7; background: var(--bg); }
+
+        .top-nav { background: rgba(255,255,255,0.95); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); padding: 0.75rem 0; position: sticky; top: 0; z-index: 100; }
+        .top-nav a:not(.btn) { color: var(--text-muted); text-decoration: none; font-size: 0.85rem; font-weight: 600; padding: 0.4rem 1rem; border-radius: 8px; transition: all 0.2s ease; }
+        .top-nav a:not(.btn):hover { color: var(--primary); background: var(--primary-light); }
+
+        .page-hero { background: var(--gradient-1); color: white; padding: 4.5rem 0 3.5rem; }
+        .page-hero h1 { font-size: 2.6rem; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 1rem; }
+        .page-hero .lead { font-size: 1.1rem; opacity: 0.9; max-width: 600px; margin-bottom: 2rem; }
+
+        section { padding: 5rem 0; }
+        section:nth-child(even):not([class*="hero"]):not(.footer-panel) { background: var(--bg-alt); }
+        .section-label { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 2px; color: var(--primary); margin-bottom: 0.5rem; }
+        .section-title { font-size: 2rem; font-weight: 800; margin-bottom: 0.75rem; color: var(--text); }
+        .section-subtitle { font-size: 1.05rem; color: var(--text-muted); max-width: 650px; }
+
+        /* Code block */
+        .code-block { background: #0f172a; border-radius: 14px; padding: 1.75rem; overflow-x: auto; }
+        .code-block pre { margin: 0; color: #e2e8f0; font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace; font-size: 0.85rem; line-height: 1.7; }
+        .code-block .kw { color: #7dd3fc; }
+        .code-block .str { color: #86efac; }
+        .code-block .cm { color: #64748b; }
+        .code-block .num { color: #fbbf24; }
+        .code-block .key { color: #c4b5fd; }
+
+        /* Capability cards */
+        .cap-card { background: white; border-radius: 16px; padding: 2rem; height: 100%; border: 1px solid var(--border); transition: all 0.3s ease; }
+        .cap-card:hover { transform: translateY(-4px); box-shadow: 0 20px 40px rgba(0,0,0,0.08); border-color: var(--primary); }
+        .cap-card .icon-wrap { width: 52px; height: 52px; border-radius: 13px; display: flex; align-items: center; justify-content: center; font-size: 1.4rem; margin-bottom: 1.1rem; background: var(--primary-light); color: var(--primary); }
+        .cap-card h5 { font-weight: 700; margin-bottom: 0.5rem; font-size: 0.95rem; }
+        .cap-card p { color: var(--text-muted); font-size: 0.87rem; margin: 0; }
+
+        /* Endpoint table */
+        .endpoint-table { width: 100%; border-collapse: collapse; }
+        .endpoint-table th { background: var(--bg-alt); padding: 0.75rem 1rem; text-align: left; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted); border-bottom: 2px solid var(--border); }
+        .endpoint-table td { padding: 0.85rem 1rem; border-bottom: 1px solid var(--border); font-size: 0.88rem; vertical-align: middle; }
+        .endpoint-table tr:last-child td { border-bottom: none; }
+        .method { display: inline-block; padding: 0.2rem 0.6rem; border-radius: 5px; font-size: 0.75rem; font-weight: 700; font-family: monospace; }
+        .method.get { background: #dcfce7; color: #166534; }
+        .method.post { background: #dbeafe; color: #1e40af; }
+        .endpoint-path { font-family: monospace; font-size: 0.85rem; color: var(--text); }
+        .endpoint-desc { color: var(--text-muted); }
+        .badge-soon { background: var(--accent-light); color: var(--accent); font-size: 0.72rem; font-weight: 700; padding: 0.2rem 0.6rem; border-radius: 50px; }
+    </style>
+    <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
+</head>
+<body>
+
+<nav class="top-nav" aria-label="Main navigation">
+    <div class="container d-flex justify-content-between align-items-center">
+        <a href="/" class="text-dark fw-bold text-decoration-none"><i class="bi bi-buildings me-1"></i> HOA PH</a>
+        <div class="d-flex align-items-center gap-2">
+            <div class="d-none d-md-flex gap-1 me-2">
+                <a href="/#features">Features</a>
+                <a href="/#automation">Automation</a>
+                <a href="/#portals">Portals</a>
+                <a href="/pricing.html">Pricing</a>
+                <a href="/roadmap.html">Roadmap</a>
+                <a href="/contact.html">Contact</a>
+            </div>
+            <div class="nav-auth-btns">
+                <a href="/#login" class="btn btn-sm btn-outline-secondary">Log In</a>
+                <a href="/#register" class="btn btn-sm btn-primary">Get Started</a>
+            </div>
+        </div>
+    </div>
+</nav>
+
+<!-- Hero -->
+<section class="page-hero">
+    <div class="container">
+        <div class="d-inline-block px-3 py-1 mb-3 rounded-pill" style="background:rgba(255,255,255,0.25);border:1px solid rgba(255,255,255,0.5);font-size:0.85rem;font-weight:700;color:#fff">
+            <i class="bi bi-code-slash me-1"></i> For Developers
+        </div>
+        <h1>Build on HOA PH</h1>
+        <p class="lead">Integrate HOA PH data into your own systems, automate workflows, or build complementary tools on top of the platform's API. Designed for PropTech developers, system integrators, and enterprise HOA deployments.</p>
+        <a href="/contact.html?subject=api" class="btn btn-light text-success fw-bold" style="border-radius:10px;padding:0.65rem 1.75rem;">
+            <i class="bi bi-envelope me-2"></i>Request API Access
+        </a>
+    </div>
+</section>
+
+<!-- Current Status Note -->
+<section style="background:var(--accent-light);padding:2rem 0;">
+    <div class="container">
+        <div class="d-flex align-items-start gap-3" style="max-width:800px;margin:0 auto;">
+            <i class="bi bi-info-circle-fill" style="font-size:1.5rem;color:var(--accent);flex-shrink:0;margin-top:0.2rem;"></i>
+            <div>
+                <p style="font-weight:700;color:var(--accent);margin-bottom:0.25rem;">API in Active Development</p>
+                <p style="color:#78350f;font-size:0.92rem;margin:0;">The HOA PH public API is currently in limited access. Core read endpoints are stable. Write endpoints and webhooks are on the roadmap. <a href="/contact.html" style="color:var(--accent);font-weight:700;">Contact us</a> to join the early access program or discuss custom integration needs.</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Capabilities -->
+<section>
+    <div class="container">
+        <div class="text-center mb-5">
+            <div class="section-label">What's Available</div>
+            <h2 class="section-title">API Capabilities</h2>
+            <p class="section-subtitle mx-auto">The HOA PH API exposes core platform data so you can integrate, automate, and extend.</p>
+        </div>
+        <div class="row g-3">
+            <div class="col-sm-6 col-lg-4">
+                <div class="cap-card">
+                    <div class="icon-wrap"><i class="bi bi-house-door"></i></div>
+                    <h5>Property &amp; Member Data</h5>
+                    <p>Retrieve property listings, homeowner profiles, and lot assignments for integration with external systems.</p>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-4">
+                <div class="cap-card">
+                    <div class="icon-wrap"><i class="bi bi-cash-stack"></i></div>
+                    <h5>Billing &amp; Payments</h5>
+                    <p>Read outstanding balances, payment history, and SOA data. Post payment confirmations from external payment gateways.</p>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-4">
+                <div class="cap-card">
+                    <div class="icon-wrap"><i class="bi bi-file-earmark-bar-graph"></i></div>
+                    <h5>Financial Reports</h5>
+                    <p>Export DHSUD-formatted reports, collections summaries, and disbursement data programmatically.</p>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-4">
+                <div class="cap-card">
+                    <div class="icon-wrap"><i class="bi bi-qr-code"></i></div>
+                    <h5>Gate Pass Management</h5>
+                    <p>Validate QR gate pass tokens from guard post integrations or third-party access control hardware.</p>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-4">
+                <div class="cap-card">
+                    <div class="icon-wrap"><i class="bi bi-bell"></i></div>
+                    <h5>Webhooks <span class="badge-soon">Coming Soon</span></h5>
+                    <p>Subscribe to real-time events: payment received, permit approved, maintenance resolved, and more.</p>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-4">
+                <div class="cap-card">
+                    <div class="icon-wrap"><i class="bi bi-plug"></i></div>
+                    <h5>Custom Integrations</h5>
+                    <p>Enterprise HOAs and property developers can request custom integration scopes. Contact us to discuss your use case.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Endpoint reference -->
+<section>
+    <div class="container">
+        <div class="text-center mb-5">
+            <div class="section-label">API Reference</div>
+            <h2 class="section-title">Available Endpoints</h2>
+            <p class="section-subtitle mx-auto">All endpoints are authenticated via API key passed in the <code>X-API-Key</code> header. Base URL: <code>https://hoaph.site/app/php/api.php</code></p>
+        </div>
+        <div style="overflow-x:auto;border-radius:14px;border:1px solid var(--border);">
+            <table class="endpoint-table">
+                <thead>
+                    <tr>
+                        <th>Method</th>
+                        <th>Endpoint / Action</th>
+                        <th>Description</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><span class="method get">GET</span></td>
+                        <td><span class="endpoint-path">?action=get_properties</span></td>
+                        <td class="endpoint-desc">List all properties with homeowner assignments</td>
+                        <td><span style="color:#16a34a;font-weight:600;font-size:0.82rem;">● Stable</span></td>
+                    </tr>
+                    <tr>
+                        <td><span class="method get">GET</span></td>
+                        <td><span class="endpoint-path">?action=get_billing_records</span></td>
+                        <td class="endpoint-desc">Retrieve billing records with balance and payment status</td>
+                        <td><span style="color:#16a34a;font-weight:600;font-size:0.82rem;">● Stable</span></td>
+                    </tr>
+                    <tr>
+                        <td><span class="method get">GET</span></td>
+                        <td><span class="endpoint-path">?action=get_payments</span></td>
+                        <td class="endpoint-desc">Full payment history with timestamps and references</td>
+                        <td><span style="color:#16a34a;font-weight:600;font-size:0.82rem;">● Stable</span></td>
+                    </tr>
+                    <tr>
+                        <td><span class="method post">POST</span></td>
+                        <td><span class="endpoint-path">?action=record_payment</span></td>
+                        <td class="endpoint-desc">Post a payment record from an external gateway</td>
+                        <td><span style="color:#16a34a;font-weight:600;font-size:0.82rem;">● Stable</span></td>
+                    </tr>
+                    <tr>
+                        <td><span class="method get">GET</span></td>
+                        <td><span class="endpoint-path">?action=get_gate_passes</span></td>
+                        <td class="endpoint-desc">Retrieve active gate passes for validation</td>
+                        <td><span style="color:#16a34a;font-weight:600;font-size:0.82rem;">● Stable</span></td>
+                    </tr>
+                    <tr>
+                        <td><span class="method post">POST</span></td>
+                        <td><span class="endpoint-path">?action=validate_qr</span></td>
+                        <td class="endpoint-desc">Validate a QR token from guard post hardware</td>
+                        <td><span style="color:#16a34a;font-weight:600;font-size:0.82rem;">● Stable</span></td>
+                    </tr>
+                    <tr>
+                        <td><span class="method get">GET</span></td>
+                        <td><span class="endpoint-path">?action=get_dhsud_report</span></td>
+                        <td class="endpoint-desc">Export DHSUD-formatted financial report for a quarter</td>
+                        <td><span style="color:#16a34a;font-weight:600;font-size:0.82rem;">● Stable</span></td>
+                    </tr>
+                    <tr>
+                        <td><span class="method post">POST</span></td>
+                        <td><span class="endpoint-path">webhooks/subscribe</span></td>
+                        <td class="endpoint-desc">Subscribe to platform events via webhook URL</td>
+                        <td><span style="color:var(--accent);font-weight:600;font-size:0.82rem;">◌ Roadmap</span></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+
+<!-- Code sample -->
+<section>
+    <div class="container">
+        <div class="row align-items-center g-5">
+            <div class="col-lg-5">
+                <div class="section-label">Quick Start</div>
+                <h2 class="section-title">Your First API Call</h2>
+                <p style="color:var(--text-muted);margin-bottom:1.5rem;">Fetch all billing records for a tenant with a simple GET request. Authenticate with your API key and get JSON back instantly.</p>
+                <p style="color:var(--text-muted);font-size:0.9rem;">API keys are scoped per tenant (HOA). Request access for your integration by <a href="/contact.html" style="color:var(--primary);font-weight:600;">contacting us</a>.</p>
+            </div>
+            <div class="col-lg-7">
+                <div class="code-block">
+<pre><span class="cm">// Fetch billing records via HOA PH API</span>
+<span class="kw">const</span> response = <span class="kw">await</span> fetch(
+  <span class="str">'https://hoaph.site/app/php/api.php'</span> +
+  <span class="str">'?action=get_billing_records&amp;tenant=my-hoa'</span>,
+  {
+    headers: {
+      <span class="key">'X-API-Key'</span>: <span class="str">'your_api_key_here'</span>,
+      <span class="key">'Accept'</span>:    <span class="str">'application/json'</span>
+    }
+  }
+);
+
+<span class="kw">const</span> data = <span class="kw">await</span> response.json();
+
+<span class="cm">// Response structure</span>
+<span class="cm">// {</span>
+<span class="cm">//   success: true,</span>
+<span class="cm">//   data: [</span>
+<span class="cm">//     { property_id: 42, homeowner: "...",</span>
+<span class="cm">//       balance: 3500.00, status: "unpaid" }</span>
+<span class="cm">//   ]</span>
+<span class="cm">// }</span></pre>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Use cases -->
+<section>
+    <div class="container">
+        <div class="text-center mb-5">
+            <div class="section-label">Integration Ideas</div>
+            <h2 class="section-title">What You Can Build</h2>
+        </div>
+        <div class="row g-4">
+            <div class="col-md-6 col-lg-3">
+                <div style="text-align:center;padding:2rem 1.5rem;border-radius:14px;background:white;border:1px solid var(--border);height:100%;">
+                    <div style="font-size:2rem;margin-bottom:1rem;">🏗️</div>
+                    <h6 style="font-weight:700;margin-bottom:0.5rem;">Property Developer ERP</h6>
+                    <p style="color:var(--text-muted);font-size:0.85rem;margin:0;">Sync HOA billing and property data into your developer's existing ERP or CRM system.</p>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-3">
+                <div style="text-align:center;padding:2rem 1.5rem;border-radius:14px;background:white;border:1px solid var(--border);height:100%;">
+                    <div style="font-size:2rem;margin-bottom:1rem;">🔐</div>
+                    <h6 style="font-weight:700;margin-bottom:0.5rem;">Smart Gate Access</h6>
+                    <p style="color:var(--text-muted);font-size:0.85rem;margin:0;">Connect QR gate pass validation to physical RFID/barrier systems at your community entrance.</p>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-3">
+                <div style="text-align:center;padding:2rem 1.5rem;border-radius:14px;background:white;border:1px solid var(--border);height:100%;">
+                    <div style="font-size:2rem;margin-bottom:1rem;">💳</div>
+                    <h6 style="font-weight:700;margin-bottom:0.5rem;">Payment Gateway</h6>
+                    <p style="color:var(--text-muted);font-size:0.85rem;margin:0;">Build custom payment flows using local e-wallets or bank partners and post confirmations back to HOA PH.</p>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-3">
+                <div style="text-align:center;padding:2rem 1.5rem;border-radius:14px;background:white;border:1px solid var(--border);height:100%;">
+                    <div style="font-size:2rem;margin-bottom:1rem;">📊</div>
+                    <h6 style="font-weight:700;margin-bottom:0.5rem;">Custom Dashboards</h6>
+                    <p style="color:var(--text-muted);font-size:0.85rem;margin:0;">Pull HOA financial data into your BI tool (Power BI, Metabase, Grafana) for custom analytics.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- CTA -->
+<section style="background:var(--gradient-1);color:white;text-align:center;">
+    <div class="container">
+        <h2 style="font-size:1.9rem;font-weight:800;margin-bottom:0.75rem;">Ready to Integrate?</h2>
+        <p style="opacity:0.85;max-width:520px;margin:0 auto 1.75rem;font-size:1.05rem;">Reach out to discuss your integration use case. We'll walk you through the current API capabilities and help you get access.</p>
+        <a href="/contact.html" class="btn btn-light text-success fw-bold" style="border-radius:10px;padding:0.65rem 1.75rem;">
+            <i class="bi bi-envelope me-2"></i>Contact for API Access
+        </a>
+    </div>
+</section>
+
+<footer class="marketing-footer" id="contact">
+    <div class="container footer-shell">
+        <div class="footer-grid">
+            <section class="footer-panel footer-brand-panel" aria-labelledby="footer-brand-title">
+                <a href="/" class="footer-brand" aria-label="HOA PH home">
+                    <span class="footer-brand-icon"><i class="bi bi-buildings"></i></span>
+                    <span>
+                        <span class="footer-brand-name" id="footer-brand-title">HOA PH</span>
+                        <span class="footer-brand-sub">HOA Management System</span>
+                    </span>
+                </a>
+                <p class="footer-tagline">The operating system for modern Philippine HOAs to bill faster, communicate clearly, and run every department from one platform.</p>
+                <nav class="footer-socials" aria-label="Social media links">
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on Facebook"><i class="bi bi-facebook"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on LinkedIn"><i class="bi bi-linkedin"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on X"><i class="bi bi-twitter-x"></i></a>
+                    <a href="#" class="footer-social-link" aria-label="HOA PH on YouTube"><i class="bi bi-youtube"></i></a>
+                </nav>
+            </section>
+            <section class="footer-panel" aria-labelledby="footer-company-title">
+                <h2 class="footer-heading" id="footer-company-title">Company</h2>
+                <ul class="footer-links">
+                    <li><a href="/about.html">About Us</a></li>
+                    <li><a href="/mission.html">Mission &amp; Vision</a></li>
+                    <li><a href="/careers.html">Careers</a></li>
+                </ul>
+            </section>
+            <section class="footer-panel" aria-labelledby="footer-solutions-title">
+                <h2 class="footer-heading" id="footer-solutions-title">Solutions / Audience</h2>
+                <ul class="footer-links">
+                    <li><a href="/homeowners.html">For Homeowners</a></li>
+                    <li><a href="/boards.html">For HOA Boards</a></li>
+                    <li><a href="/developers.html">For Developers (API / Integrations)</a></li>
+                </ul>
+            </section>
+            <section class="footer-panel" aria-labelledby="footer-support-title">
+                <h2 class="footer-heading" id="footer-support-title">Support &amp; Contact</h2>
+                <ul class="footer-links">
+                    <li><a href="/#faq-accordion">Help Center / FAQ</a></li>
+                    <li><a href="/contact.html">Contact Us</a></li>
+                    <li><a href="/status.html">System Status</a></li>
+                </ul>
+                <div class="footer-meta">
+                    <a href="mailto:hoamsph@gmail.com">hoamsph@gmail.com</a>
+                    <span class="footer-status"><span class="footer-status-dot" aria-hidden="true"></span>All systems operational</span>
+                </div>
+            </section>
+        </div>
+        <hr class="footer-divider">
+        <div class="footer-bottom">
+            <p class="footer-bottom-copy">&copy; 2026 HOA PH. All rights reserved.</p>
+            <p class="footer-bottom-credit">Designed with <span class="footer-heart" aria-hidden="true">&#10084;&#65039;</span> by Jefferyl Castillo</p>
+            <nav class="footer-legal" aria-label="Legal links">
+                <a href="/privacy.html">Privacy Statement</a>
+                <a href="/terms.html">Terms of Service</a>
+                <a href="/cookies.html">Cookie Policy</a>
+            </nav>
+        </div>
+    </div>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

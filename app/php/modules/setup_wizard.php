@@ -65,6 +65,26 @@ const WIZARD_ALLOWED_KEYS = [
 
     // Step 7: Completion flag
     'setup_wizard_completed',
+
+    // ── Wizard v2 (10-step redesign — feature #98) extensions ──
+    // Structured address (Step 1)
+    'hoa_address_street', 'hoa_address_barangay', 'hoa_address_city',
+    'hoa_address_province', 'hoa_address_zip',
+    'hoa_fiscal_year_start_month', 'hoa_timezone',
+    // Billing extras (Step 4)
+    'dues_due_day_offset',
+    // Penalty extras (Step 5)
+    'penalty_effective_date',
+    // Email extras (Step 6)
+    'smtp_from_name', 'smtp_reply_to',
+    // Reminders extras (Step 7)
+    'reminder_language',
+    // Per-step completion stamps (Steps 1-10)
+    'wizard_step_identity_completed_at', 'wizard_step_officers_completed_at',
+    'wizard_step_team_completed_at', 'wizard_step_billing_completed_at',
+    'wizard_step_penalties_completed_at', 'wizard_step_email_completed_at',
+    'wizard_step_reminders_completed_at', 'wizard_step_modules_completed_at',
+    'wizard_step_properties_completed_at', 'wizard_step_review_completed_at',
 ];
 
 /** Validation rules for specific keys. */
@@ -147,6 +167,30 @@ const WIZARD_VALIDATION = [
     'penalty_trigger_day'                  => ['type' => 'int', 'min' => 1, 'max' => 28],
     'penalty_compounding'                  => ['enum' => ['simple', 'compound']],
     'setup_wizard_completed'               => ['type' => 'bool'],
+
+    // ── Wizard v2 extensions ──
+    'hoa_address_street'                   => ['max' => 200],
+    'hoa_address_barangay'                 => ['max' => 100],
+    'hoa_address_city'                     => ['max' => 100],
+    'hoa_address_province'                 => ['max' => 100],
+    'hoa_address_zip'                      => ['max' => 20],
+    'hoa_fiscal_year_start_month'          => ['type' => 'int', 'min' => 1, 'max' => 12],
+    'hoa_timezone'                         => ['max' => 64],
+    'dues_due_day_offset'                  => ['type' => 'int', 'min' => 0, 'max' => 60],
+    'penalty_effective_date'               => ['max' => 10],
+    'smtp_from_name'                       => ['max' => 100],
+    'smtp_reply_to'                        => ['max' => 255],
+    'reminder_language'                    => ['enum' => ['en', 'fil']],
+    'wizard_step_identity_completed_at'    => ['max' => 25],
+    'wizard_step_officers_completed_at'    => ['max' => 25],
+    'wizard_step_team_completed_at'        => ['max' => 25],
+    'wizard_step_billing_completed_at'     => ['max' => 25],
+    'wizard_step_penalties_completed_at'   => ['max' => 25],
+    'wizard_step_email_completed_at'       => ['max' => 25],
+    'wizard_step_reminders_completed_at'   => ['max' => 25],
+    'wizard_step_modules_completed_at'     => ['max' => 25],
+    'wizard_step_properties_completed_at'  => ['max' => 25],
+    'wizard_step_review_completed_at'      => ['max' => 25],
 ];
 
 // ── Handlers ─────────────────────────────────────────────────────────────────
@@ -269,9 +313,9 @@ function handle_save_setup_wizard(PDO $pdo, array $data, int $user_id, string $r
 
         if ((float)$ua > 0) {
             $pdo->prepare(
-                "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, is_recurring, recurrence_interval, status, sort_order)
-                 VALUES ('MONTHLY_DUES', 'Monthly Dues', 'Regular monthly homeowner association dues', 'dues', ?, ?, 1, 'monthly', 'active', 1)
-                 ON DUPLICATE KEY UPDATE pricing_type = VALUES(pricing_type), unit_amount = VALUES(unit_amount)"
+                "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, is_recurring, recurrence_interval, status, is_system, sort_order)
+                 VALUES ('MONTHLY_DUES', 'Monthly Dues', 'Regular monthly homeowner association dues', 'dues', ?, ?, 1, 'monthly', 'active', 1, 1)
+                 ON DUPLICATE KEY UPDATE pricing_type = VALUES(pricing_type), unit_amount = VALUES(unit_amount), is_system = 1"
             )->execute([$pt, $ua]);
         }
     }
@@ -339,9 +383,9 @@ function handle_complete_setup_wizard(PDO $pdo, array $data, int $user_id, strin
         }
 
         $pdo->prepare(
-            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, is_recurring, recurrence_interval, status, sort_order)
-             VALUES ('MONTHLY_DUES', 'Monthly Dues', 'Regular monthly homeowner association dues', 'dues', ?, ?, 1, 'monthly', 'active', 1)
-             ON DUPLICATE KEY UPDATE pricing_type = VALUES(pricing_type), unit_amount = VALUES(unit_amount)"
+            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, is_recurring, recurrence_interval, status, is_system, sort_order)
+             VALUES ('MONTHLY_DUES', 'Monthly Dues', 'Regular monthly homeowner association dues', 'dues', ?, ?, 1, 'monthly', 'active', 1, 1)
+             ON DUPLICATE KEY UPDATE pricing_type = VALUES(pricing_type), unit_amount = VALUES(unit_amount), is_system = 1"
         )->execute([$pt, $ua]);
     }
 
@@ -352,9 +396,9 @@ function handle_complete_setup_wizard(PDO $pdo, array $data, int $user_id, strin
         $duesRow  = $duesRow ?: ['unit_amount' => $ua ?? '8.00'];
         $memRate  = get_setting($pdo, 'membership_fee_per_sqm') ?: bcmul((string)$duesRow['unit_amount'], '4', 2);
         $pdo->prepare(
-            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, status, sort_order)
-             VALUES ('MEMBERSHIP_FEE', 'Membership Fee', 'One-time HOA membership fee calculated per square meter', 'fee', 'per_sqm', ?, 'active', 2)
-             ON DUPLICATE KEY UPDATE unit_amount = CASE WHEN unit_amount <= 0 THEN VALUES(unit_amount) ELSE unit_amount END"
+            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, status, is_system, sort_order)
+             VALUES ('MEMBERSHIP_FEE', 'Membership Fee', 'One-time HOA membership fee calculated per square meter', 'fee', 'per_sqm', ?, 'active', 1, 2)
+             ON DUPLICATE KEY UPDATE unit_amount = CASE WHEN unit_amount <= 0 THEN VALUES(unit_amount) ELSE unit_amount END, is_system = 1"
         )->execute([$memRate]);
     }
 
@@ -365,9 +409,9 @@ function handle_complete_setup_wizard(PDO $pdo, array $data, int $user_id, strin
     ];
     foreach ($bondDefaults as [$bCode, $bName, $bDesc, $bCat, $bAmt, $bSort]) {
         $pdo->prepare(
-            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, status, sort_order)
-             VALUES (?, ?, ?, ?, 'fixed', ?, 'active', ?)
-             ON DUPLICATE KEY UPDATE id = id"
+            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, status, is_system, sort_order)
+             VALUES (?, ?, ?, ?, 'fixed', ?, 'active', 1, ?)
+             ON DUPLICATE KEY UPDATE id = id, is_system = 1"
         )->execute([$bCode, $bName, $bDesc, $bCat, $bAmt, $bSort]);
     }
 

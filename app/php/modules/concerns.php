@@ -125,7 +125,7 @@ function handle_save_concern(PDO $pdo, array $data, int $user_id, string $role, 
     $id = $data['id'] ?? null;
     $params = [
         ':property_id' => !empty($data['property_id']) ? (int)$data['property_id'] : null,
-        ':subject'     => $data['subject'] ?? '',
+        ':title'       => $data['title'] ?? '',
         ':description' => $data['description'] ?? '',
         ':category'    => $data['category'] ?? 'general',
         ':priority'    => $data['priority'] ?? 'normal',
@@ -135,7 +135,7 @@ function handle_save_concern(PDO $pdo, array $data, int $user_id, string $role, 
     if ($id) {
         $params[':id'] = (int)$id;
         $pdo->prepare(
-            "UPDATE concerns SET property_id=:property_id, subject=:subject, description=:description,
+            "UPDATE concerns SET property_id=:property_id, title=:title, description=:description,
              category=:category, priority=:priority, status=:status WHERE id=:id"
         )->execute($params);
         log_action($pdo, $user_id, 'CONCERN_UPDATE', "Updated concern #{$id}");
@@ -145,11 +145,11 @@ function handle_save_concern(PDO $pdo, array $data, int $user_id, string $role, 
         $params[':ticket_number'] = $ticketNumber;
         $params[':created_by']    = $user_id;
         $pdo->prepare(
-            "INSERT INTO concerns (ticket_number, property_id, subject, description, category, priority, status, created_by)
-             VALUES (:ticket_number, :property_id, :subject, :description, :category, :priority, :status, :created_by)"
+            "INSERT INTO concerns (ticket_number, property_id, title, description, category, priority, status, created_by)
+             VALUES (:ticket_number, :property_id, :title, :description, :category, :priority, :status, :created_by)"
         )->execute($params);
         $concernId = (int)$pdo->lastInsertId();
-        log_action($pdo, $user_id, 'CONCERN_CREATE', "Created concern {$ticketNumber}: {$data['subject']}");
+        log_action($pdo, $user_id, 'CONCERN_CREATE', "Created concern {$ticketNumber}: {$data['title']}");
     }
 
     return ['status' => 'success', 'message' => 'Concern saved.', 'concern_id' => $concernId];

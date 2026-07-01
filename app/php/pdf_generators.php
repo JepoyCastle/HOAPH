@@ -26,6 +26,7 @@ declare(strict_types=1);
  * @param array  $settings      System settings (company_name, hoa_address, etc.)
  * @return string  Complete HTML email
  */
+if (!function_exists('get_email_template')) {
 function get_email_template($title, $body_content, $settings) {
     $company_name = htmlspecialchars($settings['company_name'] ?? 'HOA Management');
     $hoa_address = htmlspecialchars($settings['hoa_address'] ?? '');
@@ -96,6 +97,7 @@ function get_email_template($title, $body_content, $settings) {
     </html>';
     
     return $template;
+}
 }
 
 //=============================================================================

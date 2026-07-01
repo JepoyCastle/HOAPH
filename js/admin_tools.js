@@ -15,15 +15,7 @@ const MODULES = [
     { key: 'payments', label: 'Payments', group: 'Core', core: true },
     { key: 'products_services', label: 'Products & Services', group: 'Core', core: true },
     { key: 'dues_matrix', label: 'Dues Matrix', group: 'Core', core: true },
-    { key: 'weekly_reports', label: 'Weekly Reports', group: 'Core', core: true },
-    { key: 'delinquency_history', label: 'Delinquency History', group: 'Core', core: true },
-    { key: 'guard_accounts', label: 'Guard Portal', group: 'Core', core: true },
-    { key: 'portal_users', label: 'Portal Users', group: 'Core', core: true },
-    { key: 'letter_templates', label: 'Letter Templates', group: 'Core', core: true },
     { key: 'module_management', label: 'Module Management', group: 'Core', core: true },
-    { key: 'backup_export', label: 'Backup & Export', group: 'Core', core: true },
-    { key: 'portal_editor', label: 'Portal Editor', group: 'Core', core: true },
-    { key: 'feature_roadmap', label: 'Feature Roadmap', group: 'Core', core: true },
     // Toggleable modules
     { key: 'payment_proofs', label: 'Payment Proofs', group: 'Financials' },
     { key: 'expenses', label: 'Expenses', group: 'Financials' },
@@ -32,10 +24,10 @@ const MODULES = [
     { key: 'invoices', label: 'Invoices', group: 'Financials' },
     { key: 'discount_rules', label: 'Discounts', group: 'Financials' },
     { key: 'chart_of_accounts', label: 'Chart of Accounts', group: 'Accounting' },
-    { key: 'journal_entries', label: 'Journal Entries', group: 'Accounting' },
-    { key: 'fund_transfers', label: 'Fund Transfers', group: 'Accounting' },
-    { key: 'transaction_history', label: 'General Ledger', group: 'Accounting' },
-    { key: 'financial_reports', label: 'Financial Reports', group: 'Accounting' },
+    { key: 'journal_entries', label: 'Journal Entries', group: 'Accounting', requires: 'chart_of_accounts' },
+    { key: 'fund_transfers', label: 'Fund Transfers', group: 'Accounting', requires: 'chart_of_accounts' },
+    { key: 'transaction_history', label: 'General Ledger', group: 'Accounting', requires: 'chart_of_accounts' },
+    { key: 'financial_reports', label: 'Financial Reports', group: 'Accounting', requires: 'chart_of_accounts' },
     { key: 'tenants', label: 'Tenants', group: 'Community' },
     { key: 'property_transfer', label: 'Property Transfer', group: 'Community' },
     { key: 'communications', label: 'Messages', group: 'Community' },
@@ -46,13 +38,21 @@ const MODULES = [
     { key: 'concerns', label: 'Concerns', group: 'Community' },
     { key: 'neighborhood_map', label: 'Neighborhood Map', group: 'Community' },
     { key: 'construction_permits', label: 'Construction Permits', group: 'Community' },
+    { key: 'weekly_reports', label: 'Weekly Reports', group: 'Communications' },
     { key: 'inventory', label: 'Inventory', group: 'Assets' },
     { key: 'rentals', label: 'Rentals', group: 'Assets' },
     { key: 'bookings', label: 'Facility Booking', group: 'Assets' },
     { key: 'facilities', label: 'Facility Management', group: 'Assets' },
     { key: 'maintenance', label: 'Maintenance Requests', group: 'Assets' },
     { key: 'gate_passes', label: 'Gate Passes', group: 'Assets' },
+    { key: 'delinquency_history', label: 'Delinquency History', group: 'Compliance' },
     { key: 'dhsud_reports', label: 'DHSUD Reports', group: 'Compliance' },
+    { key: 'guard_accounts', label: 'Guard Portal', group: 'Administration' },
+    { key: 'portal_users', label: 'Portal Users', group: 'Administration' },
+    { key: 'letter_templates', label: 'Letter Templates', group: 'Administration' },
+    { key: 'backup_export', label: 'Backup & Export', group: 'Administration' },
+    { key: 'portal_editor', label: 'Portal Editor', group: 'Administration' },
+    { key: 'feature_roadmap', label: 'Feature Roadmap', group: 'Administration' },
 ];
 
 App.renderModuleManagementPage = async function(container) {
@@ -65,7 +65,7 @@ App.renderModuleManagementPage = async function(container) {
     <div class="alert alert-info mb-3">
         <i class="bi bi-info-circle me-1"></i>
         Enable or disable sidebar modules. Disabled modules are hidden from all users but no data is deleted.
-        Core pages (Dashboard, Settings, Users, Audit, Guard Portal) cannot be disabled.
+        Core pages (Dashboard, Properties, Payments, Dues Matrix) cannot be disabled.
     </div>
     <div id="module-list" class="row g-3"></div>`;
 
@@ -80,15 +80,20 @@ App.renderModuleManagementPage = async function(container) {
         const items = mods.map(m => {
             const settingKey = 'module_' + m.key + '_enabled';
             const isCore = !!m.core;
-            const isOn = isCore || this.settings?.[settingKey] !== '0'; // core always ON, others default ON
+            const parentKey = m.requires ? 'module_' + m.requires + '_enabled' : null;
+            const parentDisabled = parentKey && this.settings?.[parentKey] !== '1';
+            const isOn = isCore || (!parentDisabled && this.settings?.[settingKey] === '1');
+            const isDisabled = isCore || parentDisabled;
+            const depNote = parentDisabled ? `<div class="text-warning small" style="font-size:0.7rem"><i class="bi bi-lock me-1"></i>Requires ${MODULES.find(x => x.key === m.requires)?.label || m.requires}</div>` : '';
             return `
-            <div class="d-flex justify-content-between align-items-center py-2 border-bottom">
+            <div class="d-flex justify-content-between align-items-center py-2 border-bottom" data-module-key="${m.key}">
                 <div>
                     <strong>${m.label}</strong>
                     <div class="text-muted small">${m.key}</div>
+                    ${depNote}
                 </div>
                 <div class="form-check form-switch mb-0">
-                    <input class="form-check-input ${isCore ? '' : 'module-toggle'}" type="checkbox" data-key="${settingKey}" ${isOn ? 'checked' : ''} ${isCore ? 'disabled' : ''} style="width:3em;height:1.5em;cursor:${isCore ? 'not-allowed' : 'pointer'}" ${isCore ? 'title="Core module — cannot be disabled"' : ''}>
+                    <input class="form-check-input ${isCore ? '' : 'module-toggle'}" type="checkbox" data-key="${settingKey}" ${m.requires ? `data-requires="${m.requires}"` : ''} ${isOn ? 'checked' : ''} ${isDisabled ? 'disabled' : ''} style="width:3em;height:1.5em;cursor:${isDisabled ? 'not-allowed' : 'pointer'}" ${isCore ? 'title="Core module — cannot be disabled"' : ''}>
                 </div>
             </div>`;
         }).join('');
@@ -107,10 +112,49 @@ App.renderModuleManagementPage = async function(container) {
             const key = sw.dataset.key;
             const val = sw.checked ? '1' : '0';
             sw.disabled = true;
+
+            // Build payload — cascade dependents: disable all when parent off,
+            // reset to off when parent is first enabled (prevent auto-show)
+            const payload = { [key]: val };
+            const moduleKey = key.replace('module_', '').replace('_enabled', '');
+            const dependents = MODULES.filter(m => m.requires === moduleKey);
+            if (dependents.length > 0) {
+                dependents.forEach(d => { payload['module_' + d.key + '_enabled'] = '0'; });
+            }
+
             try {
-                const res = await this.api('save_module_config', { [key]: val }, 'POST');
+                const res = await this.api('save_module_config', payload, 'POST');
                 if (res?.status === 'success') {
-                    this.settings[key] = val;
+                    // Update local settings for all changed keys
+                    for (const [k, v] of Object.entries(payload)) {
+                        this.settings[k] = v;
+                    }
+                    // Update dependent toggles in the UI
+                    dependents.forEach(d => {
+                        const depSwitch = listEl.querySelector(`input[data-key="module_${d.key}_enabled"]`);
+                        if (depSwitch) {
+                            const depRow = depSwitch.closest('[data-module-key]');
+                            const depNoteEl = depRow?.querySelector('.text-warning');
+                            // Always uncheck dependents (they were set to '0')
+                            depSwitch.checked = false;
+                            if (val === '0') {
+                                depSwitch.disabled = true;
+                                if (!depNoteEl) {
+                                    const labelDiv = depRow?.querySelector('div > div');
+                                    if (labelDiv) {
+                                        const note = document.createElement('div');
+                                        note.className = 'text-warning small';
+                                        note.style.fontSize = '0.7rem';
+                                        note.innerHTML = `<i class="bi bi-lock me-1"></i>Requires ${MODULES.find(x => x.key === moduleKey)?.label || moduleKey}`;
+                                        labelDiv.appendChild(note);
+                                    }
+                                }
+                            } else {
+                                depSwitch.disabled = false;
+                                if (depNoteEl) depNoteEl.remove();
+                            }
+                        }
+                    });
                     this.showToast(sw.checked ? 'Module enabled' : 'Module disabled', 'success');
                     // Refresh sidebar
                     const sidebar = document.getElementById('app-sidebar');
@@ -861,7 +905,7 @@ App.buildSidebarLinks = async function() {
             { path: 'feature_roadmap', icon: 'map', text: 'Feature Roadmap' }
         ]
     };
-    const alwaysVisible = ['dashboard','properties','owners','payments','products_services','dues_matrix','settings','users','audit_log','delinquency_history','guard_accounts','portal_users','letter_templates','module_management','backup_export','portal_editor','feature_roadmap','profile','reports','documents','weekly_reports'];
+    const alwaysVisible = ['dashboard','properties','owners','payments','products_services','dues_matrix','settings','users','audit_log','module_management','profile','reports','documents'];
 
     const professionalOnlyModules = [
         'guard_accounts', 'concerns', 'expenses',
@@ -880,9 +924,17 @@ App.buildSidebarLinks = async function() {
         'property_transfer', 'facilities', 'dhsud_reports',
         'audit_center',
     ];
-    const currentPlan = this.settings?.saas_plan || 'professional';
-    const planOrder = { standard: 0, professional: 1, enterprise: 2, trial: 2 };
-    const currentPlanLevel = planOrder[currentPlan] ?? 1;
+    const currentPlan = this.settings?.saas_plan || 'community';
+    const planOrder = { standard: 2, professional: 2, enterprise: 2, trial: 2, community: 2 };
+    const currentPlanLevel = planOrder[currentPlan] ?? 2;
+
+    // Module dependency map — child modules require their parent to be enabled
+    const moduleDependencies = {
+        journal_entries: 'chart_of_accounts',
+        fund_transfers: 'chart_of_accounts',
+        transaction_history: 'chart_of_accounts',
+        financial_reports: 'chart_of_accounts',
+    };
 
     let html = '';
     for (const groupName in navGroups) {
@@ -890,7 +942,10 @@ App.buildSidebarLinks = async function() {
             .filter(link => {
                 if (!alwaysVisible.includes(link.path)) {
                     const flag = this.settings?.['module_' + link.path + '_enabled'];
-                    if (flag === '0') return false;
+                    if (flag !== '1') return false;
+                    // Check parent dependency
+                    const parentKey = moduleDependencies[link.path];
+                    if (parentKey && this.settings?.['module_' + parentKey + '_enabled'] !== '1') return false;
                 }
                 if (!this.hasRoleAccess(link.path)) return false;
                 return true;
@@ -900,10 +955,10 @@ App.buildSidebarLinks = async function() {
                 const isProLocked = currentPlanLevel < 1 && (professionalOnlyModules.includes(link.path) || enterpriseOnlyModules.includes(link.path));
                 const isEntLocked = currentPlanLevel < 2 && enterpriseOnlyModules.includes(link.path);
                 if (isProLocked) {
-                    return `<li class="nav-item"><a class="nav-link d-flex align-items-center text-muted plan-locked-link" href="#/${link.path}" data-locked="true" title="Upgrade to Professional plan to unlock"><i class="bi bi-${link.icon}"></i> ${link.text}<span class="badge bg-warning text-dark ms-auto" style="font-size:0.6rem">PRO</span></a></li>`;
+                    return `<li class="nav-item"><a class="nav-link d-flex align-items-center plan-locked-link" href="#/${link.path}" data-locked="true" title="Upgrade to Professional plan to unlock" style="color:var(--sidebar-text);opacity:0.4"><i class="bi bi-${link.icon}"></i> ${link.text}<span class="badge bg-warning text-dark ms-auto" style="font-size:0.6rem">PRO</span></a></li>`;
                 }
                 if (isEntLocked) {
-                    return `<li class="nav-item"><a class="nav-link d-flex align-items-center text-muted plan-locked-link" href="#/${link.path}" data-locked="true" title="Upgrade to Enterprise plan to unlock"><i class="bi bi-${link.icon}"></i> ${link.text}<span class="badge bg-dark ms-auto" style="font-size:0.6rem">ENT</span></a></li>`;
+                    return `<li class="nav-item"><a class="nav-link d-flex align-items-center plan-locked-link" href="#/${link.path}" data-locked="true" title="Upgrade to Enterprise plan to unlock" style="color:var(--sidebar-text);opacity:0.4"><i class="bi bi-${link.icon}"></i> ${link.text}<span class="badge bg-dark ms-auto" style="font-size:0.6rem">ENT</span></a></li>`;
                 }
                 return `<li class="nav-item"><a class="nav-link d-flex align-items-center" href="#/${link.path}"><i class="bi bi-${link.icon}"></i> ${link.text}${badge}</a></li>`;
             }).join('');
@@ -1668,10 +1723,10 @@ const ROADMAP_DATA = [
         dep: '3rd Party: OpenAI Whisper ($0.006/min ≈ ₱0.35/min) or AssemblyAI'
     },
     {
-        id: 39, cat: 'Community & Security', icon: 'qr-code', status: 'todo', effort: 'Large',
+        id: 39, cat: 'Community & Security', icon: 'qr-code', status: 'done', effort: '-',
         name: 'Gate Pass System (QR Codes)',
         complexity: 'High',
-        desc: 'Generate unique QR-coded gate passes for visitors, service providers, and delivery personnel. Pass can be scanned at the gate for instant validation.',
+        desc: 'Live QR gate pass flow for visitors, service providers, and delivery personnel with guard-side scan validation and audit logging.',
         capabilities: ['QR code generation per visitor', 'Homeowner generates pass from portal', 'Admin generates pass for events/workers', 'QR encodes: visitor name, property, valid dates, pass type', 'Pass types: visitor, delivery, contractor, event', 'Expiration enforcement (date/time range)', 'Revocable (homeowner can cancel)', 'Printable gate pass with QR code', 'Guard scanner validates QR at gate'],
         howTo: 'Create `gate_passes` table (id, property_id, visitor_name, pass_type, valid_from, valid_until, qr_token, scanned_at, status, created_by). Generate unique QR token per pass. Encode token in QR image (use qrcode.js library — free). Guard app gets scanner page using HTML5 camera + ZXing.js decoder. On scan: validate token against DB, check expiry & status, return result.',
         niceToHave: ['Bulk pass generation for events (e.g., 50 passes for AGM)', 'Pass usage limit (e.g., single-entry vs multi-entry)', 'SMS/email pass to visitor directly', 'Repeat visitor shortlist', 'Vehicle plate pre-registration on pass'],
@@ -1710,10 +1765,10 @@ const ROADMAP_DATA = [
         dep: 'QR generation (qrcode.js — free), scanner (ZXing.js — free)'
     },
     {
-        id: 40, cat: 'Community & Security', icon: 'hammer', status: 'todo', effort: 'Large',
+        id: 40, cat: 'Community & Security', icon: 'hammer', status: 'done', effort: '-',
         name: 'Construction Bond Approval Process',
         complexity: 'High',
-        desc: 'End-to-end construction/renovation management: homeowner submits application with document uploads, HOA President reviews and approves the bond, system auto-generates workers permits for each listed worker, and issues gate passes for construction crew entry.',
+        desc: 'Live end-to-end construction permit workflow with document review, neighbor consent, payment checkpoints, worker permits, QR gate passes, inspections, and bond release tracking.',
         capabilities: [
             'Permit application form (type, description, contractor, start/end date, worker list)',
             'Document upload: construction plans, contractor license, insurance, bonds',
@@ -1832,10 +1887,10 @@ const ROADMAP_DATA = [
         dep: ''
     },
     {
-        id: 45, cat: 'Amenities & Utilities', icon: 'calendar2-check', status: 'todo', effort: 'Medium',
+        id: 45, cat: 'Amenities & Utilities', icon: 'calendar2-check', status: 'partial', effort: 'Medium',
         name: 'Enhanced Amenity Booking Engine',
         complexity: 'Medium',
-        desc: 'Upgrade the existing booking system with conflict detection, deposit management, time slots, and multi-amenity support.',
+        desc: 'Existing booking workflows already support conflict checks, deposits, recurring reservations, and facility-specific availability, with remaining policy coverage still being expanded.',
         capabilities: ['Time slot management (hourly/half-day/full-day)', 'Conflict detection (no double-booking)', 'Deposit collection and refund', 'Cancellation policy with refund rules', 'Waitlist for popular time slots', 'Recurring bookings (e.g., weekly pool reservation)', 'Amenity-specific rules (capacity, hours, requirements)'],
         howTo: 'Extend existing bookings module: add time_slot, deposit_amount, deposit_status columns. Add conflict check in booking creation API. Build amenity rules settings per facility. Add waitlist table.',
         niceToHave: ['Online payment for booking deposits', 'Photo gallery per amenity', 'Usage analytics (popular times, frequent bookers)', 'Auto-reminder email day before booking'],
@@ -2115,6 +2170,395 @@ const ROADMAP_DATA = [
         capabilities: ['14-day trial auto-created on tenant provisioning', '+15 day extension on first payment', 'Trial days countdown on dashboard stat card', 'Trial/expired status pills and alert banners', 'Tenant resolver gate: wizard + (trial OR subscription)', 'Subscription cache with wizard_done flag'],
         impactedModules: ['SaaS Auth', 'SaaS Billing', 'SaaS Dashboard', 'Tenant Resolver'],
         dep: ''
+    },
+    {
+        id: 62, cat: 'Financial Reports', icon: 'file-earmark-bar-graph', status: 'done', effort: '-',
+        name: 'DHSUD-Compliant Financial Transparency Reports',
+        desc: 'Live DHSUD reporting workflow for receipts, disbursements, account mapping, and export-ready compliance summaries.',
+        capabilities: ['Receipts and disbursements report builder', 'DHSUD account mapping support', 'Period-based report generation', 'Officer-ready export/download flow', 'Compliance-oriented financial summaries'],
+        impactedModules: ['Financial Reports', 'Dashboard'],
+        dep: ''
+    },
+    {
+        id: 63, cat: 'Community & Security', icon: 'qr-code-scan', status: 'done', effort: '-',
+        name: 'QR Code Gate Pass System',
+        desc: 'Live QR pass issuance and validation for guard operations, including pass lifecycle tracking and scan logs.',
+        capabilities: ['Unique QR pass codes', 'Printable pass view', 'Guard-side scan validation', 'Approval, revocation, and expiry handling', 'Scan audit trail'],
+        impactedModules: ['Gate Passes', 'Guard Portal', 'Portal'],
+        dep: ''
+    },
+    {
+        id: 64, cat: 'Amenities & Utilities', icon: 'calendar3-week', status: 'done', effort: '-',
+        name: 'Visual Calendar Module for Facility Bookings',
+        desc: 'Live visual booking calendar with availability checks, blocked dates, deposits, and recurring booking support.',
+        capabilities: ['Calendar-based booking management', 'Facility blocked dates', 'Availability checker', 'Recurring reservations', 'Deposit-aware facility settings'],
+        impactedModules: ['Bookings', 'Facilities', 'Portal Bookings'],
+        dep: ''
+    },
+    {
+        id: 65, cat: 'Amenities & Utilities', icon: 'kanban', status: 'done', effort: '-',
+        name: 'Real-Time Maintenance Ticketing Dashboard',
+        desc: 'Live maintenance operations dashboard with board, stats, timeline, SLA reporting, and escalation actions.',
+        capabilities: ['Kanban-style maintenance board', 'Request stats overview', 'Timeline view', 'SLA reporting', 'Escalation workflow'],
+        impactedModules: ['Maintenance', 'Dashboard'],
+        dep: ''
+    },
+    {
+        id: 66, cat: 'Billing & Payments', icon: 'diagram-3', status: 'done', effort: '-',
+        name: 'Product Variants System',
+        desc: 'Sub-items with different prices per product/service. Catalog-driven car sticker pricing replaces hardcoded values.',
+        capabilities: ['Product variant CRUD', 'Code-prefixed variant codes', 'Dynamic POS variant selection', 'Fallback to legacy pricing', 'Variant status toggle'],
+        impactedModules: ['Products & Services', 'POS', 'Payments'],
+        dep: ''
+    },
+    {
+        id: 67, cat: 'Administration & AI', icon: 'palette', status: 'partial', effort: 'Large',
+        name: 'UI/UX Refresh — App Shell & Module Overlay',
+        desc: 'Adopt reference design tokens (rounded cards, hover lift, soft shadows, Figtree typography), collapsible sidebar with flyout submenus, dark mode, and sidebar search. Visual overlay only — backend untouched. Rolling out one module at a time.',
+        capabilities: ['Design token system extension', 'Shell-agnostic dashboard module (done)', 'Sidebar collapse + flyout submenus', 'Dark mode toggle', 'Sidebar nav search', 'Per-module overlay rollout'],
+        impactedModules: ['All admin modules'],
+        dep: ''
+    },
+    {
+        id: 68, cat: 'Administration & AI', icon: 'bell', status: 'todo', effort: 'Medium',
+        name: 'Notifications Center (Header Bell)',
+        desc: 'Global header notification bell with dot-badge and categorized dropdown for payment-proof submissions, approval-pending items, and concern replies. Polled every 60s with deep-link routing into source modules.',
+        capabilities: ['Bell badge with count cap (9+)', 'Categorized notification dropdown', 'Payment proof / approval / concern reply categories', 'Deep-link via sessionStorage', 'Polled refresh (60s)', 'Mark-as-read state'],
+        impactedModules: ['App Shell', 'Payments', 'Concerns', 'Construction Permits'],
+        dep: ''
+    },
+    {
+        id: 69, cat: 'Administration & AI', icon: 'chat-square-text', status: 'todo', effort: 'Small',
+        name: 'Reusable Notification Modal',
+        desc: 'Single confirm/alert/error/success surface to replace ad-hoc bootstrap modal markup scattered across modules. Centered modal with icon slot + message slot + action buttons; backdrop blur for depth.',
+        capabilities: ['One modal for all transient confirms', 'Icon + message + actions slots', 'Backdrop blur', 'Promise-based API', 'Replaces module-specific modals'],
+        impactedModules: ['All admin modules'],
+        dep: ''
+    },
+    {
+        id: 70, cat: 'Administration & AI', icon: 'list-check', status: 'partial', effort: 'Small',
+        name: 'Per-Module Setup Guides',
+        desc: 'Reusable, dismissible onboarding card mounted at the top of any module page. Tracks completion of module-specific setup steps using in-memory data heuristics (no backend calls). Renders a progress bar, numbered steps with check/active/pending states, and a single "Go" CTA on the active step. First applied to the Payments module.',
+        capabilities: ['Reusable .module-guide CSS component', 'Heuristic step completion (no backend)', 'Per-user dismissal via localStorage', 'Numbered active step + Go CTA', 'Strikethrough on completed steps', 'Auto-collapses to acknowledgment when all done', 'Drop-in via App.renderModuleGuide(key, container)'],
+        impactedModules: ['Payments (live)', 'All admin modules (planned)'],
+        dep: ''
+    },
+    {
+        id: 71, cat: 'Administration & AI', icon: 'credit-card-2-front', status: 'done', effort: 'Small',
+        name: 'UI/UX Refresh — Payments Module',
+        desc: 'Visual overlay for the Payments page introducing scoped .pay-shell wrapper, polished header card with brand-green CTA, KPI strip with hover-lift, sunken table card with sticky uppercase thead, brand-tinted reconciliation badges, and softened empty/loading states. Backend untouched.',
+        capabilities: ['Scoped .pay-shell wrapper', 'Brand-green New Payment pill CTA', 'Hover-lift KPI cards', 'Sticky uppercase table headers', 'Brand-green Grand Total in tfoot', 'Softened empty/loading states', 'Reduced-motion + print-aware'],
+        impactedModules: ['Payments'],
+        dep: ''
+    },
+    {
+        id: 72, cat: 'Administration & AI', icon: 'receipt', status: 'done', effort: 'Small',
+        name: 'UI/UX Refresh — Invoices Module',
+        desc: 'Visual overlay for the Invoice Management page introducing scoped .inv-shell wrapper, brand-green Create CTA, hover-lift status summary strip, polished filter bar, and sunken sticky table card with brand-green invoice links. Mounts the per-module setup guide. Backend untouched.',
+        capabilities: ['Scoped .inv-shell wrapper', 'Brand-green Create Invoice CTA', 'Hover-lift status summary cards', 'Polished filter bar', 'Sunken sticky table headers', 'Brand-green invoice links', 'Mobile card view styling', 'Mounts MODULE_GUIDES.invoices guide'],
+        impactedModules: ['Invoices'],
+        dep: ''
+    },
+    {
+        id: 73, cat: 'Administration & AI', icon: 'credit-card', status: 'done', effort: 'Small',
+        name: 'UI/UX Refresh — Point of Sale Module',
+        desc: 'Visual overlay for the POS page introducing scoped .pos-shell wrapper, polished step cards (Step 1 collapsible with brand-tinted summary), brand-green primary submit, and consistent form-control treatments across Step 2/Step 3 transaction selection and pos-form. Mounts the per-module setup guide. Backend untouched.',
+        capabilities: ['Scoped .pos-shell wrapper', 'Polished collapsible Step 1 card', 'Brand-tinted selected-property summary', 'Pill-shaped Change button', 'Brand-green primary submit', 'Consistent form-control focus rings', 'Mounts MODULE_GUIDES.pos guide'],
+        impactedModules: ['POS', 'Payments'],
+        dep: ''
+    },
+    {
+        id: 74, cat: 'Property & Resident Management', icon: 'buildings', status: 'done', effort: 'Small',
+        name: 'UI/UX Refresh — Properties Module',
+        desc: 'Visual overlay for the Property Management page introducing scoped .prop-shell wrapper, brand-green Add Property CTA pill, polished filter panel, hover-lift summary strip, and sunken sticky uppercase table headers. Mounts the per-module setup guide with heuristic-based onboarding steps (add first property, register owners, set status & membership, review payment standing). Backend untouched.',
+        capabilities: ['Scoped .prop-shell wrapper', 'Brand-green Add Property pill', 'List/Map view toggle styling', 'Polished filter & grouping panel', 'Hover-lift summary strip', 'Sunken sticky table headers', 'Brand-tinted active pagination', 'Mounts MODULE_GUIDES.properties guide'],
+        impactedModules: ['Properties'],
+        dep: ''
+    },
+    {
+        id: 75, cat: 'Property & Resident Management', icon: 'people', status: 'done', effort: 'Small',
+        name: 'UI/UX Refresh — Homeowners Module',
+        desc: 'Visual overlay for the Homeowner Management page introducing scoped .own-shell wrapper, brand-green Add New CTA pill, sunken sticky uppercase table headers, brand-tinted linked-property pill badges, and polished owner edit modal. Mounts the per-module setup guide with heuristic-based onboarding steps (add first owner, link to property, capture contacts, review unlinked). Backend untouched.',
+        capabilities: ['Scoped .own-shell wrapper', 'Brand-green Add New pill', 'Sunken sticky table headers', 'Brand-tinted property pill badges', 'Polished owner modal with rounded inputs', 'Brand-tinted active pagination', 'Mounts MODULE_GUIDES.owners guide'],
+        impactedModules: ['Homeowners'],
+        dep: ''
+    },
+    {
+        id: 76, cat: 'Administration & AI', icon: 'sliders', status: 'done', effort: 'Small',
+        name: 'UI/UX Refresh — Generic Data Toolbar (Search & Filters)',
+        desc: 'Shared, token-driven redesign of the search/sort/filter/column-toggle strip rendered by App.renderGenericCRUD(). Wraps the toolbar card in .data-toolbar, pagination row in .data-pagebar, and any module-supplied custom-header sub-row in .data-toolbar-custom. Pill-shaped search with brand-green focus ring, soft pill selects, brand-outline Filters pill with brand-green badge, dashed-divider advanced filters and bulk-action panels, and brand-tinted active pagination. One change cascades to every module using the generic CRUD list (Owners, Tenants, Properties, Users, Inventory, Payments, Invoices, Bookings, Concerns, Bonds, etc.). Backend untouched.',
+        capabilities: ['Shared .data-toolbar wrapper', 'Pill search input with brand-green focus', 'Pill-shaped sort + filter selects', 'Brand-outline Filters pill with brand badge', 'Polished column-toggle dropdown', '.data-toolbar-custom inline secondary filters', 'Dashed-divider advanced filters & bulk panels', 'Brand-tinted .data-pagebar pagination'],
+        impactedModules: ['All list modules (via renderGenericCRUD)', 'Owners', 'Tenants', 'Properties', 'Users', 'Inventory', 'Payments', 'Invoices', 'Bookings', 'Concerns', 'Bonds'],
+        dep: ''
+    },
+    {
+        id: 77, cat: 'Administration & AI', icon: 'house-door', status: 'done', effort: 'Small',
+        name: 'UI/UX Refresh — Tenants Module',
+        desc: 'Scoped overlay for the Tenant / Renter Management page. Wraps the page in .tnt-shell, adds a brand-green pill Add New CTA inside a dashed-divider page header, sunken sticky uppercase table headers, brand-tinted property pill badges with hover-invert, polished status pills, polished tenants modal with rounded inputs and brand-green pill submit. Mounts MODULE_GUIDES.tenants (Add First Tenant -> Assign Property -> Capture Contacts -> Review Expired Leases). Inherits the shared .data-toolbar styling for search/sort/filter. Backend untouched.',
+        capabilities: ['Scoped .tnt-shell wrapper', 'Brand-green Add New pill', 'Sunken sticky uppercase table headers', 'Brand-tinted property pill badges', 'Polished tenants modal', 'Mounts MODULE_GUIDES.tenants', 'Inherits .data-toolbar redesign'],
+        impactedModules: ['Tenants'],
+        dep: ''
+    },
+    {
+        id: 78, cat: 'Community & Security', icon: 'chat-square-text', status: 'done', effort: 'Medium',
+        name: 'Concerns / Tickets Module — first frontend',
+        desc: 'Backend already shipped; this is the first complete admin UI. Scoped .cnc-shell overlay with brand-green pill CTA, dashed-divider header, clickable per-status summary chips, search + status filter, sunken sticky table. Cross-module deep-link pills connect each ticket back to its Property (#/property/{id}), Reporter (Owners), and Assignee (User). Polished form modal for create/edit and a detail modal with status-update controls, conversation thread, comment composer, and RBAC-gated edit/delete. Mounts MODULE_GUIDES.concerns (Log First -> Link Property -> Assign Owner -> Clear Backlog).',
+        capabilities: ['Scoped .cnc-shell wrapper', 'Brand-green New Concern pill', 'Per-status summary chips (clickable filter)', 'Sunken sticky table', 'Cross-module deep-links: Property / Reporter / Assignee', 'Form modal (title/priority/property/category/description/status)', 'Detail modal with status update + conversation', 'Comment composer + RBAC delete', 'Mounts MODULE_GUIDES.concerns'],
+        impactedModules: ['Concerns', 'Owners', 'Properties', 'Users'],
+        dep: ''
+    },
+    {
+        id: 79, cat: 'Billing & Invoicing', icon: 'tag-fill', status: 'done', effort: 'Large',
+        name: 'Products & Services + Discount Rules cross-module wiring',
+        desc: 'Adapts the Products & Services and Discount Rules pages to the brand-green pill overlay pattern AND wires discounts into Payments. P&S table now exposes a Discounts column (count of active rules targeting each product, click-through to detail) and a Usage column (invoice/line-item/billed/payment counts). Discount Rules table renders Applies To as a clickable product pill that opens the same product-discounts modal. New green tag button on every payment row opens an Apply Discount picker that calls the server-validated apply_discount_to_payment endpoint and inserts a discount_applications row WITHOUT mutating payment.amount (preserves accounting trail). Rules with requires_approval auto-route to pending_approval status.',
+        capabilities: ['Scoped .psv-shell + .dsr-shell overlays', 'Brand-green Add pills', 'Sunken sticky uppercase table headers', 'Discounts pill + count per product (click-through)', 'Product Usage modal (invoice/line-item/billed/payment stats)', 'Applies-To product pill cross-link', 'Pre-fillable Discount Rule modal from a product', 'Apply Discount button on every payment row', 'Eligible-discounts modal with preview amounts', 'Server-validated apply_discount_to_payment endpoint', 'discount_applications insert (no payment mutation)', 'requires_approval -> pending_approval status', 'MODULE_GUIDES for products_services & discount_rules'],
+        impactedModules: ['Products & Services', 'Discount Rules', 'Payments'],
+        dep: ''
+    },
+    {
+        id: 80, cat: 'Billing & Invoicing', icon: 'shield-lock-fill', status: 'done', effort: 'Medium',
+        name: 'System-protected Products & Services + grid UX polish + new module guides',
+        desc: 'Adds an `is_system` flag (migration 017) to products_services so the seven seeded items (MONTHLY_DUES, MEMBERSHIP_FEE, BOND_INTERIOR, BOND_EXTERIOR, BOND_NR_INTERIOR, BOND_NR_EXTERIOR, CAR_STICKER) are immutably tagged as System on every new HOA instance via both setup_wizard.php and saas_wizard.php seed paths. Backend delete + toggle-status guards now key off the column (with a fallback to the legacy PROTECTED_PRODUCT_CODES constant). UI replaces the bare ★ glyph with an explicit shield "System" pill, adds a brand-green info banner above the table explaining the protection rule, and tightens tooltips. New MODULE_GUIDES entries seeded for Bonds, Bookings, and Maintenance ready for incremental wiring.',
+        capabilities: ['Migration 017 is_system column + idx_ps_is_system', 'Backfilled 7 system codes across all tenant DBs', 'Wizard seeds set is_system=1 on every new HOA', 'Backend delete/toggle guard uses is_system flag', 'Shield "System" pill replaces ★ in P&S grid', 'Info banner explaining system-item protection', 'New MODULE_GUIDES: bonds, bookings, maintenance'],
+        impactedModules: ['Products & Services', 'Setup Wizard', 'SaaS Wizard', 'Bonds', 'Bookings', 'Maintenance'],
+        dep: '#79'
+    },
+    {
+        id: 81, cat: 'Administration & AI', icon: 'toggles', status: 'done', effort: 'Large',
+        name: 'Real Module On/Off + 5 Pilot Behavior Wirings',
+        desc: 'Turns Module Management from a vapor settings page into a real control panel. The sidebar filter and isModuleEnabled() router gate already consumed module_<path>_enabled flags end-to-end — only missing pieces were a save-settings whitelist and a UI to toggle them. Module Management now has tabs: an Enable Modules grid (33 modules across 5 groups, with locked Core badges) and Behavior & Defaults cards where every setting is tagged Wired (server-enforced) or UI-only. Five backend handlers now actually consume their settings: payments enforces require_reference for electronic methods + allow_backdate + max_backdate_days; bookings enforces advance_days + allow_same_day + min_advance_hours + max_duration_hours and writes status=pending when auto_approve is off; violations enforces require_photo on new entries; gate passes enforces validity_hours cap. Settings whitelist extended with all 33 module enables + every new behavior key. 52-assertion test suite (tests/test_module_settings.php) plus regression on payments/bookings/violations/gate_passes/settings — all green. Migration 018 seeds defaults across all 4 tenant DBs.',
+        capabilities: ['Module Management tabbed UI', 'Enable/Disable grid (33 modules, 5 groups, Core lock)', 'Wired vs UI-only badges on every setting', 'Auto-reload on enable-flag change', 'Payments: require_reference + backdate window enforced', 'Bookings: advance window + duration + same-day + auto_approve enforced', 'Violations: require_photo enforced', 'Gate passes: validity_hours cap enforced', 'Settings whitelist covers all module_*_enabled + mod_* keys', '52-assertion test suite, no regressions'],
+        impactedModules: ['Module Management', 'Settings', 'Payments', 'Bookings', 'Violations', 'Gate Passes'],
+        dep: '#80'
+    },
+    {
+        id: 82, cat: 'Administration & AI', icon: 'sliders', status: 'done', effort: 'Medium',
+        name: 'PH-Specific HOA Behavior Settings (UI-only foundation)',
+        desc: 'Adds Philippine-HOA-specific configurability to Module Management: Arrears & Billing (grace period, late-fee mode flat/percentage/none, late-fee amount, monthly compounding, invoice due day, auto-generation day); Construction Permits & Bonds (max permit duration with 180-day default per typical PH HOA, neighbor consent requirement, allowed working hours for quiet-hours enforcement, bond refund eligibility window, final-inspection requirement); Homeowner Portal & Standing (show balance toggle, online payment toggle, max arrears months for good standing); plus extended Bookings (cancellation window, quiet hours) and Payments OR-numbering (prefix + zero-pad width). All defaults seeded via migration 018; settings whitelist accepts them. Currently UI-only — backend enforcement targets identified for Phase 2 wiring (arrears engine, invoice generator, portal renderer, permits handler).',
+        capabilities: ['Arrears: grace period + late-fee mode/amount + compounding', 'Invoices: due day + auto-generate day', 'Permits: max duration + neighbor consent + working hours', 'Bonds: refund-eligible window + inspection requirement', 'Portal: show balance + online payment + good-standing threshold', 'Bookings: cancellation window + quiet hours', 'Payments: OR prefix + pad width', 'All keys seeded via migration 018'],
+        impactedModules: ['Module Management', 'Settings', 'Arrears', 'Invoices', 'Construction Permits', 'Bonds', 'Homeowner Portal'],
+        dep: '#81'
+    },
+    {
+        id: 83, cat: 'Billing & Invoicing', icon: 'calendar-range', status: 'done', effort: 'Medium',
+        name: 'Billing Period Offset (PH bill-in-arrears support)',
+        desc: 'Configures whether the HOA bills the previous month\u2019s dues this month (\u201cbill in arrears\u201d, the most common PH practice \u2014 e.g. February SOA generated and sent in March), the same month\u2019s dues, or next month\u2019s dues in advance. New mod_billing_period_offset setting (prior|current|advance, default prior). The SOA Coverage Report and Generate Arrears pickers now pre-select the correct coverage month based on the chosen mode and show an explainer banner so admins understand why. When the mode is changed, a transition advisory modal appears showing the last 3 months of arrears already generated and the next un-generated coverage month, preventing accidental gap months or double-billing during the switch.',
+        capabilities: ['mod_billing_period_offset setting (prior|current|advance)', 'Helper get_default_billing_period(PDO, ?today_iso) with month/year/label/description', 'handle_get_billing_period_default endpoint returns default + 6-month history + next-missing month', 'SOA Coverage Report + Bulk-Send-by-Month pickers auto-default per mode', 'Inline explainer banner (\u201cDefaulted to FEB 2026 because you bill in arrears\u201d)', 'Transition advisory modal on mode change (history + suggested next month)', 'Migration 019 seeds prior default via INSERT IGNORE', 'Settings whitelist updated', '19/19 unit tests covering all modes incl. Jan/Dec wrap'],
+        impactedModules: ['Module Management', 'Settings', 'Arrears', 'SOA Coverage Report'],
+        dep: '#82'
+    },
+    {
+        id: 84, cat: 'Administration & AI', icon: 'map', status: 'done', effort: 'Small',
+        name: 'In-App Roadmap + What\u2019s New Center',
+        desc: 'Brings the public roadmap inside the app, posts a release-notes notification in the bell, and auto-shows a friendly summary modal once per release version. The new Feature Roadmap page (Administration \u2192 Feature Roadmap, accessible to all logged-in users) renders curated ROADMAP_DATA with category filter, status filter (Shipped / In progress / Planned), and free-text search; new items in the latest release get a cyan accent. A scoped .fr-shell stylesheet keeps it visually consistent with the other module overlays. The notification bell automatically gets a synthetic \u201CWhat\u2019s new\u201D entry until the user acknowledges the current release; clicking it opens the modal, and dismissing the modal stores the version key in localStorage (hoaph_whats_new_seen_<userId>) so it never reappears for that release. Pure client-side \u2014 no server endpoints or DB changes required.',
+        capabilities: ['CURRENT_RELEASE_VERSION + RELEASE_NOTES + ROADMAP_DATA constants in app.js', 'Full Feature Roadmap page with category/status/search filters and accordion release history', 'showWhatsNewModal() with gradient header + icon-prefixed highlights + roadmap link', 'maybeAutoShowWhatsNew() auto-fires after shell renders, gated by localStorage', '_injectWhatsNewNotification() prepends a synthetic entry to the bell + de-dups any server copy', 'Click on synthetic entry opens the modal instead of navigating', 'Bell badge auto-warmed on login so users see new updates without clicking', 'hasAccess() whitelist for feature_roadmap (informational, all logged-in users)', '36/36 frontend unit tests covering symbols, injection, dedup, version-bump re-show, cache-buster sync'],
+        impactedModules: ['App shell', 'Notifications bell', 'Feature Roadmap page'],
+        dep: '#83'
+    },
+    {
+        id: 85, cat: 'Administration & AI', icon: 'shield-lock', status: 'done', effort: 'Medium',
+        name: 'SaaS Module Restored + Remember Me + Cookie Consent',
+        desc: 'Restored the full PayMongo-wired SaaS tenant module after it had silently reverted to a stripped-down build. Promoted /saas/php/modules/{saas_billing.php, saas_account.php} into /php/modules/ and replaced /php/api.php with the full router (subscription, invoices, payments, payment methods, plan/cycle changes, linked HOAs, checkout, refunds, webhook, account, portal). Frontend swapped /js/saas_app.js (40KB) for the rich version (158KB) covering the dashboard with stat cards (trial countdown, properties used, per-property rate, sub status), HOA System Access credentials card, and full #billing + #account routes. Added "Remember me for 30 days" with selector+validator cookie pattern (saas_remember_tokens table via migration 020); cookie issuance gated on explicit cookie-consent acceptance. New site-wide cookie consent banner (hoaph_cookie_consent_v1 in localStorage) with Accept / Essential-only choice, links to Cookie Policy. Validator rotates on every successful auto-login; theft detection wipes the user\u2019s entire token family. Logout clears the remember row and the cookie. Deploy script updated to drop the obsolete /var/www/hoaph/saas mirror.',
+        capabilities: [
+            'Full PayMongo subscription, checkout, refund, webhook flow restored',
+            'Billing & Account routes (#billing, #account) with payment methods, plan changes, refund estimates, linked HOAs',
+            'Setup-wizard gating + dashboard stat cards (trial, properties, rate, status)',
+            'Remember-me selector+validator with SHA-256 hashed validator at rest',
+            'Auto-login on api.php session start when the cookie is valid',
+            'Validator rotation on every use; family-wide invalidation on hash mismatch',
+            'Cookie consent banner site-wide; remember-me opt-in requires consent',
+            'Migration 020_saas_remember_tokens.sql + rollback applied to hoaph_saas_db'
+        ],
+        impactedModules: ['SaaS API', 'SaaS Auth', 'SaaS Billing', 'SaaS Account', 'SaaS Frontend (saas_app.js)', 'index.html (cookie banner CSS)'],
+        dep: '#57, #58, #59 (SaaS)'
+    },
+    {
+        id: 86, cat: 'Billing & Invoicing', icon: 'percent', status: 'done', effort: 'Medium',
+        name: 'Arrears Late-Fee Engine + Due-Day Wiring',
+        desc: 'Promoted six PH-specific arrears settings from "UI only" to fully enforced. New helpers in app/php/modules/arrears.php: compute_late_fee_amount($principal, $mode, $pct, $flat) computes 2-decimal late fees across percentage|flat|none modes (clamped non-negative); resolve_arrears_due_date($month, $year, $due_day) returns a YYYY-MM-DD due date with safe day-clamping for short months (Feb 31 \u2192 28/29); apply_late_fees_for_property(PDO, $property_id, ?$today_iso) sweeps unpaid type=dues arrears, computes expected penalty count (1 for non-compounding, months_overdue for compounding), and inserts the missing penalty rows each with a distinct accrual (month, year) so the production UNIQUE KEY uq_penalty_source_month is satisfied. handle_apply_late_fees_for_properties endpoint (superadmin-gated, permission: property-arrears_edit) supports targeted property_ids or empty list = sweep all; logs APPLY_LATE_FEES audit action. Auto-wired into handle_generate_arrears_for_properties so every arrears generation run also sweeps late fees and reports the total in the success message. mod_invoices_due_day is now read by resolve_arrears_due_date so the configured due day actually drives the due-date stamp (was previously hardcoded). Tests: tests/test_arrears_late_fees.php (38/38) covering helpers, all 3 modes, grace boundaries, idempotency, compounding monthly accrual, distinct accrual months satisfying UNIQUE KEY, multi-dues independence, paid-dues skip, API surface, RBAC.',
+        capabilities: [
+            'compute_late_fee_amount() helper (percentage/flat/none modes, clamped)',
+            'resolve_arrears_due_date() with short-month day-clamping (Feb 31 \u2192 28/29)',
+            'apply_late_fees_for_property() idempotent sweeper',
+            'handle_apply_late_fees_for_properties API endpoint (superadmin only)',
+            'Auto-trigger on bulk arrears generation',
+            'Compounding mode stamps distinct accrual months per row',
+            'mod_invoices_due_day drives arrears due-date computation',
+            'Module Mgmt badges flipped from "UI only" to "Wired" for 6 settings',
+            '38/38 unit tests'
+        ],
+        impactedModules: ['Arrears', 'Invoices', 'Module Management', 'API permissions'],
+        dep: '#82, #83'
+    },
+    {
+        id: 87, cat: 'Homeowner Portal', icon: 'person-check', status: 'done', effort: 'Small',
+        name: 'Portal Good-Standing Threshold + Balance Visibility Wiring',
+        desc: 'Promoted two Module-Management settings from "UI only" to fully enforced on the homeowner portal. **mod_good_standing_max_arrears_months**: get_billing_policy_settings() in app/php/database.php now reads this first and falls back to the legacy delinquency_unpaid_months_threshold (default 4); same precedence applied in portal_api.php community-map renderer (delinquency check now uses the configured threshold instead of a hardcoded 4). **mod_portal_show_balance**: when set to "0", the homeowner dashboard endpoint returns balance=null instead of the actual amount (preserves the rest of the payload \u2014 arrears, payments, violations, stickers \u2014 unchanged). Frontend continues to read balance defensively. Tests: tests/test_portal_standing_wiring.php (9/9) covering override precedence, legacy fallback, default, range-clamping, and source-grep validation that production code reads the new keys.',
+        capabilities: [
+            'get_billing_policy_settings() reads mod_good_standing_max_arrears_months with legacy fallback',
+            'portal_api.php community-map uses configurable threshold (no more hardcoded 4)',
+            'Homeowner dashboard hides balance when mod_portal_show_balance = 0',
+            'Range-clamping safety (1\u201324 months)',
+            '9/9 unit + source-grep tests'
+        ],
+        impactedModules: ['Homeowner Portal', 'Community Map', 'Module Management', 'database.php policy resolver'],
+        dep: '#82'
+    },
+    {
+        id: 88, cat: 'Administration', icon: 'bell', status: 'done', effort: 'Small',
+        name: 'Notification UX + Portal QR + Roadmap Discoverability',
+        desc: 'Bundle of UX fixes that close usability gaps reported after #84\u2013#87 shipped. **Notification History**: a third tab on the bell panel persists dismissed and bulk-cleared alerts (cap 50, JSON in localStorage `hoaph_notif_history_<userId>`) so nothing is lost; each entry keeps its deep-link and shows when it was dismissed; "Clear history" button purges the store. **Portal QR**: header `#header-portal-qr-btn` now actually works \u2014 lazy-loads `qrcode-generator@1.4.4` from CDN, draws a QR for `settings.portal_url || origin + "/portal/"` onto a canvas, with Copy URL / Print / Done actions. **Discoverability**: `feature_roadmap` added to both `alwaysVisible` arrays so the sidebar entry shows for everyone; user dropdown gained "What\u2019s New" (re-opens the latest release modal) and a quick "Feature Roadmap" link. **Accuracy**: dashboard.php notification deep-links updated \u2014 "Unpaid Dues" and "Generate SOA" now point at #/dues_matrix, "Delinquent properties" filters #/properties?standing=delinquent.',
+        capabilities: [
+            'Notification History tab with restore-via-deep-link and clear',
+            'Bell panel: Alerts / History / Settings tabs with dedicated action toolbars',
+            'Lazy-loaded printable Portal QR modal (Copy URL + Print)',
+            'Feature Roadmap visible in sidebar for all roles',
+            'What\u2019s New entry in user dropdown (re-opens release tour any time)',
+            'Accurate notification URLs (no more #/reports placeholder)'
+        ],
+        impactedModules: ['Notifications', 'Header', 'User dropdown', 'Sidebar', 'dashboard.php notification builder'],
+        dep: '#84, #87'
+    },
+    {
+        id: 89, cat: 'Accounting & Finance', icon: 'check2-square', status: 'done', effort: 'Medium',
+        name: 'Multi-Level Approval Workflows',
+        desc: 'Configurable 1\u20133 level approval chains for high-value financial and operational records. Per-record-type configuration covers **Expenses** (Created \u2192 Payment/Paid), **Transfers** (Created \u2192 Executed), **Purchase Orders** (Created \u2192 Receive/Pay), and **Construction Permits** (Created \u2192 Deposit Bond/Start). Each workflow defines: required approval levels (1, 2, or 3), an amount threshold (records below the threshold auto-skip approval; set to 0 to require approval for all), and a multi-select list of approver users at each level. Pending Approvals tab surfaces every record awaiting action across all configured workflows.',
+        capabilities: [
+            '1\u20133 level approval chains per record type',
+            'Per-workflow amount threshold (skip approval for small records)',
+            'Multi-approver per level (any-of approves)',
+            'Visual approval-flow diagram on configuration screen',
+            'Unified Pending Approvals queue',
+            'Coverage: Expenses, Transfers, Purchase Orders, Construction Permits'
+        ],
+        impactedModules: ['Expenses', 'Transfers', 'Purchase Orders', 'Construction Permits', 'Settings \u203a Approval Workflows'],
+        dep: '#48'
+    },
+    {
+        id: 90, cat: 'Administration', icon: 'window-stack', status: 'done', effort: 'Large',
+        name: 'Web Portal Page Editor (Drag-and-Drop)',
+        desc: 'Build the public-facing HOA portal homepage from reusable sections without touching code. Section library: **Hero Banner** (gradient or image background, headline, sub-headline, CTA button with portal/page/custom URL targeting, configurable margin/padding), **About** (community description), **Announcements** (auto-synced from the announcements module), **Board of Officers** (auto-synced from staff records), **Contact Info** (address, email, phone, social). Multi-page support via the "+ Page" tab, drag-to-reorder, per-section edit/delete, theme & colors, **Desktop / Tablet / Mobile** preview modes, and a **Save Draft / Full Preview / Publish** workflow with last-published timestamp.',
+        capabilities: [
+            'Section-based page composer with 5+ section types',
+            'Auto-synced sections (announcements, board) \u2014 no manual updates',
+            'Per-section style controls (background, margin, padding, CTA targeting)',
+            'Desktop/Tablet/Mobile responsive preview',
+            'Draft + Publish workflow with timestamps',
+            'Multi-page support via tabs'
+        ],
+        impactedModules: ['Website \u203a Page Editor', 'Portal homepage renderer', 'Announcements', 'Board of Officers'],
+        dep: ''
+    },
+    {
+        id: 91, cat: 'Administration', icon: 'palette', status: 'done', effort: 'Medium',
+        name: 'Portal Header / Footer / Navigation Customizer',
+        desc: 'Three sibling editors for the portal chrome. **Header Layout**: 4 templates (Classic = logo left, tabs center, button right; Centered = logo top, tabs below; Minimal = logo + button only; Colored = primary background), with toggles for Show Logo / Show Name, logo height slider, link font size, login button text & color, and sticky-header behavior. **Footer Layout**: 4 templates (Standard, Minimal, Rich, Banner) with copyright text (supports `{{year}}` and `{{hoa_name}}` tokens), background and text color pickers. **Navigation**: separate Header Menu and Footer Menu sets with add-page or add-custom-link actions, plus rename/delete menu controls. All three share a common Save Draft + Publish flow.',
+        capabilities: [
+            '4 header templates + 4 footer templates',
+            'Token-aware copyright (`{{year}}`, `{{hoa_name}}`)',
+            'Per-menu navigation editor (header + footer menu sets)',
+            'Add page or add custom-link to any menu',
+            'Sticky header toggle, logo height slider, link font size',
+            'Live in-editor preview, draft + publish workflow'
+        ],
+        impactedModules: ['Website \u203a Header Layout', 'Website \u203a Footer Layout', 'Website \u203a Navigation', 'Portal renderer'],
+        dep: '#90'
+    },
+    {
+        id: 92, cat: 'Administration', icon: 'images', status: 'done', effort: 'Small',
+        name: 'Web Files Manager (Portal Media Library)',
+        desc: 'Centralized image library for the homeowner portal. Upload images once, then reference them from any Page Editor section (e.g. Hero Banner background) without re-uploading. Search bar, image counter, and an empty-state nudge to guide first-time use.',
+        capabilities: [
+            'Upload images via "+ Upload Image" button',
+            'Search across uploaded media',
+            'Reusable across all Page Editor sections',
+            'Per-tenant isolation (tenant-scoped storage)'
+        ],
+        impactedModules: ['Website \u203a Web Files', 'Portal homepage renderer', 'Hero Banner section'],
+        dep: '#90'
+    },
+    {
+        id: 93, cat: 'Administration', icon: 'globe2', status: 'done', effort: 'Medium',
+        name: 'Custom Domain Connection (Netlify SSL)',
+        desc: 'Bring-your-own-domain support so HOAs can replace the default `hoas.ph/<slug>` URL with their own (e.g. `hoamsph.site`). Guided 4-step flow: **(1) Submit your domain** (enter the domain you want to use), **(2) Verify ownership** (add the generated TXT record `_hoas-verify.<domain>` and click Verify TXT Record), **(3) Point your domain** (Option A: ALIAS/ANAME to `apex-loadbalancer.netlify.com` for apex domains; Option B fallback: A record to `75.2.60.5`; CNAME for subdomains), **(4) Activation** (we activate with automatic SSL via Netlify). Apex-domain warning is shown because CNAME is invalid at the apex. Status indicator + Change/Remove action once configured.',
+        capabilities: [
+            'TXT-record ownership verification (DNS-based, no code upload)',
+            'ALIAS / ANAME / A-record DNS guidance with copy-to-clipboard',
+            'Apex-vs-subdomain detection (CNAME warning for apex)',
+            'Automatic SSL provisioning via Netlify',
+            'Step-by-step activation status (Pending \u2192 Verified \u2192 Live)',
+            'Change / Remove flow once configured',
+            '"Register a new domain" option (coming soon \u2014 we\u2019ll help you buy + set up)'
+        ],
+        impactedModules: ['Website \u203a Domain Name', 'Netlify integration', 'Portal renderer (custom-host detection)'],
+        dep: '#90'
+    },
+    {
+        id: 94, cat: 'Administration', icon: 'palette', status: 'partial', effort: 'Large',
+        name: 'UI/UX Adaptation Continuation (Priority #1)',
+        desc: '**PRIORITY #1.** Direct continuation of #67 (UI/UX Refresh \u2014 App Shell & Module Overlay). Finish rolling the design-token overlay (rounded cards, hover-lift, soft shadows, Figtree typography, brand-green CTAs, sunken sticky tables, polished modals, .data-toolbar inheritance) across every module that has not yet been refreshed. **Already done**: App shell, Dashboard, Payments, Invoices, POS, Properties, Homeowners, Tenants, Concerns, Generic Data Toolbar. **Remaining targets**: Reports, Accounting (chart of accounts, journal entries, fund transfers, transactions), Budgeting, Loan Programs, Maintenance Dashboard, Facility Bookings + Calendar, Construction Permits + Bonds + Inspections, DHSUD Reports, Letter Templates, SOA Templates, Discount Rules, Fines, Violations, Inventory, Products & Services, Construction Permit Pipeline screens, Settings sub-pages (General, Email, Billing & SOA, Module Management, Approval Workflows, Backup), SaaS portal screens. Per Project Rules: pure visual overlay, **backend is a black box** (no API/payload/DB changes), **validation is additive only**, **auth/RBAC preserved exactly**, backend refactor flagged for approval before generating code.',
+        capabilities: [
+            'Per-module .xxx-shell scoped overlay',
+            'Brand-green CTA pill conventions',
+            'Sunken sticky uppercase tables across all list modules',
+            'Polished modals with rounded inputs + brand focus rings',
+            'Mounts MODULE_GUIDES where applicable',
+            'Inherits .data-toolbar redesign automatically',
+            'Mobile card view styling on list modules',
+            'Reduced-motion + print-aware variants'
+        ],
+        impactedModules: ['Reports', 'Accounting', 'Budgeting', 'Loan Programs', 'Maintenance Dashboard', 'Facility Bookings', 'Construction Permits', 'DHSUD Reports', 'Letter Templates', 'SOA Templates', 'Settings sub-pages', 'SaaS portal screens'],
+        dep: '#67'
+    },
+    {
+        id: 95, cat: 'Administration', icon: 'diagram-3', status: 'planned', effort: 'Medium',
+        name: 'Module Consolidation Audit (Merge / Remove Redundant)',
+        desc: 'Systematic inventory of every module in the admin sidebar to surface overlaps, dead/stub modules, and duplicate functionality so we can simplify the navigation tree before adding more features. **Phase 1 \u2014 Inventory**: enumerate every sidebar entry + its router case + its renderXxxPage method + the PHP handlers it calls. Flag stubs (`_renderComingSoonPage` placeholders), modules with zero recent traffic, and modules that share PHP handlers. **Phase 2 \u2014 Overlap analysis**: cluster modules by data domain (e.g. Reports vs DHSUD Reports vs Financial Reports; Generic Data settings vs Module Management; Letter Templates vs SOA Templates) and propose merges. **Phase 3 \u2014 Deprecation plan**: produce a list with migration notes (URL redirects, permission-key remaps, data-handler aliases) so nothing breaks for existing tenants. **Output**: dependency map (Mermaid), deprecation list, and a target navigation tree shipped as a Module Management view. **Constraint**: No removals execute until every flagged module has a documented replacement and a migration path.',
+        capabilities: [
+            'Sidebar entry \u2192 router case \u2192 renderXxxPage \u2192 PHP handler dependency map',
+            'Stub / dead-module detection',
+            'Overlap clustering by data domain',
+            'Per-module deprecation plan with migration notes',
+            'URL redirect + permission-key remap shims',
+            'Target navigation tree proposal',
+            'Tenant-impact assessment (which tenants use which deprecated modules)'
+        ],
+        impactedModules: ['All admin modules', 'Sidebar', 'Router', 'Module Management', 'API permissions map'],
+        dep: ''
+    },
+    {
+        id: 96, cat: 'Administration', icon: 'shield-check', status: 'planned', effort: 'Large',
+        name: 'Full Regression + Smoke Test Coverage',
+        desc: 'Repeatable test pass that exercises every module end-to-end so each release ships with confidence. **Layer 1 \u2014 PHP unit tests** (extend `tests/test_*.php` pattern): per-module handler coverage for happy path, validation errors, RBAC denial, and edge cases (empty/large datasets, soft-deleted records, cross-tenant isolation). **Layer 2 \u2014 Browser smoke flows**: scripted user journeys (e.g. "log in \u2192 generate arrears \u2192 record payment \u2192 reconcile \u2192 export PDF"; "create homeowner \u2192 link property \u2192 issue gate pass \u2192 portal login \u2192 view balance") covering all roles (superadmin, admin, treasurer, secretary, homeowner, guard). **Layer 3 \u2014 Per-release smoke checklist**: a Markdown checklist in `tests/SMOKE_CHECKLIST.md` covering CRUD round-trips, RBAC matrix, deep-link integrity, exports (CSV/PDF/XLSX), modal open/close, search & filter, mobile view, dark mode, and printable views. **Layer 4 \u2014 CI integration**: hook into PHPStan + ESLint already configured. **Output**: green-check dashboard surfaced in admin (Reports \u203a System Health). **Depends on #95** (we want to test the consolidated module list, not the pre-audit one).',
+        capabilities: [
+            'Per-module PHP handler tests (happy + error + RBAC + edge cases)',
+            'Cross-tenant isolation tests',
+            'Browser-driven smoke flows for all roles',
+            'Per-release smoke checklist (Markdown + in-app)',
+            'CSV / PDF / XLSX export integrity tests',
+            'CI pipeline integration with PHPStan + ESLint',
+            'In-app System Health dashboard with last-run results',
+            'Failing-test-blocks-deploy gate for tenant-app scope'
+        ],
+        impactedModules: ['All admin modules', 'tests/ folder', 'CI pipeline', 'Reports \u203a System Health (new)'],
+        dep: '#95'
+    },
+    {
+        id: 97, cat: 'Administration', icon: 'gear-fill', status: 'partial', effort: 'Small',
+        name: 'Settings Revamp + Sidebar Pinning',
+        desc: 'The Settings module was rebuilt with a vertical-rail layout (left nav, right panes) inside a scoped `.set-shell` overlay so it doesn\u2019t interfere with the rest of the app. **Sidebar restructure**: the sidebar is now a flex column \u2014 the existing nav scrolls in the upper region, and a new pinned footer at the bottom hosts My Profile, Settings, and Sign-out (always visible regardless of scroll position). Settings was removed from the header user-dropdown to avoid duplication. **New tabs**: (1) **Display & Regional** \u2014 default theme (light/dark/auto), default page size, sidebar default state, currency symbol, decimal places, date format, week-start day, office-hours window. (2) **Security & Access** \u2014 password min length, expiry days, complexity toggle, require-2FA-for-admins switch, audit-log retention days, max login attempts, lockout duration. (3) **Notifications** \u2014 per-event admin email toggles (payment, new homeowner, construction permit, gate pass), recipient list, and quiet-hours window. **Backend**: settings.php allowlist additively expanded (no schema migration \u2014 keys persist into the existing `settings` key/value table). New keys are persist-only for now; honoring them at runtime (e.g. theme at login, page size in paginators) ships in a follow-up.',
+        capabilities: [
+            'Vertical-rail Settings layout with sticky left nav and section headers (Organization / Workspace / Data / Superadmin)',
+            'Sidebar converted to flex-column with pinned footer (Profile + Settings + Sign-out)',
+            'New tab: Display & Regional (theme, page size, currency, decimals, date format, week start, office hours)',
+            'New tab: Security & Access (password policy, 2FA toggle, audit retention, lockout)',
+            'New tab: Notifications (per-event admin emails, recipient list, quiet hours)',
+            'Brand-green save buttons + scoped .set-shell styling (no global CSS drift)',
+            'Backward-compatible tab IDs preserved so deep-link routing (`#/settings/billing`) still works',
+            'Settings allowlist additively expanded (no destructive schema changes)'
+        ],
+        impactedModules: ['Sidebar', 'Settings page', 'app/css/style.css (.sidebar-footer)', 'app/php/modules/settings.php (allowlist)'],
+        dep: '#94'
     }
 ];
 

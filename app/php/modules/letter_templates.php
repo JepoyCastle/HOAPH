@@ -308,3 +308,131 @@ function handle_send_single_portal_migration_email(PDO $pdo, array $data, int $u
     log_action($pdo, $user_id, 'PORTAL_MIGRATION_EMAIL', "Sent to: {$email}");
     return ['status' => 'success', 'message' => "Sent to {$email}"];
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+function handle_generate_bulk_letters(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
+    $tpl_body      = $data['body'] ?? '';
+    $tpl_subject   = $data['subject'] ?? '';
+    $tpl_sign_name = $data['sign_name'] ?? '';
+    $tpl_sign_title = $data['sign_title'] ?? '';
+    $tpl_date      = $data['letter_date'] ?? date('F j, Y');
+    $filter        = $data['filter'] ?? 'all';
+    $property_ids  = $data['property_ids'] ?? [];
+    $bulk_blocks   = $data['blocks'] ?? [];
+    if (!is_array($bulk_blocks)) {
+        $bulk_blocks = [];
+    }
+    $bulk_blocks = array_values(array_filter(array_map('trim', $bulk_blocks)));
+    $attach_attendance = !empty($data['attach_attendance']);
+    $attendance_opts   = $data['attendance'] ?? [];
+
+    if (empty($tpl_body)) {
+        return ['status' => 'error', 'message' => 'Letter body is required.'];
+    }
+
+    if (!function_exists('generate_general_letter_pdf')
+        || !function_exists('generate_bulk_letter_pdf')
+        || !function_exists('generate_attendance_for_letter')
+        || !function_exists('merge_pdfs')) {
+        require_once __DIR__ . '/pdf_generators.php';
+    }
+
+    $settings = get_all_settings($pdo);
+
+    // ── General letter mode: single page, no recipient ──
+    if ($filter === 'general') {
+        $filepath = generate_general_letter_pdf($tpl_body, $tpl_subject, $tpl_sign_name, $tpl_sign_title, $tpl_date, $settings);
+        if (!$filepath || !file_exists($filepath)) {
+            return ['status' => 'error', 'message' => 'PDF generation failed.'];
+        }
+        if ($attach_attendance && !empty($attendance_opts)) {
+            $att_filepath = generate_attendance_for_letter($pdo, $attendance_opts, $settings, $tpl_date);
+            if ($att_filepath && file_exists($att_filepath)) {
+                $filepath = merge_pdfs($filepath, $att_filepath);
+            }
+        }
+        log_action($pdo, $user_id, 'BULK_LETTER_GENERATE', "Generated general letter (no recipient)" . ($attach_attendance ? " with attendance sheet" : ""));
+        header('Content-Type: application/pdf');
+        header('Content-Disposition: inline; filename="GeneralLetter_' . date('Ymd') . '.pdf"');
+        header('Content-Length: ' . filesize($filepath));
+        readfile($filepath);
+        unlink($filepath);
+        exit;
+    }
+
+    // ── Per-homeowner letter mode ──
+    $sql = "SELECT p.*, o.first_name, o.last_name, o.email, o.phone,
+            COALESCE(charges.total_charges, 0) as total_charges,
+            COALESCE(payments_sum.total_dues_payments, 0) as total_dues_payments,
+            COALESCE(unpaid.unpaid_arrear_months, 0) as unpaid_arrear_months
+            FROM properties p
+            LEFT JOIN owners o ON p.owner_id = o.id
+            LEFT JOIN (SELECT property_id, SUM(amount) as total_charges FROM arrears WHERE status != 'voided' GROUP BY property_id) charges ON p.id = charges.property_id
+            LEFT JOIN (SELECT property_id, SUM(amount) as total_dues_payments FROM payments WHERE LOWER(payment_type) IN ('monthly_dues','monthly dues') GROUP BY property_id) payments_sum ON p.id = payments_sum.property_id
+            LEFT JOIN (SELECT property_id, COUNT(*) as unpaid_arrear_months FROM arrears WHERE status = 'unpaid' GROUP BY property_id) unpaid ON p.id = unpaid.property_id
+            WHERE (p.model IS NULL OR p.model NOT LIKE '%CONSOLIDATED%') AND p.consolidated_with_id IS NULL";
+    $params = [];
+
+    if (!empty($property_ids) && is_array($property_ids)) {
+        $placeholders = implode(',', array_fill(0, count($property_ids), '?'));
+        $sql .= " AND p.id IN ({$placeholders})";
+        $params = array_map('intval', $property_ids);
+    } elseif (!empty($bulk_blocks)) {
+        $bPH = implode(',', array_fill(0, count($bulk_blocks), '?'));
+        $sql .= " AND p.block IN ({$bPH})";
+        $params = $bulk_blocks;
+    }
+
+    $sql .= " ORDER BY p.block, p.lot";
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $all_props = $stmt->fetchAll();
+
+    $filtered = [];
+    foreach ($all_props as $prop) {
+        $balance = (float)$prop['total_charges'] - (float)$prop['total_dues_payments'];
+        $unpaid_months = (int)$prop['unpaid_arrear_months'];
+        $is_na = empty($prop['buyers_acceptance_date']) || $prop['buyers_acceptance_date'] === '0000-00-00';
+        $is_membership_unpaid = empty($prop['membership_fee_paid']) || $prop['membership_fee_paid'] == 0;
+        $is_delinquent = !$is_na && (($unpaid_months >= 4 && $balance > 0.01) || $is_membership_unpaid);
+        $is_good = !$is_na && !$is_delinquent;
+
+        if ($filter === 'good_standing' && !$is_good) {
+            continue;
+        }
+        if ($filter === 'delinquent' && !$is_delinquent) {
+            continue;
+        }
+        if ($filter === 'not_na' && $is_na) {
+            continue;
+        }
+
+        $filtered[] = $prop;
+    }
+
+    if (empty($filtered)) {
+        return ['status' => 'error', 'message' => 'No properties match the selected filter.'];
+    }
+
+    $filepath = generate_bulk_letter_pdf($tpl_body, $tpl_subject, $tpl_sign_name, $tpl_sign_title, $tpl_date, $filtered, $settings);
+
+    if (!$filepath || !file_exists($filepath)) {
+        return ['status' => 'error', 'message' => 'PDF generation failed.'];
+    }
+
+    if ($attach_attendance && !empty($attendance_opts)) {
+        $att_filepath = generate_attendance_for_letter($pdo, $attendance_opts, $settings, $tpl_date);
+        if ($att_filepath && file_exists($att_filepath)) {
+            $filepath = merge_pdfs($filepath, $att_filepath);
+        }
+    }
+
+    log_action($pdo, $user_id, 'BULK_LETTER_GENERATE', "Generated bulk letters for " . count($filtered) . " properties (filter: {$filter})" . ($attach_attendance ? " with attendance sheet" : ""));
+
+    header('Content-Type: application/pdf');
+    header('Content-Disposition: inline; filename="BulkLetters_' . date('Ymd') . '.pdf"');
+    header('Content-Length: ' . filesize($filepath));
+    readfile($filepath);
+    unlink($filepath);
+    exit;
+}

@@ -46,6 +46,11 @@ function handle_save_owner(PDO $pdo, array $data, int $user_id, string $role, bo
         ':phone'      => !empty($data['phone']) ? $data['phone'] : null,
     ];
 
+    if ($params[':first_name'] === '' && $params[':last_name'] === '') {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'First name or last name is required.'];
+    }
+
     if ($id) {
         $sql = "UPDATE owners
                 SET first_name = :first_name, last_name = :last_name,

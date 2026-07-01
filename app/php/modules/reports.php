@@ -8,6 +8,12 @@ declare(strict_types=1);
  * delinquency_aging, budget_vs_actual, monthly_income, daily_income) and audit log.
  */
 
+// ── Budget vs Actual (standalone shortcut) ───────────────────────────────────
+function handle_budget_vs_actual(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
+    $data['report_type'] = 'budget_vs_actual';
+    return handle_get_reports($pdo, $data, $user_id, $role, $granted);
+}
+
 // ── Get Reports ──────────────────────────────────────────────────────────────
 
 function handle_get_reports(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
@@ -219,14 +225,142 @@ function handle_get_reports(PDO $pdo, array $data, int $user_id, string $role, b
 
 // ── Get Audit Log ────────────────────────────────────────────────────────────
 
+/**
+ * G1: Audit Trail viewer — paginated, filterable.
+ *
+ * Defense-in-depth: re-checks $granted even though middleware also gates this.
+ * All inputs come from $data (POST body or query). Filters use PDO `?` placeholders.
+ *
+ * @param array $data {
+ *   q?:          string  free-text fragment matched against action / details / username
+ *   user_id?:    int     filter to a specific user
+ *   action?:     string  action prefix (e.g. 'PAYMENT_' matches PAYMENT_SAVE, PAYMENT_VOID)
+ *   date_from?:  string  ISO date (YYYY-MM-DD) — inclusive
+ *   date_to?:    string  ISO date (YYYY-MM-DD) — inclusive (interpreted as end of day)
+ *   limit?:      int     1..2000, default 200
+ *   offset?:     int     >=0, default 0
+ * }
+ * @return array { status, data: row[], meta: { total, limit, offset, filters } }
+ */
 function handle_get_audit_log(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
-    $sql = "SELECT a.*, u.username FROM audit_log a JOIN users u ON a.user_id = u.id ORDER BY a.created_at DESC";
+    if (!$granted) {
+        throw new Exception('Permission denied.');
+    }
 
-    $limit = min((int)($_GET['limit'] ?? 500), 2000);
-    $offset = max((int)($_GET['offset'] ?? 0), 0);
-    $sql .= " LIMIT ? OFFSET ?";
+    // Normalize inputs (defense in depth — middleware should have whitelisted, but be paranoid).
+    $q          = trim((string)($data['q']         ?? ''));
+    $userIdFlt  = isset($data['user_id']) && $data['user_id'] !== '' ? (int)$data['user_id'] : null;
+    $actionFlt  = trim((string)($data['filter_action'] ?? $data['action'] ?? ''));
+    $dateFrom   = trim((string)($data['date_from'] ?? ''));
+    $dateTo     = trim((string)($data['date_to']   ?? ''));
 
+    // Cap free-text length to bound LIKE work.
+    if (mb_strlen($q) > 100) {
+        $q = mb_substr($q, 0, 100);
+    }
+
+    // Validate date strings against ISO YYYY-MM-DD; silently drop on mismatch.
+    $isoRe = '/^\d{4}-\d{2}-\d{2}$/';
+    if ($dateFrom !== '' && !preg_match($isoRe, $dateFrom)) {
+        $dateFrom = '';
+    }
+    if ($dateTo !== '' && !preg_match($isoRe, $dateTo)) {
+        $dateTo = '';
+    }
+    // Swap inverted ranges to avoid empty-by-mistake or paired full scans.
+    if ($dateFrom !== '' && $dateTo !== '' && $dateFrom > $dateTo) {
+        [$dateFrom, $dateTo] = [$dateTo, $dateFrom];
+    }
+
+    // Action prefix: only allow word chars + underscore (matches log_action() vocabulary).
+    if ($actionFlt !== '' && !preg_match('/^[A-Z0-9_]{1,64}$/i', $actionFlt)) {
+        $actionFlt = '';
+    }
+
+    $limit  = (int)($data['limit']  ?? 200);
+    $offset = (int)($data['offset'] ?? 0);
+    if ($limit < 1) {
+        $limit = 200;
+    }
+    if ($limit > 2000) {
+        $limit = 2000;
+    }
+    if ($offset < 0) {
+        $offset = 0;
+    }
+
+    // Build WHERE clause.
+    $where  = [];
+    $params = [];
+
+    if ($q !== '') {
+        // Escape LIKE metacharacters (\ % _) so user input cannot widen the match
+        // or force pathological scans. ESCAPE clause uses backslash.
+        $qEsc = addcslashes($q, '\\%_');
+        $like = '%' . $qEsc . '%';
+        $where[] = "(a.action LIKE ? ESCAPE '\\\\'"
+                 . " OR a.details LIKE ? ESCAPE '\\\\'"
+                 . " OR u.username LIKE ? ESCAPE '\\\\')";
+        $params[] = $like;
+        $params[] = $like;
+        $params[] = $like;
+    }
+    if ($userIdFlt !== null && $userIdFlt > 0) {
+        $where[] = 'a.user_id = ?';
+        $params[] = $userIdFlt;
+    }
+    if ($actionFlt !== '') {
+        $where[] = 'a.action LIKE ?';
+        $params[] = $actionFlt . '%';
+    }
+    if ($dateFrom !== '') {
+        $where[] = 'a.created_at >= ?';
+        $params[] = $dateFrom . ' 00:00:00';
+    }
+    if ($dateTo !== '') {
+        $where[] = 'a.created_at <= ?';
+        $params[] = $dateTo . ' 23:59:59';
+    }
+    $whereSql = $where ? (' WHERE ' . implode(' AND ', $where)) : '';
+
+    // Total count for pagination.
+    $countSql = "SELECT COUNT(*) FROM audit_log a LEFT JOIN users u ON a.user_id = u.id" . $whereSql;
+    $countStmt = $pdo->prepare($countSql);
+    $countStmt->execute($params);
+    $total = (int)$countStmt->fetchColumn();
+
+    // Page query — LEFT JOIN so deleted users don't drop rows.
+    $sql = "SELECT a.id, a.user_id, a.action, a.details, a.created_at, u.username
+            FROM audit_log a
+            LEFT JOIN users u ON a.user_id = u.id"
+         . $whereSql
+         . " ORDER BY a.created_at DESC, a.id DESC LIMIT ? OFFSET ?";
+
+    // Native prepares require typed binding for LIMIT/OFFSET (EMULATE_PREPARES=false).
     $stmt = $pdo->prepare($sql);
-    $stmt->execute([$limit, $offset]);
-    return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
+    $bindIdx = 1;
+    foreach ($params as $v) {
+        $stmt->bindValue($bindIdx++, $v);
+    }
+    $stmt->bindValue($bindIdx++, $limit, PDO::PARAM_INT);
+    $stmt->bindValue($bindIdx, $offset, PDO::PARAM_INT);
+    $stmt->execute();
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    return [
+        'status' => 'success',
+        'data'   => $rows,
+        'meta'   => [
+            'total'   => $total,
+            'limit'   => $limit,
+            'offset'  => $offset,
+            'filters' => [
+                'q'         => $q,
+                'user_id'   => $userIdFlt,
+                'action'    => $actionFlt,
+                'date_from' => $dateFrom,
+                'date_to'   => $dateTo,
+            ],
+        ],
+    ];
 }

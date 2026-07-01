@@ -28,7 +28,7 @@
             violationsState: { allData: [], currentPage: 1, rowsPerPage: 10, sortBy: 'violation_date', sortDir: 'desc', filterText: '', visibleColumns: null },
             documentsState: { allData: [], currentPage: 1, rowsPerPage: 10, sortBy: 'title', sortDir: 'asc', filterText: '' },
             stickersState: { allData: [], currentPage: 1, rowsPerPage: 10, sortBy: 'sticker_number', sortDir: 'desc', filterText: '', visibleColumns: null },
-            auditLogState: { allData: [], currentPage: 1, rowsPerPage: 50, sortBy: 'created_at', sortDir: 'desc', filterText: '' },
+            // auditLogState removed — owned by audit_trail.js (App.auditTrailState)
             productsServicesState: { allData: [], loaded: false },
             discountRulesState: { allData: [], loaded: false },
             bookingState: { 
@@ -66,12 +66,14 @@
                 // -- Online / offline resilience ------------------------------
                 window.addEventListener('online', () => {
                     this.setOfflineBadge(false);
+                    this._replayOfflineQueue();
                 });
                 window.addEventListener('offline', () => {
                     this.setOfflineBadge(true);
                 });
                 // Reflect current state immediately on load
                 if (!navigator.onLine) this.setOfflineBadge(true);
+                this._registerServiceWorker();
                 window.addEventListener('resize', () => {
                     if (window.innerWidth < 992) {
                         document.body.classList.add('sidebar-collapsed');
@@ -170,6 +172,17 @@
             hideLoader() { document.querySelector('.page-loader').classList.add('d-none'); },
 
             async api(action, payload = {}, method = 'POST', showLoader = true, _retryCount = 0) {
+                // PWA offline queue: enqueue mutating requests when offline and resolve fast.
+                const isMutating = method && method.toUpperCase() !== 'GET';
+                if (isMutating && typeof navigator !== 'undefined' && navigator.onLine === false
+                        && !(payload instanceof FormData)
+                        && action !== 'login' && action !== 'logout' && action !== 'verify_otp') {
+                    try {
+                        await this._enqueueOffline({ action, payload, method });
+                        App.notify && App.notify.warning && App.notify.warning('Offline — change queued and will sync when reconnected.');
+                        return { status: 'success', queued: true, message: 'Queued offline.' };
+                    } catch (e) { /* fall through to normal request */ }
+                }
                 if(showLoader) this.showLoader();
                 try {
                     const headers = {};
@@ -286,6 +299,9 @@
                         'transaction_history',
                         'financial_reports',
                         'module_management', 'backup_export', 'portal_editor',
+                        'tenant_health', 'approval_inbox', 'impersonate_homeowner',
+                        'bank_reconciliation', 'bank_reconciliation_edit',
+                        'workflow_engine', 'workflow_engine_edit',
                         'construction_permits', 'construction_permits_edit', 'construction_permits_delete', 'construction_approve',
                         'audit_center',
                         'gate_log', 'gate_pass_edit', 'dhsud_reports', 'dhsud_reports_edit', 'facilities', 'facility_calendar'
@@ -326,6 +342,9 @@
                         'transaction_history',
                         'financial_reports',
                         'dues_matrix',
+                        'tenant_health', 'approval_inbox', 'impersonate_homeowner',
+                        'bank_reconciliation', 'bank_reconciliation_edit',
+                        'workflow_engine', 'workflow_engine_edit',
                         'construction_permits', 'construction_permits_edit', 'construction_permits_delete', 'construction_approve',
                         'audit_center',
                         'gate_log', 'gate_pass_edit', 'dhsud_reports', 'dhsud_reports_edit', 'facilities', 'facility_calendar'
@@ -630,153 +649,10 @@
                 if (typeof this._portalUsersCleanup === 'function') { this._portalUsersCleanup(); this._portalUsersCleanup = null; }
 
                 // ── Plan-based route gating ────────────────────────────────
-                const _professionalOnlyRoutes = [
-                    'guard_accounts', 'concerns', 'expenses',
-                    'violations', 'stickers', 'letter_templates',
-                    'delinquency_history', 'audit_log',
-                    'gate_passes', 'financial_reports',
-                    'portal_users', 'portal_editor', 'fines',
-                    'collection-tracking',
-                ];
-                const _enterpriseOnlyRoutes = [
-                    'chart_of_accounts', 'journal_entries', 'fund_transfers',
-                    'transaction_history', 'budget_variance',
-                    'reconciliation', 'audit_reports', 'budget',
-                    'construction_permits', 'refunds', 'bonds',
-                    'inventory', 'rentals', 'bookings', 'maintenance',
-                    'property_transfer', 'facilities', 'dhsud_reports',
-                    'audit_center',
-                ];
-                const _currentPlan = this.settings?.saas_plan || 'professional';
-                const _planOrder = { standard: 0, professional: 1, enterprise: 2, trial: 2 };
-                const _currentPlanLevel = _planOrder[_currentPlan] ?? 1;
-
-                if (_currentPlanLevel < 1 && [..._professionalOnlyRoutes, ..._enterpriseOnlyRoutes].includes(path)) {
-                    const requiredPlan = _professionalOnlyRoutes.includes(path) ? 'Professional' : 'Enterprise';
-                    const planColor = requiredPlan === 'Enterprise' ? 'dark' : 'primary';
-                    const moduleDescriptions = {
-                        guard_accounts: { icon: 'shield-check', desc: 'Manage guard accounts, schedules, and gate logs for your subdivision security team.' },
-                        concerns: { icon: 'chat-square-text', desc: 'Track homeowner concerns, assign staff, and manage resolution workflows.' },
-                        expenses: { icon: 'cash-stack', desc: 'Record and categorize HOA expenses with receipt tracking and approval workflows.' },
-                        violations: { icon: 'exclamation-triangle', desc: 'Issue, track, and resolve homeowner violations with automated notices.' },
-                        stickers: { icon: 'tag', desc: 'Manage vehicle sticker registration and tracking for your subdivision.' },
-                        letter_templates: { icon: 'envelope-paper', desc: 'Create reusable letter templates and send official notices via email.' },
-                        delinquency_history: { icon: 'clock-history', desc: 'View historical delinquency snapshots and track payment trends over time.' },
-                        audit_log: { icon: 'journal-text', desc: 'Full audit trail of all system actions for accountability and compliance.' },
-                        gate_passes: { icon: 'qr-code', desc: 'Issue QR-coded gate passes for visitors, contractors, and deliveries.' },
-                        financial_reports: { icon: 'graph-up', desc: 'Generate aging reports, daily expense summaries, and delinquency analytics.' },
-                        portal_users: { icon: 'people', desc: 'Manage homeowner portal accounts and access to the self-service portal.' },
-                        portal_editor: { icon: 'palette', desc: 'Customize the homeowner portal appearance, branding, and content.' },
-                        fines: { icon: 'receipt', desc: 'Create and manage fine schedules linked to violations and due balances.' },
-                        'collection-tracking': { icon: 'telephone-forward', desc: 'Log collection follow-up calls, visits, and track debtor communication history.' },
-                        chart_of_accounts: { icon: 'diagram-3', desc: 'Full double-entry chart of accounts for professional HOA bookkeeping.' },
-                        journal_entries: { icon: 'journal-plus', desc: 'Record, post, and reverse journal entries with multi-line detail.' },
-                        fund_transfers: { icon: 'arrow-left-right', desc: 'Transfer funds between accounts with full audit trail.' },
-                        transaction_history: { icon: 'list-columns-reverse', desc: 'Browse ledger transactions with drill-down to source documents.' },
-                        budget_variance: { icon: 'bar-chart-line', desc: 'Compare actual spending against budgeted amounts by category.' },
-                        reconciliation: { icon: 'check2-square', desc: 'Reconcile bank statements against recorded transactions.' },
-                        audit_reports: { icon: 'file-earmark-bar-graph', desc: 'Generate comprehensive financial audit reports for board review.' },
-                        budget: { icon: 'piggy-bank', desc: 'Create and manage annual budgets with line-item detail.' },
-                        construction_permits: { icon: 'building-gear', desc: 'End-to-end construction permit management with worker passes and bond tracking.' },
-                        refunds: { icon: 'arrow-counterclockwise', desc: 'Process and track homeowner refunds with approval workflows.' },
-                        bonds: { icon: 'safe2', desc: 'Manage construction bonds, deposits, and automated refund processing.' },
-                        inventory: { icon: 'box-seam', desc: 'Track HOA equipment, supplies, and rental items.' },
-                        rentals: { icon: 'key', desc: 'Manage equipment rentals with checkout/return tracking.' },
-                        bookings: { icon: 'calendar-check', desc: 'Facility reservation system with conflict detection and approvals.' },
-                        maintenance: { icon: 'tools', desc: 'Maintenance request tracking with SLA monitoring and technician assignment.' },
-                        property_transfer: { icon: 'arrow-repeat', desc: 'Process property ownership transfers with document requirements.' },
-                        facilities: { icon: 'building', desc: 'Manage subdivision facilities, availability, and booking rules.' },
-                        dhsud_reports: { icon: 'file-earmark-ruled', desc: 'Generate DHSUD-compliant financial reports for government submission.' },
-                        audit_center: { icon: 'shield-lock', desc: 'Comprehensive audit dashboard with collections, expenses, and reconciliation analysis.' },
-                    };
-                    const mod = moduleDescriptions[path] || { icon: 'lock', desc: '' };
-                    const label = path.replace(/_/g, ' ').replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-                    mainContent.innerHTML = `
-                    <div class="container-fluid py-5">
-                        <div class="row justify-content-center">
-                            <div class="col-md-8 col-lg-6 text-center">
-                                <div class="card border-0 shadow-sm">
-                                    <div class="card-body py-5 px-4">
-                                        <div class="mb-3"><i class="bi bi-${mod.icon} text-${planColor}" style="font-size:3rem;opacity:0.8"></i></div>
-                                        <h4 class="fw-bold mb-2">${this.sanitizeHTML(label)}</h4>
-                                        <p class="text-muted mb-2">${mod.desc}</p>
-                                        <p class="mb-4">
-                                            <span class="badge bg-${planColor} bg-opacity-10 text-${planColor} border border-${planColor}" style="font-size:0.85rem">
-                                                <i class="bi bi-gem me-1"></i>${requiredPlan} Plan
-                                            </span>
-                                        </p>
-                                        <div class="d-flex justify-content-center gap-3 flex-wrap">
-                                            <a href="${this.sanitizeHTML(this.settings?.saas_portal_url || 'https://hoaph.site')}/#billing" target="_blank" rel="noopener" class="btn btn-${planColor}">
-                                                <i class="bi bi-arrow-up-circle me-1"></i>Upgrade Now
-                                            </a>
-                                            <a href="#/dashboard" class="btn btn-outline-secondary">
-                                                <i class="bi bi-arrow-left me-1"></i>Back to Dashboard
-                                            </a>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>`;
-                    this.updateActiveNav();
-                    this.updateBreadcrumb(path, id);
-                    return;
-                }
-                if (_currentPlanLevel < 2 && _enterpriseOnlyRoutes.includes(path)) {
-                    const moduleDescriptions = {
-                        chart_of_accounts: { icon: 'diagram-3', desc: 'Full double-entry chart of accounts for professional HOA bookkeeping.' },
-                        journal_entries: { icon: 'journal-plus', desc: 'Record, post, and reverse journal entries with multi-line detail.' },
-                        fund_transfers: { icon: 'arrow-left-right', desc: 'Transfer funds between accounts with full audit trail.' },
-                        transaction_history: { icon: 'list-columns-reverse', desc: 'Browse ledger transactions with drill-down to source documents.' },
-                        budget_variance: { icon: 'bar-chart-line', desc: 'Compare actual spending against budgeted amounts by category.' },
-                        reconciliation: { icon: 'check2-square', desc: 'Reconcile bank statements against recorded transactions.' },
-                        audit_reports: { icon: 'file-earmark-bar-graph', desc: 'Generate comprehensive financial audit reports for board review.' },
-                        budget: { icon: 'piggy-bank', desc: 'Create and manage annual budgets with line-item detail.' },
-                        construction_permits: { icon: 'building-gear', desc: 'End-to-end construction permit management with worker passes and bond tracking.' },
-                        refunds: { icon: 'arrow-counterclockwise', desc: 'Process and track homeowner refunds with approval workflows.' },
-                        bonds: { icon: 'safe2', desc: 'Manage construction bonds, deposits, and automated refund processing.' },
-                        inventory: { icon: 'box-seam', desc: 'Track HOA equipment, supplies, and rental items.' },
-                        rentals: { icon: 'key', desc: 'Manage equipment rentals with checkout/return tracking.' },
-                        bookings: { icon: 'calendar-check', desc: 'Facility reservation system with conflict detection and approvals.' },
-                        maintenance: { icon: 'tools', desc: 'Maintenance request tracking with SLA monitoring and technician assignment.' },
-                        property_transfer: { icon: 'arrow-repeat', desc: 'Process property ownership transfers with document requirements.' },
-                        facilities: { icon: 'building', desc: 'Manage subdivision facilities, availability, and booking rules.' },
-                        dhsud_reports: { icon: 'file-earmark-ruled', desc: 'Generate DHSUD-compliant financial reports for government submission.' },
-                        audit_center: { icon: 'shield-lock', desc: 'Comprehensive audit dashboard with collections, expenses, and reconciliation analysis.' },
-                    };
-                    const mod = moduleDescriptions[path] || { icon: 'lock', desc: '' };
-                    const label = path.replace(/_/g, ' ').replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-                    mainContent.innerHTML = `
-                    <div class="container-fluid py-5">
-                        <div class="row justify-content-center">
-                            <div class="col-md-8 col-lg-6 text-center">
-                                <div class="card border-0 shadow-sm">
-                                    <div class="card-body py-5 px-4">
-                                        <div class="mb-3"><i class="bi bi-${mod.icon} text-dark" style="font-size:3rem;opacity:0.8"></i></div>
-                                        <h4 class="fw-bold mb-2">${this.sanitizeHTML(label)}</h4>
-                                        <p class="text-muted mb-2">${mod.desc}</p>
-                                        <p class="mb-4">
-                                            <span class="badge bg-dark bg-opacity-10 text-dark border border-dark" style="font-size:0.85rem">
-                                                <i class="bi bi-gem me-1"></i>Enterprise Plan
-                                            </span>
-                                        </p>
-                                        <div class="d-flex justify-content-center gap-3 flex-wrap">
-                                            <a href="${this.sanitizeHTML(this.settings?.saas_portal_url || 'https://hoaph.site')}/#billing" target="_blank" rel="noopener" class="btn btn-dark">
-                                                <i class="bi bi-arrow-up-circle me-1"></i>Upgrade to Enterprise
-                                            </a>
-                                            <a href="#/dashboard" class="btn btn-outline-secondary">
-                                                <i class="bi bi-arrow-left me-1"></i>Back to Dashboard
-                                            </a>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>`;
-                    this.updateActiveNav();
-                    this.updateBreadcrumb(path, id);
-                    return;
-                }
+                // Removed (2026-05-05): legacy 3-tier (Starter/Professional/Enterprise) gating.
+                // Pricing was revamped to a single 'community' plan in migration 021.
+                // Module visibility is now governed solely by `module_*_enabled` settings
+                // (see the `Module-flag route gating` block below).
 
                 // ── Module-flag route gating ───────────────────────────────
                 if (!this.isModuleEnabled(path)) {
@@ -842,6 +718,13 @@
                     case 'feature_roadmap': await this.renderFeatureRoadmapPage(mainContent); break;
                     case 'construction_permits': await this.renderConstructionPermitsPage(mainContent); break;
                     case 'setup_wizard': await this.renderSetupWizardPage(mainContent); break;
+                    case 'tenant_health': await this.renderTenantHealthPage(mainContent); break;
+                    case 'approval_inbox': await this.renderApprovalInboxPage(mainContent); break;
+                    case 'bulk_dues': await this.renderBulkDuesPage(mainContent); break;
+                    case 'impersonation': await this.renderImpersonationPage(mainContent); break;
+                    case 'bank_reconciliation': await this.renderBankImportsPage(mainContent); break;
+                    case 'dashboard_designer': await this.renderDashboardDesignerPage(mainContent); break;
+                    case 'workflow_builder': await this.renderWorkflowBuilderPage(mainContent); break;
                     default: window.location.hash = '/dashboard';
                 }
                 this.updateActiveNav();
@@ -931,7 +814,8 @@
                         { path: 'invoices', icon: 'receipt', text: 'Invoices' },
                         { path: 'products_services', icon: 'tags', text: 'Products & Services' },
                         { path: 'discount_rules', icon: 'percent', text: 'Discounts' },
-                        { path: 'dues_matrix', icon: 'grid-3x3', text: 'Dues Matrix' }
+                        { path: 'dues_matrix', icon: 'grid-3x3', text: 'Dues Matrix' },
+                        { path: 'bulk_dues', icon: 'calendar2-range', text: 'Bulk Dues' }
                     ],
                     'Accounting': [
                         { path: 'chart_of_accounts', icon: 'journal-bookmark', text: 'Chart of Accounts' },
@@ -965,38 +849,24 @@
                         { path: 'module_management', icon: 'toggles', text: 'Module Management' },
                         { path: 'backup_export', icon: 'cloud-download', text: 'Backup & Export' },
                         { path: 'portal_editor', icon: 'palette', text: 'Portal Editor' },
+                        { path: 'approval_inbox', icon: 'inbox-fill', text: 'Approval Inbox' },
+                        { path: 'tenant_health', icon: 'activity', text: 'Tenant Health' },
+                        { path: 'impersonation', icon: 'person-badge', text: 'Impersonation' },
+                        { path: 'bank_reconciliation', icon: 'bank2', text: 'Bank Reconciliation' },
+                        { path: 'dashboard_designer', icon: 'grid-3x3-gap-fill', text: 'Dashboard Designer' },
+                        { path: 'workflow_builder', icon: 'diagram-3', text: 'Workflow Builder' },
                         { path: 'feature_roadmap', icon: 'map', text: 'Feature Roadmap' }
                     ]
                 };
 
                 let sidebarHtml = '';
                 // Paths that should never be hidden by module toggles
-                const alwaysVisible = ['dashboard','properties','owners','payments','products_services','dues_matrix','settings','users','audit_log','module_management','profile','reports','documents'];
+                const alwaysVisible = ['dashboard','properties','owners','payments','products_services','dues_matrix','settings','users','audit_log','module_management','profile','reports','documents','tenant_health','approval_inbox','bulk_dues','impersonation','bank_reconciliation','dashboard_designer','workflow_builder'];
 
                 // ── Plan-based feature gating ──────────────────────────────────
-                // Modules that require Professional plan (or higher/trial).
-                // Starter plan users see these as locked with an upgrade badge.
-                const professionalOnlyModules = [
-                    'guard_accounts', 'concerns', 'expenses',
-                    'violations', 'stickers', 'letter_templates',
-                    'delinquency_history', 'audit_log',
-                    'gate_passes', 'financial_reports',
-                    'portal_users', 'portal_editor', 'fines',
-                    'collection-tracking',
-                ];
-                // Modules that require Enterprise plan (or trial).
-                const enterpriseOnlyModules = [
-                    'chart_of_accounts', 'journal_entries', 'fund_transfers',
-                    'transaction_history', 'budget_variance',
-                    'reconciliation', 'audit_reports', 'budget',
-                    'construction_permits', 'refunds', 'bonds',
-                    'inventory', 'rentals', 'bookings', 'maintenance',
-                    'property_transfer', 'facilities', 'dhsud_reports',
-                    'audit_center',
-                ];
-                const currentPlan = this.settings?.saas_plan || 'professional';
-                const planOrder = { standard: 0, professional: 1, enterprise: 2, trial: 2 };
-                const currentPlanLevel = planOrder[currentPlan] ?? 1;
+                // Removed (2026-05-05): legacy 3-tier sidebar lock badges (PRO/ENT).
+                // Pricing was revamped to a single 'community' plan in migration 021.
+                // Module visibility is governed solely by `module_*_enabled` settings + role access.
 
                 // Module dependency map — child modules require their parent to be enabled
                 const moduleDependencies = {
@@ -1023,14 +893,6 @@
                         })
                         .map(link => {
                             const badge = link.path === 'communications' ? '<span class="badge bg-danger rounded-pill ms-auto comms-sidebar-badge d-none">0</span>' : '';
-                            const isProLocked = currentPlanLevel < 1 && (professionalOnlyModules.includes(link.path) || enterpriseOnlyModules.includes(link.path));
-                            const isEntLocked = currentPlanLevel < 2 && enterpriseOnlyModules.includes(link.path);
-                            if (isProLocked) {
-                                return `<li class="nav-item"><a class="nav-link d-flex align-items-center plan-locked-link" href="#/${link.path}" data-locked="true" title="Upgrade to Professional plan to unlock" style="color:var(--sidebar-text);opacity:0.4"><i class="bi bi-${link.icon}"></i> ${link.text}<span class="badge bg-warning text-dark ms-auto" style="font-size:0.6rem">PRO</span></a></li>`;
-                            }
-                            if (isEntLocked) {
-                                return `<li class="nav-item"><a class="nav-link d-flex align-items-center plan-locked-link" href="#/${link.path}" data-locked="true" title="Upgrade to Enterprise plan to unlock" style="color:var(--sidebar-text);opacity:0.4"><i class="bi bi-${link.icon}"></i> ${link.text}<span class="badge bg-dark ms-auto" style="font-size:0.6rem">ENT</span></a></li>`;
-                            }
                             return `<li class="nav-item"><a class="nav-link d-flex align-items-center" href="#/${link.path}"><i class="bi bi-${link.icon}"></i> ${link.text}${badge}</a></li>`;
                         })
                         .join('');
@@ -1790,7 +1652,7 @@
                 });
 
                 document.getElementById('btn-send-bulk-reminders')?.addEventListener('click', async () => {
-                    if (!confirm('Send email reminders to all delinquent homeowners?\n\nThis will send SOA emails with payment reminders to accounts that are 4+ months overdue.')) return;
+                    if (!await App.notify.confirm('Send email reminders to all delinquent homeowners?\n\nThis will send SOA emails with payment reminders to accounts that are 4+ months overdue.')) return;
                     const btn = document.getElementById('btn-send-bulk-reminders');
                     // @ts-ignore
                     btn.disabled = true;
@@ -1922,7 +1784,7 @@
             const data = await this.api('get_data', { type: 'owners' }, 'GET');
             if (!data) return;
 
-            let ownersData = data.data;
+            let ownersData = data.data || [];
             if (filterStatus === 'linked') {
                 ownersData = ownersData.filter(o => o.property_count > 0);
             } else if (filterStatus === 'unlinked') {
@@ -1986,7 +1848,7 @@
             try { const _oe = document.getElementById('owners-ai-panel'); if (_oe && window.HOAInsights) _oe.innerHTML = HOAInsights.owners(ownersData) || ''; } catch(e) { console.warn('AI Owners:', e); }
 
             // FIX: Add the event listener for the button here, in the correct scope
-            container.querySelector('.add-btn').addEventListener('click', () => {
+            container.querySelector('.add-btn').addEventListener('click', async () => {
                 const form = document.getElementById('owners-form');
                 if (form) {
                     // @ts-ignore
@@ -2008,7 +1870,7 @@
                     this.showNotification('You do not have permission to delete this item.', 'danger');
                     return;
                 }
-                if (confirm(`Are you sure you want to delete ${type.slice(0,-1)}: ${name}?\n\nThis action cannot be undone.`)) {
+                if (await App.notify.confirm(`Are you sure you want to delete ${type.slice(0,-1)}: ${name}?\n\nThis action cannot be undone.`)) {
                     const result = await this.api(`delete_${type.slice(0,-1)}`, { id }, 'POST');
                     if (result) {
                         this.showNotification(result.message, 'success');
@@ -2097,6 +1959,10 @@
                         { key: 'module_management', label: 'Module Management', icon: 'toggles', actions: ['view'] },
                         { key: 'backup_export', label: 'Backup & Export', icon: 'cloud-download', actions: ['view'] },
                         { key: 'portal_editor', label: 'Portal Editor', icon: 'palette', actions: ['view'] },
+                        { key: 'tenant_health', label: 'Tenant Health', icon: 'activity', actions: ['view'] },
+                        { key: 'approval_inbox', label: 'Approval Inbox', icon: 'inbox-fill', actions: ['view'] },
+                        { key: 'impersonate_homeowner', label: 'Impersonate Homeowner', icon: 'person-badge', actions: ['view'] },
+                        { key: 'bank_reconciliation', label: 'Bank Reconciliation', icon: 'bank2', actions: ['view', 'edit'] },
                     ]},
                 ];
                 this._moduleGroups = moduleGroups;
@@ -2188,6 +2054,95 @@
 
             getUserRoleBadgeColor(role) {
                 return this.getLookupBadgeColor('user_role', role);
+            },
+
+            /**
+             * Show a modal containing a QR code that links to this tenant's
+             * homeowner portal. The portal URL is `<host>/portal/`.
+             *
+             * Uses the qrcode-generator CDN library on demand. Wired to the
+             * `#header-portal-qr-btn` button in the top header.
+             */
+            showPortalQRModal() {
+                const portalUrl = `${window.location.origin}/portal/`;
+                const safeUrl = this.sanitizeHTML(portalUrl);
+                const body = `
+                    <div class="text-center">
+                        <div id="portal-qr-canvas" class="d-flex justify-content-center align-items-center mx-auto mb-3"
+                             style="width:256px;height:256px;background:#fff;border-radius:8px;padding:8px;">
+                            <div class="spinner-border text-primary" role="status"></div>
+                        </div>
+                        <p class="text-muted small mb-2">Scan to open the Homeowner Portal</p>
+                        <div class="input-group input-group-sm mb-0">
+                            <input type="text" class="form-control" id="portal-qr-url" value="${safeUrl}" readonly>
+                            <button class="btn btn-outline-secondary" type="button" id="portal-qr-copy-btn">
+                                <i class="bi bi-clipboard"></i>
+                            </button>
+                        </div>
+                    </div>`;
+                const footer = `
+                    <a href="${safeUrl}" class="btn btn-primary" target="_blank" rel="noopener">
+                        <i class="bi bi-box-arrow-up-right me-1"></i>Open Portal
+                    </a>
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>`;
+                this.renderModal({
+                    id: 'portal-qr-modal',
+                    title: '<i class="bi bi-qr-code me-2"></i>Homeowner Portal',
+                    body,
+                    footer,
+                    size: 'sm'
+                });
+
+                const renderQR = () => {
+                    const host = document.getElementById('portal-qr-canvas');
+                    if (!host) return;
+                    try {
+                        // @ts-ignore — qrcode-generator global
+                        const qr = qrcode(0, 'M');
+                        qr.addData(portalUrl);
+                        qr.make();
+                        host.innerHTML = qr.createImgTag(6, 0);
+                        const img = host.querySelector('img');
+                        if (img) {
+                            img.style.width = '100%';
+                            img.style.height = '100%';
+                            img.style.imageRendering = 'pixelated';
+                        }
+                    } catch (e) {
+                        host.innerHTML = '<div class="text-danger small">Could not render QR code.</div>';
+                        console.warn('QR render failed:', e);
+                    }
+                };
+
+                // Load the QR library on demand
+                if (typeof window.qrcode === 'function') {
+                    renderQR();
+                } else {
+                    const existing = document.getElementById('qrcode-generator-script');
+                    if (existing) {
+                        existing.addEventListener('load', renderQR, { once: true });
+                    } else {
+                        const s = document.createElement('script');
+                        s.id = 'qrcode-generator-script';
+                        s.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js';
+                        s.onload = renderQR;
+                        s.onerror = () => {
+                            const host = document.getElementById('portal-qr-canvas');
+                            if (host) host.innerHTML = '<div class="text-danger small">QR library failed to load.</div>';
+                        };
+                        document.head.appendChild(s);
+                    }
+                }
+
+                // Copy URL helper
+                document.getElementById('portal-qr-copy-btn')?.addEventListener('click', () => {
+                    const input = /** @type {HTMLInputElement|null} */ (document.getElementById('portal-qr-url'));
+                    if (!input) return;
+                    navigator.clipboard?.writeText(input.value).then(
+                        () => this.showNotification('Portal link copied to clipboard.', 'success'),
+                        () => { input.select(); document.execCommand('copy'); }
+                    );
+                });
             },
 
             showUserModal(userData = null) {
@@ -2512,7 +2467,7 @@
                         // @ts-ignore
                         const file = e.target.files[0];
                         if (!file) return;
-                        if (file.size > 2 * 1024 * 1024) { alert('File too large. Maximum 2MB.'); return; }
+                        if (file.size > 2 * 1024 * 1024) { App.notify.warning('File too large. Maximum 2MB.'); return; }
                         if (isEdit && userData.id) {
                             const formData = new FormData();
                             formData.append('avatar', file);
@@ -2554,7 +2509,7 @@
 
                 // Remove avatar
                 document.getElementById('remove-avatar-btn')?.addEventListener('click', async () => {
-                    if (!confirm('Remove profile picture?')) return;
+                    if (!await App.notify.confirm('Remove profile picture?')) return;
                     const result = await this.api('remove_avatar', { user_id: userData.id }, 'POST');
                     if (result) {
                         const preview = document.getElementById('avatar-preview');
@@ -2594,12 +2549,12 @@
 
                 // Password confirmation check
                 if (payload.password && payload.confirm_password && payload.password !== payload.confirm_password) {
-                    alert('Passwords do not match.');
+                    App.notify.warning('Passwords do not match.');
                     return;
                 }
                 // @ts-ignore
                 if (payload.password && payload.password.length < 8) {
-                    alert('Password must be at least 8 characters.');
+                    App.notify.warning('Password must be at least 8 characters.');
                     return;
                 }
                 delete payload.confirm_password;
@@ -2715,7 +2670,7 @@
                 // Wire action buttons
                 document.getElementById('detail-reset-pw-btn')?.addEventListener('click', async () => {
                     const newPw = prompt('Enter new password (min. 8 characters):');
-                    if (!newPw || newPw.length < 8) { alert('Password must be at least 8 characters.'); return; }
+                    if (!newPw || newPw.length < 8) { App.notify.warning('Password must be at least 8 characters.'); return; }
                     const result = await this.api('reset_user_password', { user_id: userId, new_password: newPw }, 'POST');
                     if (result) this.showNotification(result.message, 'success');
                 });
@@ -3451,16 +3406,8 @@
 							}
 						} else if (payload.car_sticker_type) {
 							this.showNotification('Car sticker payment recorded!', 'success');
-							// Only show registration modal if stickers module is available (Professional+)
-							const plan = this.settings?.saas_plan || 'professional';
-							const planLvl = ({ standard: 0, professional: 1, enterprise: 2, trial: 2 })[plan] ?? 1;
-							if (planLvl >= 1) {
-								setTimeout(() => this.showCarStickerRegistrationModal(payload.property_id, payload.car_sticker_type), 500);
-							} else if (result.payment_id) {
-								setTimeout(() => this.showPaymentReceiptModal(result.payment_id, false, true), 600);
-							} else {
-								this.router();
-							}
+							// Single 'community' plan unlocks the stickers module (migration 021).
+							setTimeout(() => this.showCarStickerRegistrationModal(payload.property_id, payload.car_sticker_type), 500);
 						} else if (result.bond_payment_id && result.dues_payment_id) {
 							// Both bond AND dues were paid \u2014 show bond receipt first, then dues
 							setTimeout(() => {
@@ -3472,7 +3419,7 @@
 							const isBond = payload.bond_type ? true : false;
 							setTimeout(() => this.showPaymentReceiptModal(result.payment_id, isBond, true), 600);
 						} else {
-							alert(result.message || 'Payment processed successfully');
+							App.notify.success(result.message || 'Payment processed successfully');
 							this.router();
 						}
 					} else {
@@ -3483,7 +3430,7 @@
 							confirmBtn.disabled = false;
 							confirmBtn.innerHTML = '<i class="bi bi-check-circle-fill me-2"></i>Confirm &amp; Process';
 						}
-						alert(result?.message || 'Payment failed');
+						App.notify.error(result?.message || 'Payment failed');
 					}
 				};
 
@@ -3567,7 +3514,7 @@
 
 				modalEl.addEventListener('hidden.bs.modal', () => {
 					if (showSuccessMessage) {
-						alert('Payment processed successfully');
+						App.notify.success('Payment processed successfully');
 					}
 					this.router();
 				}, { once: true });
@@ -3679,7 +3626,7 @@
 						// @ts-ignore
 						saveBtn.disabled = false;
 						saveBtn.innerHTML = '<i class="bi bi-check-lg me-1"></i>Register Sticker';
-						alert(res?.message || 'Failed to save sticker.');
+						App.notify.error(res?.message || 'Failed to save sticker.');
 					}
 				});
 
@@ -3703,7 +3650,7 @@
 				const { filterMonth, filterYear, filterPaymentType } = this.paymentsState;
 				const data = await this.api('get_data', { type: 'payments', month: filterMonth, year: filterYear, payment_type: filterPaymentType }, 'GET');
 				if (!data) return;
-				this.paymentsState.allData = data.data;
+				this.paymentsState.allData = data.data || [];
 				
 				const reconciliationData = await this.api('get_payment_reconciliation_status', {}, 'GET');
 				const reconciliationMap = reconciliationData?.data || {};
@@ -4188,10 +4135,8 @@
 
 				const ownerName = `${this.sanitizeHTML(p.first_name || '')} ${this.sanitizeHTML(p.last_name || '')}`.trim() || 'N/A';
 				const blockLot = this.formatBlockLot(p.block, p.lot);
-				const isDelinquent = (p.standing_clean || p.standing || '').includes('Delinquent');
-				const isOnTerms = (p.standing_clean || p.standing || '').includes('On Terms');
-				const standingBadge = isOnTerms ? 'bg-info' : (isDelinquent ? 'bg-danger' : (p.total_arrears > 0 ? 'bg-warning' : 'bg-success'));
-				const standingLabel = isOnTerms ? (p.standing || 'On Terms') : (isDelinquent ? 'Delinquent' : (p.total_arrears > 0 ? 'With Balance' : 'Good Standing'));
+				// G2: unified standing pill — auto-derives from string or property row.
+				const standingPillHtml = App.renderStandingPill(p);
 				const statusColor = App.getLookupBadgeColor('property_status', p.status);
 				const unpaidMonths = p.unpaid_arrear_months || 0;
 				const canEdit = this.hasAccess('properties_edit');
@@ -4220,7 +4165,7 @@
 									</div>
 									<div class="col-4 text-center">
 										<div class="text-muted small">Standing</div>
-										<span class="badge ${standingBadge}">${standingLabel}</span>
+										${standingPillHtml}
 										${unpaidMonths > 0 ? `<div class="text-danger small">${unpaidMonths} mo. unpaid</div>` : ''}
 									</div>
 									<div class="col-4 text-center">
@@ -4375,7 +4320,7 @@
 						// @ts-ignore
 						termsPane.querySelectorAll('.prov-edit-term').forEach(btn => btn.addEventListener('click', () => { const t = terms.find(x => String(x.id) === String(btn.dataset.termId)); if (t) this._showPaymentTermModal(propId, t); }));
 						termsPane.querySelectorAll('.prov-del-term').forEach(btn => btn.addEventListener('click', async () => {
-							if (!confirm('Delete this payment term?')) return;
+							if (!await App.notify.confirm('Delete this payment term?')) return;
 							// @ts-ignore
 							const res = await this.api('delete_payment_term', { id: btn.dataset.termId });
 							if (res?.status === 'success') { this.showToast('Payment term deleted', 'success'); this.showPropertyOverviewModal(propId); }
@@ -4990,7 +4935,7 @@
 				});
 				document.getElementById('eov-void-btn')?.addEventListener('click', async () => {
 					const reason = prompt(`Reason for voiding expense:\n"${exp.description}"`);
-					if (reason && confirm('Are you sure you want to void this expense? This cannot be undone.')) {
+					if (reason && await App.notify.confirm('Are you sure you want to void this expense? This cannot be undone.')) {
 						bsModal.hide();
 						const result = await this.api('void_expense', { id: exp.id, reason }, 'POST');
 						if (result) { this.showNotification(result.message || 'Expense voided.', 'success'); this.expensesState.allData = []; this.router(); }
@@ -5177,8 +5122,8 @@
 			},
 			
 			exportPaymentsToExcel(data) {
-				if (typeof XLSX === 'undefined') return alert('Excel library not loaded. Please refresh the page.');
-				if (!data || !data.length) return alert('No payment data to export.');
+				if (typeof XLSX === 'undefined') { App.notify.warning('Excel library not loaded. Please refresh the page.'); return; }
+				if (!data || !data.length) { App.notify.warning('No payment data to export.'); return; }
 
 				const st = this.paymentsState;
 				const monthNames = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -5406,12 +5351,12 @@
 					const physical = parseFloat(document.getElementById('physical-count-input').value);
 					
 					if (checked.length === 0) {
-						alert('Please select at least one payment to reconcile');
+						App.notify.warning('Please select at least one payment to reconcile');
 						return;
 					}
 					
 					if (!physical || isNaN(physical)) {
-						alert('Please enter the physical cash count');
+						App.notify.warning('Please enter the physical cash count');
 						return;
 					}
 					
@@ -5428,7 +5373,7 @@
 						}, 'POST');
 						
 						if (response) {
-							alert('Payments reconciled successfully');
+							App.notify.success('Payments reconciled successfully');
 							// Properly close the Bootstrap modal
 							reconcileModal.hide();
 							// Remove modal from DOM after it closes
@@ -5444,7 +5389,7 @@
 						}
 					} catch (e) {
 						console.error('Reconciliation error:', e);
-						alert('Error: ' + e.message);
+						App.notify.error('Error: ' + e.message);
 					}
 				});
 			},
@@ -6110,7 +6055,7 @@ _attachExpenseRowEvents(container) {
             const id = btn.dataset.id;
             const desc = btn.dataset.description;
             const reason = prompt(`Reason for voiding expense:\n"${desc}"`);
-            if (reason && confirm('Are you sure you want to void this expense? This cannot be undone.')) {
+            if (reason && await App.notify.confirm('Are you sure you want to void this expense? This cannot be undone.')) {
                 const result = await this.api('void_expense', { id, reason }, 'POST');
                 if (result) { this.showNotification(result.message || 'Expense voided.', 'success'); this.expensesState.allData = []; this.router(); }
             }
@@ -6125,7 +6070,7 @@ _attachExpenseRowEvents(container) {
     });
 },
 
-_renderExpenseCharts(trendDates, dailyTrend, sortedCategories, totalExpenses) {
+async _renderExpenseCharts(trendDates, dailyTrend, sortedCategories, totalExpenses) {
     const chartText = this.theme === 'dark' ? '#d1fae5' : '#333';
     const chartGrid = this.theme === 'dark' ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)';
 
@@ -6199,7 +6144,7 @@ _renderExpenseCharts(trendDates, dailyTrend, sortedCategories, totalExpenses) {
                         const overAmount = newActual - budget.budgeted;
                         const confirmMsg = `WARNING: This expense will put "${category}" over budget by ${this.formatCurrency(overAmount)}.\\n\\nBudget: ${this.formatCurrency(budget.budgeted)}\\nCurrent: ${this.formatCurrency(budget.actual)}\\nAfter: ${this.formatCurrency(newActual)}\\n\\nDo you want to proceed anyway?`;
                         
-                        if (!confirm(confirmMsg)) {
+                        if (!await App.notify.confirm(confirmMsg)) {
                             return; // User cancelled
                         }
                     }
@@ -6727,7 +6672,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
         btn.addEventListener('click', async () => {
             const id = btn.dataset.id;
             const item = this.budgetState.allData.find(i => String(i.id) === id);
-            if (!confirm(`Remove "${item?.category}" from the budget?`)) return;
+            if (!await App.notify.confirm(`Remove "${item?.category}" from the budget?`)) return;
             const result = await this.api('delete_budget', { id }, 'POST');
             if (result) {
                 this.showNotification(result.message || 'Deleted.', 'success');
@@ -8286,7 +8231,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         if (s) this.settings = s.settings;
                         this.checkAndGenerateMonthlyArrears();
                     } else {
-                        alert(result.message);
+                        App.notify.success(result.message);
                         this.settings = {};
                         await this.router();
                     }
@@ -8328,7 +8273,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 }
 
                 // Delegate checkbox change to update button state
-                container.addEventListener('change', (e) => {
+                container.addEventListener('change', async (e) => {
                     if (e.target.classList.contains('soa-missing-check')) {
                         const anyChecked = container.querySelectorAll('.soa-missing-check:checked').length > 0;
                         if (genSelectedBtn) genSelectedBtn.disabled = !anyChecked;
@@ -8445,7 +8390,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     return;
                 }
 
-                if (!confirm(`Generate arrears for ${propertyIds.length} selected properties for ${new Date(0, month - 1).toLocaleString('en-US', {month: 'long'})} ${year}?`)) return;
+                if (!await App.notify.confirm(`Generate arrears for ${propertyIds.length} selected properties for ${new Date(0, month - 1).toLocaleString('en-US', {month: 'long'})} ${year}?`)) return;
 
                 const btn = document.getElementById('generate-selected-arrears-btn');
                 // @ts-ignore
@@ -8814,7 +8759,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             const currentActive = btn.dataset.active;
                             const action = Number(currentActive) === 1 ? 'deactivate' : 'activate';
                             
-                            if (!confirm(`Are you sure you want to ${action} this bond type?`)) return;
+                            if (!await App.notify.confirm(`Are you sure you want to ${action} this bond type?`)) return;
 
                             const result = await this.api('toggle_bond_type_status', { id }, 'POST');
                             if (result) {
@@ -8830,7 +8775,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             const id = btn.dataset.id;
                             const bondType = bondTypes.find(bt => String(bt.id) === String(id));
                             
-                            if (!confirm(`Are you sure you want to delete "${bondType.display_name}"?\n\nThis action cannot be undone. If this bond type has been used in payments, deletion will be prevented.`)) return;
+                            if (!await App.notify.confirm(`Are you sure you want to delete "${bondType.display_name}"?\n\nThis action cannot be undone. If this bond type has been used in payments, deletion will be prevented.`)) return;
 
                             const result = await this.api('delete_bond_type', { id }, 'POST');
                             if (result) {
@@ -8910,17 +8855,17 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
                     // Validation with specific error messages
                     if (!code) {
-                        alert('Code is required.');
+                        App.notify.warning('Code is required.');
                         return;
                     }
                     
                     if (!displayName) {
-                        alert('Display name is required.');
+                        App.notify.warning('Display name is required.');
                         return;
                     }
                     
                     if (!totalAmountStr) {
-                        alert('Total amount is required.');
+                        App.notify.warning('Total amount is required.');
                         return;
                     }
 
@@ -8928,12 +8873,12 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     const nonRefundable = nonRefundableStr === '' ? 0 : parseFloat(nonRefundableStr);
 
                     if (isNaN(totalAmount) || totalAmount <= 0) {
-                        alert('Total amount must be a valid number greater than 0.');
+                        App.notify.warning('Total amount must be a valid number greater than 0.');
                         return;
                     }
 
                     if (isNaN(nonRefundable) || nonRefundable < 0 || nonRefundable > totalAmount) {
-                        alert('Non-refundable amount must be a valid number between 0 and the total amount.');
+                        App.notify.warning('Non-refundable amount must be a valid number between 0 and the total amount.');
                         return;
                     }
 
@@ -8972,12 +8917,12 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 // @ts-ignore
                 const importType = (formData.get('import_type') || '').trim();
 
-                if (!importType) return alert('Select an import type.');
-                if (!fileInput?.files?.length) return alert('Please select a CSV or XLSX file to upload.');
+                if (!importType) { App.notify.warning('Select an import type.'); return; }
+                if (!fileInput?.files?.length) { App.notify.warning('Please select a CSV or XLSX file to upload.'); return; }
 
                 const file = fileInput.files[0];
                 if (!/\.(csv|xlsx)$/i.test(file.name)) {
-                    return alert('Invalid file type. Please upload a .csv or .xlsx file.');
+                    { App.notify.warning('Invalid file type. Please upload a .csv or .xlsx file.'); return; }
                 }
 
                 // Normalize field names for the backend (expects import_file + import_type)
@@ -8997,19 +8942,19 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
                 const result = await this.api('import_data', formData, 'POST');
                 if (result) {
-                    alert(result.message || 'Import completed.');
+                    App.notify.success(result.message || 'Import completed.');
                     form.reset();
                 }
             },
 
             async handleDownloadImportTemplate(importType) {
-                if (!importType) return alert('Pick an import type before downloading a template.');
+                if (!importType) { App.notify.warning('Pick an import type before downloading a template.'); return; }
                 const result = await this.api('get_import_template', { import_type: importType }, 'GET');
-                if (!result) return alert('Template could not be generated.');
+                if (!result) { App.notify.warning('Template could not be generated.'); return; }
 
                 // API returns a CSV stream (Response). Handle both Response and potential JSON fallbacks.
                 if (typeof Response !== 'undefined' && result instanceof Response) {
-                    if (!result.ok) return alert('Template could not be generated.');
+                    if (!result.ok) { App.notify.warning('Template could not be generated.'); return; }
                     const blob = await result.blob();
                     const url = URL.createObjectURL(blob);
                     const link = document.createElement('a');
@@ -9023,7 +8968,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 }
 
                 if (!result.template) {
-                    return alert(result?.message || 'Template could not be generated.');
+                    { App.notify.warning(result?.message || 'Template could not be generated.'); return; }
                 }
 
                 const blob = new Blob([result.template], { type: 'text/csv;charset=utf-8;' });
@@ -9096,6 +9041,11 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 // Force re-fetch of settings with authenticated session
                 // (pre-auth fetch only returns safe_keys, missing module_*_enabled)
                 this.settings = null;
+
+                // Always land on dashboard after login — silently replace any stale hash
+                // (e.g. a disabled-module URL left over from the previous session) so the
+                // router never renders "Module Disabled" as the post-login landing page.
+                history.replaceState(null, '', '#/dashboard');
 
                 // Check if password change is required
                 if (Number(result.user.must_change_password) === 1 || result.user.password_expired) {
@@ -9347,7 +9297,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     // @ts-ignore
                     const file = e.target.files[0];
                     if (!file) return;
-                    if (file.size > 2 * 1024 * 1024) { alert('File too large. Maximum 2MB.'); return; }
+                    if (file.size > 2 * 1024 * 1024) { App.notify.warning('File too large. Maximum 2MB.'); return; }
                     const formData = new FormData();
                     formData.append('avatar', file);
                     formData.append('user_id', this.user.id);
@@ -9363,7 +9313,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
                 // Remove avatar
                 document.getElementById('profile-remove-avatar')?.addEventListener('click', async () => {
-                    if (!confirm('Remove your profile picture?')) return;
+                    if (!await App.notify.confirm('Remove your profile picture?')) return;
                     const result = await this.api('remove_avatar', { user_id: this.user.id }, 'POST');
                     if (result) {
                         this.user.avatar = null;
@@ -9543,6 +9493,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 };
                 
                 const applyAdvancedFilters = (data) => {
+                    if (!data || !Array.isArray(data)) return [];
                     let filtered = [...data];
                     
                     // Apply global search
@@ -9999,8 +9950,8 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     renderAdvancedFilters();
                 });
                 
-                clearAllFiltersBtn.addEventListener('click', () => {
-                    if (confirm('Clear all filters and search? This will reset your view.')) {
+                clearAllFiltersBtn.addEventListener('click', async () => {
+                    if (await App.notify.confirm('Clear all filters and search? This will reset your view.')) {
                         state.advancedFilters = [];
                         state.filterText = '';
                         filterTextInput.value = '';
@@ -10148,11 +10099,11 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     
                     if (updates.length === 0) return this.showErrorModal('No changes were specified.');
 
-                    if (confirm(`Are you sure you want to apply these changes to ${ids.length} payment records?`)) {
+                    if (await App.notify.confirm(`Are you sure you want to apply these changes to ${ids.length} payment records?`)) {
                         const result = await this.api('bulk_update_payments', { ids, updates }, 'POST');
                         if (result) {
                             modal.hide();
-                            alert(result.message);
+                            App.notify.success(result.message);
                             this.paymentsState.allData = []; this.router();
                         }
                     }
@@ -10169,10 +10120,10 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     return this.showErrorModal('You do not have permission to perform this action.');
                 }
 
-                if (confirm(`Are you absolutely sure you want to permanently delete ${ids.length} selected items? This action cannot be undone.`)) {
+                if (await App.notify.confirm(`Are you absolutely sure you want to permanently delete ${ids.length} selected items? This action cannot be undone.`)) {
                     const result = await this.api('bulk_delete', { type: type, ids: ids }, 'POST');
                     if (result) {
-                        alert(result.message);
+                        App.notify.success(result.message);
                         this[`${type}State`].allData = []; // Force refresh
                         this.router();
                     }
@@ -10207,11 +10158,11 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     const newLocation = document.getElementById('bulk-inventory-location').value;
                     if (!newStatus && !newLocation) return this.showErrorModal('No changes were specified.');
 
-                    if (confirm(`Are you sure you want to apply these changes to ${ids.length} items?`)) {
+                    if (await App.notify.confirm(`Are you sure you want to apply these changes to ${ids.length} items?`)) {
                         if (newStatus) { await this.api('bulk_update_inventory', { ids, field: 'status', value: newStatus }, 'POST', false); }
                         if (newLocation) { await this.api('bulk_update_inventory', { ids, field: 'location', value: newLocation }, 'POST', false); }
                         modal.hide();
-                        alert('Bulk update successful.');
+                        App.notify.success('Bulk update successful.');
                         this.inventoryState.allData = []; this.router();
                     }
                 };
@@ -10279,18 +10230,18 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 document.getElementById('save-bulk-property-changes').onclick = async () => {
                     // @ts-ignore
                     const newStatus = document.getElementById('bulk-property-status').value;
-                    if (!newStatus) { alert('Please select a status to apply.'); return; }
+                    if (!newStatus) { App.notify.warning('Please select a status to apply.'); return; }
                     const payload = {
                         ids: ids,
                         field: 'status',
                         value: newStatus
                     };
 
-                    if (confirm(`Are you sure you want to change the status of ${ids.length} properties to "${newStatus}"?`)) {
+                    if (await App.notify.confirm(`Are you sure you want to change the status of ${ids.length} properties to "${newStatus}"?`)) {
                         const result = await this.api('bulk_update_properties', payload, 'POST');
                         if (result) {
                             modal.hide();
-                            alert(result.message);
+                            App.notify.success(result.message);
                             this.propertiesState.allData = []; // Force refresh
                             this.router();
                         }
@@ -10309,7 +10260,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 const data = await this.api('get_data', { type: 'owners' }, 'GET');
                 if (!data) return;
                 
-                let ownersData = data.data;
+                let ownersData = data.data || [];
                 if (filterStatus === 'linked') {
                     ownersData = ownersData.filter(o => o.property_count > 0);
                 } else if (filterStatus === 'unlinked') {
@@ -10406,7 +10357,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 ]);
                 if (!data) return;
 
-                let tenantsData = data.data;
+                let tenantsData = data.data || [];
                 if (filterStatus !== 'all') {
                     tenantsData = tenantsData.filter(t => t.status === filterStatus);
                 }
@@ -10608,7 +10559,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 const limitCurrent = propLimit.current || 0;
                 const limitRemaining = propLimit.remaining ?? -1;
 
-                this.propertiesState.allData = data.data.map(p => { 
+                this.propertiesState.allData = (data.data ?? []).map(p => { 
                     p.owner_name = `${p.first_name || ''} ${p.last_name || ''}`.trim() || 'N/A'; 
                     p.block_lot = this.formatBlockLot(p.block, p.lot);
                     const standingLabel = p.standing || 'N/A';
@@ -11474,9 +11425,9 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             },
 
             exportPropertiesToExcel() {
-                if (typeof XLSX === 'undefined') return alert('Excel library not loaded. Please refresh the page.');
+                if (typeof XLSX === 'undefined') { App.notify.warning('Excel library not loaded. Please refresh the page.'); return; }
                 const data = (this.propertiesState.allData || []).filter(d => !d._isGroupHeader);
-                if (!data.length) return alert('No properties to export.');
+                if (!data.length) { App.notify.warning('No properties to export.'); return; }
 
                 // Build active filters description
                 const activeFilters = [];
@@ -12212,9 +12163,9 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 e.preventDefault();
                 const form = e.target; 
                 const payload = Object.fromEntries(new FormData(form)); 
-                if (payload.new_password !== payload.confirm_password) { alert('Passwords do not match.'); return; }
+                if (payload.new_password !== payload.confirm_password) { App.notify.warning('Passwords do not match.'); return; }
                 // @ts-ignore
-                if (payload.new_password.length < 8) { alert('Password must be at least 8 characters.'); return; }
+                if (payload.new_password.length < 8) { App.notify.warning('Password must be at least 8 characters.'); return; }
                 const result = await this.api('change_password', payload, 'POST');
                 if (result) { 
                     this.user.password_changed_at = new Date().toISOString();
@@ -12442,14 +12393,14 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 }));
                                 this.enqueueEmails(items, 'Announcement Email', () => this.router());
                             } else {
-                                alert('Announcement saved, but no recipients found for email broadcast.');
+                                App.notify.warning('Announcement saved, but no recipients found for email broadcast.');
                                 this.hideModalAndRefresh(null, null, 'announcements');
                             }
                         }, { once: true });
                         announcementsModal.hide();
                     } else {
                         announcementsModalEl.addEventListener('hidden.bs.modal', () => {
-                             alert(result.message);
+                             App.notify.success(result.message);
                              this.hideModalAndRefresh(null, null, 'announcements');
                         }, { once: true });
                         announcementsModal.hide();
@@ -13082,7 +13033,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 document.getElementById('lt-delete-btn').addEventListener('click', async () => {
                     const id = document.getElementById('lt-delete-btn').dataset.id;
                     if (!id) return;
-                    if (!confirm('Delete this template?')) return;
+                    if (!await App.notify.confirm('Delete this template?')) return;
                     try {
                         await this.api('delete_letter_template', { id });
                         this.showToast('Template deleted.', 'success');
@@ -13315,7 +13266,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 });
                 listEl.querySelectorAll('.delete-event-btn').forEach(btn => {
                     btn.addEventListener('click', async () => {
-                        if (!confirm('Delete this event?')) return;
+                        if (!await App.notify.confirm('Delete this event?')) return;
                         const res = await this.api('delete_event', { id: btn.dataset.id }, 'POST');
                         if (res) { this.eventsState.allData = this.eventsState.allData.filter(e => String(e.id) !== String(btn.dataset.id)); this.renderEventsList(container); }
                     });
@@ -13728,11 +13679,8 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         </div>
                     </div>`;
 
-                const standingBadge = (s) => {
-                    const m = { delinquent: 'danger', good_standing: 'success', on_terms: 'warning', na: 'secondary' };
-                    const l = { delinquent: 'Delinquent', good_standing: 'Good Standing', on_terms: 'On Terms', na: 'N/A' };
-                    return `<span class="badge bg-${m[s]||'secondary'}">${l[s]||s}</span>`;
-                };
+                // G2: unified standing pill (replaces local enum map).
+                const standingBadge = (s) => App.renderStandingPill(s);
 
                 let currentData = [];
 
@@ -13950,11 +13898,8 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             async _showPropertyStandingHistory(propertyId, label) {
                 const res = await this.api('get_property_standing_history', { property_id: propertyId }, 'GET');
                 const history = res?.data || [];
-                const standingBadge = (s) => {
-                    const m = { delinquent: 'danger', good_standing: 'success', on_terms: 'warning', na: 'secondary' };
-                    const l = { delinquent: 'Delinquent', good_standing: 'Good Standing', on_terms: 'On Terms', na: 'N/A' };
-                    return `<span class="badge bg-${m[s]||'secondary'}">${l[s]||s}</span>`;
-                };
+                // G2: unified standing pill (replaces local enum map; previously had on_terms→warning bug).
+                const standingBadge = (s) => App.renderStandingPill(s);
 
                 this.renderModal({
                     id: 'dh-history-modal',
@@ -14171,7 +14116,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             // @ts-ignore
                             const action = btn.dataset.action;
                             const label = action === 'Verified' ? 'verify' : 'reject';
-                            if (!confirm(`Are you sure you want to ${label} this payment proof?`)) return;
+                            if (!await App.notify.confirm(`Are you sure you want to ${label} this payment proof?`)) return;
                             // @ts-ignore
                             btn.disabled = true;
                             btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
@@ -14223,7 +14168,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             e.stopPropagation();
                             // @ts-ignore
                             const proofId = btn.dataset.id;
-                            if (!confirm('Are you sure you want to permanently delete this payment proof? This cannot be undone.')) return;
+                            if (!await App.notify.confirm('Are you sure you want to permanently delete this payment proof? This cannot be undone.')) return;
                             // @ts-ignore
                             btn.disabled = true;
                             btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
@@ -14297,7 +14242,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             <button type="button" class="btn btn-primary" id="proof-save-btn"><i class="bi bi-check-lg"></i> Save Review</button>`;
 
                         document.getElementById('proof-modal-delete-btn')?.addEventListener('click', async () => {
-                            if (!confirm('Permanently delete this payment proof?')) return;
+                            if (!await App.notify.confirm('Permanently delete this payment proof?')) return;
                             const btn = document.getElementById('proof-modal-delete-btn');
                             // @ts-ignore
                             btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Deleting...';
@@ -14307,8 +14252,8 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     bootstrap.Modal.getInstance(document.getElementById('proofReviewModal')).hide();
                                     this.showNotification(res.message, 'success');
                                     await loadProofs();
-                                } else { alert(res?.message || 'Delete failed.'); }
-                            } catch(e) { alert('Error: ' + (e.message||e)); }
+                                } else { App.notify.error(res?.message || 'Delete failed.'); }
+                            } catch(e) { App.notify.error('Error: ' + (e.message||e)); }
                             // @ts-ignore
                             btn.disabled = false; btn.innerHTML = '<i class="bi bi-trash"></i> Delete';
                         });
@@ -14336,9 +14281,9 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                     renderGrid();
                                     this.showNotification(res.message || 'Proof updated.', 'success');
                                 } else {
-                                    alert(res?.message || 'Update failed.');
+                                    App.notify.error(res?.message || 'Update failed.');
                                 }
-                            } catch(e) { alert('Error: ' + (e.message||e)); }
+                            } catch(e) { App.notify.error('Error: ' + (e.message||e)); }
                             // @ts-ignore
                             btn.disabled = false;
                             btn.innerHTML = '<i class="bi bi-check-lg"></i> Save Review';
@@ -14394,7 +14339,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     newBtn.addEventListener('click', async () => {
                         // @ts-ignore
                         const orNumber = document.getElementById('rp-or-number').value.trim();
-                        if (!orNumber) { alert('Please enter an OR Number.'); return; }
+                        if (!orNumber) { App.notify.warning('Please enter an OR Number.'); return; }
                         // @ts-ignore
                         newBtn.disabled = true;
                         // @ts-ignore
@@ -14429,9 +14374,9 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                                 this.showNotification('Payment recorded successfully!', 'success');
                                 await loadProofs();
                             } else {
-                                alert(res?.message || 'Payment recording failed.');
+                                App.notify.error(res?.message || 'Payment recording failed.');
                             }
-                        } catch(e) { alert('Error: ' + (e.message||e)); }
+                        } catch(e) { App.notify.error('Error: ' + (e.message||e)); }
                         // @ts-ignore
                         newBtn.disabled = false;
                         // @ts-ignore
@@ -14835,7 +14780,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
                     // Delete thread button (superadmin only)
                     panel.querySelector('.delete-thread-btn')?.addEventListener('click', async () => {
-                        if (!confirm(`Delete entire conversation for ${propLabel}? This cannot be undone.`)) return;
+                        if (!await App.notify.confirm(`Delete entire conversation for ${propLabel}? This cannot be undone.`)) return;
                         const btn = panel.querySelector('.delete-thread-btn');
                         // @ts-ignore
                         btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
@@ -15244,26 +15189,8 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 this.setupBookingControls(container);
             },
 
-            async renderAuditLogPage(container) {
-                if (!this.hasAccess('audit_log')) return this.renderAccessDenied(container);
-                if (this.auditLogState.allData.length === 0) { const data = await this.api('get_data', { type: 'audit_log' }, 'GET'); if (!data) return; this.auditLogState.allData = data.data; }
-                const columnConfig = {
-                    created_at: { header: 'Timestamp', tooltip: 'Date and time of the action', defaultVisible: true, formatter: val => new Date(val).toLocaleString() },
-                    username: { header: 'User', tooltip: 'User who performed the action', defaultVisible: true },
-                    action: { header: 'Action', tooltip: 'Type of action performed', defaultVisible: true },
-                    details: { header: 'Details', tooltip: 'Additional details about the action', defaultVisible: true }
-                };
-                // @ts-ignore
-                await this.renderGenericCRUD(container, {
-                    type: 'audit_log', state: this.auditLogState, title: 'Audit Trail', columnConfig, addButton: false,
-                    // @ts-ignore
-                    summaryRenderer: (data) => { try { return HOAInsights?.auditLog(data) || ''; } catch(e) { return ''; } },
-                    exportConfig: { filename: 'audit_log_export.csv', columns: [
-                        { key: 'created_at', header: 'Timestamp' }, { key: 'username', header: 'User' },
-                        { key: 'action', header: 'Action' }, { key: 'details', header: 'Details' }
-                    ]}
-                });
-            },
+            // renderAuditLogPage removed — overridden by audit_trail.js (App.renderAuditTrailPage).
+            // The router case 'audit_log' (~line 833) now invokes the ES module's implementation.
 
             // -------------------------------------------------------------------
             // WEEKLY REPORTS PAGE
@@ -15552,7 +15479,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 e.preventDefault();
                 // @ts-ignore
                 const reportType = document.getElementById('report-type').value;
-                if (!reportType) { alert('Please select a report type.'); return; }
+                if (!reportType) { App.notify.warning('Please select a report type.'); return; }
 
                 const payload = { report_type: reportType };
                 if (reportType === 'collections' || reportType === 'expenses') {
@@ -16258,9 +16185,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
 				// Transaction type buttons \u2014 Step 2 with collapsible wrapper
 				let txBtns = '';
-				// Plan-level gating for POS transaction types
-				const _posPlan = this.settings?.saas_plan || 'professional';
-				const _posPlanLevel = ({ standard: 0, professional: 1, enterprise: 2, trial: 2 })[_posPlan] ?? 1;
+				// Plan-level POS gating removed (single 'community' plan unlocks all transaction types).
 
 				if (is_new_owner_scenario) {
 					txBtns += `<button type="button" class="btn btn-outline-primary btn-sm w-100 text-start mb-1 pos-tx-btn" data-type="new_owner">
@@ -16272,7 +16197,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 						<i class="bi bi-calendar-check me-2"></i><strong>Association Dues</strong> <span class="badge ms-1" style="background:var(--brand-primary);color:var(--brand-on-primary);font-size:0.6rem">OR</span><br><small class="text-muted">Settle balance or pay in advance</small>
 					</button>`;
 				}
-				if (!bond_status.has_exterior && _posPlanLevel >= 2) {
+				if (!bond_status.has_exterior) {
 					txBtns += `<button type="button" class="btn btn-outline-secondary btn-sm w-100 text-start mb-1 pos-tx-btn" data-type="bond">
 						<i class="bi bi-shield-check me-2"></i><strong>Construction Bond</strong> <span class="badge ms-1" style="background:var(--bg-subtle);color:var(--text-primary);border:1px solid var(--border-default);font-size:0.6rem">AR</span><br><small class="text-muted">Interior or exterior bond</small>
 					</button>`;
@@ -16835,10 +16760,10 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             // Utility: Load state data from API
             async loadStateData(stateName, apiType) {
                 const state = this[`${stateName}State`];
-                if (state && state.allData.length === 0) {
+                if (state && (state.allData || []).length === 0) {
                     const data = await this.api('get_data', { type: apiType }, 'GET');
                     if (!data) return false;
-                    state.allData = data.data;
+                    state.allData = data.data || [];
                 }
                 return true;
             },
@@ -17015,7 +16940,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         const btn = e.target;
                         // @ts-ignore
                         const propId = btn.dataset.id;
-                        if (!confirm('Send a payment reminder email to this property owner?\n\nThis will send an SOA with a payment reminder to the owner\'s email address.')) return;
+                        if (!await App.notify.confirm('Send a payment reminder email to this property owner?\n\nThis will send an SOA with a payment reminder to the owner\'s email address.')) return;
                         // @ts-ignore
                         btn.disabled = true;
                         // @ts-ignore
@@ -17055,7 +16980,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         const isDelinquent = btn.id === 'send-delinquent-email-btn';
                         const docType = isDelinquent ? 'Delinquency Notice' : 'SOA';
                         const recipientLabel = block && lot ? `Block ${block} Lot ${lot}` : `Property #${id}`;
-                        if (confirm(`Queue this ${docType} email for ${recipientLabel}?\n\nIt will be sent in the background.`)) {
+                        if (await App.notify.confirm(`Queue this ${docType} email for ${recipientLabel}?\n\nIt will be sent in the background.`)) {
                             // Close the modal first
                             const modalId = isDelinquent ? 'delinquent-letter-modal' : 'soa-modal';
                             const modalEl = document.getElementById(modalId);
@@ -17096,7 +17021,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             if (recipientsResponse && recipientsResponse.data && recipientsResponse.data.length > 0) {
                                 this.showBulkDelinquentProgressModal(recipientsResponse.data, message);
                             } else {
-                                alert('No delinquent homeowners with valid email addresses found.');
+                                App.notify.warning('No delinquent homeowners with valid email addresses found.');
                             }
                         }, { once: true });
                         modalInstance.hide();
@@ -17113,7 +17038,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         // @ts-ignore
                         const testEmail = document.getElementById('bulk-soa-test-email')?.value?.trim();
                         if (testMode && !testEmail) {
-                            alert('Test Mode is on \u2014 please enter a test email address before proceeding.');
+                            App.notify.warning('Test Mode is on \u2014 please enter a test email address before proceeding.');
                             return;
                         }
                         const messageModalEl = document.getElementById('bulk-soa-message-modal');
@@ -17122,7 +17047,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                             const recipientsResponse = await App.api('get_recipients_for_bulk_soa', {}, 'GET');
                             if (recipientsResponse && recipientsResponse.data && recipientsResponse.data.length > 0) {
                                 App.showBulkEmailProgressModal(recipientsResponse.data, message, testMode ? testEmail : null);
-                            } else { alert('No recipients with valid email addresses found.'); }
+                            } else { App.notify.warning('No recipients with valid email addresses found.'); }
                         }, { once: true });
                         messageModalInstance.hide();
                     }
@@ -17165,7 +17090,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         this.showAddPropertyModal();
                     }
                     // @ts-ignore
-                    if (e.target.classList.contains('return-btn') || e.target.closest('.return-btn')) { const btn = e.target.closest('.return-btn') || e.target; if (confirm('Are you sure you want to mark this item as returned?')) { const rental_id = btn.dataset.rentalId; this.api('return_equipment', { rental_id }, 'POST').then(result => result && this.hideModalAndRefresh(null, result.message, 'rentals')); } }
+                    if (e.target.classList.contains('return-btn') || e.target.closest('.return-btn')) { const btn = e.target.closest('.return-btn') || e.target; if (await App.notify.confirm('Are you sure you want to mark this item as returned?')) { const rental_id = btn.dataset.rentalId; this.api('return_equipment', { rental_id }, 'POST').then(result => result && this.hideModalAndRefresh(null, result.message, 'rentals')); } }
                     
                     // @ts-ignore
                     if (e.target.classList.contains('process-refund-btn')) {
@@ -17195,10 +17120,10 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         const primaryPaymentId = e.target.dataset.primaryPaymentId;
                         const reason = prompt(`Please provide a reason for forfeiting this bond (e.g., "Violation of construction rules").`);
                         if (reason) {
-                            if (confirm('Are you sure you want to FORFEIT this entire remaining bond balance? This action cannot be undone.')) {
+                            if (await App.notify.confirm('Are you sure you want to FORFEIT this entire remaining bond balance? This action cannot be undone.')) {
                                 const result = await this.api('forfeit_bond', { property_id: propertyId, primary_payment_id: primaryPaymentId, reason: reason }, 'POST');
                                 if (result) {
-                                    alert(result.message);
+                                    App.notify.success(result.message);
                                     this.hideModalAndRefresh(null, null, 'refunds');
                                 }
                             }
@@ -17212,10 +17137,10 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         const expenseDesc = e.target.dataset.description;
                         const reason = prompt(`Please provide a reason for voiding the expense:\n"${expenseDesc}"`);
                         if (reason) {
-                            if (confirm('Are you sure you want to void this expense? This action cannot be undone.')) {
+                            if (await App.notify.confirm('Are you sure you want to void this expense? This action cannot be undone.')) {
                                 const result = await this.api('void_expense', { id: expenseId, reason: reason }, 'POST');
                                 if (result) {
-                                    alert(result.message);
+                                    App.notify.success(result.message);
                                     this.expensesState.allData = [];
                                     this.router();
                                 }
@@ -17229,19 +17154,19 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         const refundId = e.target.dataset.refundId;
                         
                         if (!refundId || refundId === 'undefined' || refundId === '') {
-                            alert('Error: Refund ID not found (' + (typeof refundId) + ': ' + refundId + '). Please refresh and try again.');
+                            App.notify.error('Error: Refund ID not found (' + (typeof refundId) + ': ' + refundId + '). Please refresh and try again.');
                             return;
                         }
                         
                         const refundIdNum = parseInt(refundId, 10);
                         if (isNaN(refundIdNum) || refundIdNum <= 0) {
-                            alert('Error: Invalid Refund ID (' + refundIdNum + '). Please refresh and try again.');
+                            App.notify.error('Error: Invalid Refund ID (' + refundIdNum + '). Please refresh and try again.');
                             return;
                         }
                         
                         const form = document.getElementById('edit-refund-form');
                         if (!form) {
-                            alert('Error: Refund form not found.');
+                            App.notify.error('Error: Refund form not found.');
                             return;
                         }
                         
@@ -17479,7 +17404,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         btn.disabled = true;
                         // @ts-ignore
                         btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving...';
-                        this.api('save_settings', payload, 'POST').then(result => {
+                        this.api('save_settings', payload, 'POST').then(async result => {
                             // @ts-ignore
                             btn.disabled = false;
                             // @ts-ignore
@@ -17511,10 +17436,10 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     const recallBtn = e.target.closest('.recall-btn');
                     if (recallBtn) {
                         const announcementId = recallBtn.dataset.id;
-                        if (confirm('Are you sure you want to recall this announcement? This will send a follow-up email stating the announcement has been retracted.')) {
+                        if (await App.notify.confirm('Are you sure you want to recall this announcement? This will send a follow-up email stating the announcement has been retracted.')) {
                             this.api('recall_announcement', { id: announcementId }, 'POST').then(result => {
                                 if(result) {
-                                    alert(result.message);
+                                    App.notify.success(result.message);
                                     this.hideModalAndRefresh(null, null, 'announcements');
                                 }
                             });
@@ -17550,7 +17475,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                         // Validate refund_id exists
                         const refundId = formData.get('refund_id');
                         if (!refundId || refundId === '' || refundId === '0') {
-                            alert('ERROR: refund_id is missing or invalid');
+                            App.notify.error('ERROR: refund_id is missing or invalid');
                             return;
                         }
                         
@@ -17902,7 +17827,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
             hideModalAndRefresh(modalId, message, stateToReset) {
                 if (modalId) { const modalEl = document.getElementById(modalId); if(modalEl) { const modalInstance = bootstrap.Modal.getInstance(modalEl); if (modalInstance) { modalInstance.hide(); } } }
-                if (message) { alert(message); }
+                if (message) { App.notify.info(message); }
                 if (stateToReset && this[`${stateToReset}State`]) { this[`${stateToReset}State`].allData = []; }
                 this.router();
             },
@@ -17911,7 +17836,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 const state = this.paymentsState;
                 const data = state.allData; 
                 if (!data || data.length === 0) {
-                    alert("No data available to export.");
+                    App.notify.warning("No data available to export.");
                     return;
                 }
 
@@ -18555,13 +18480,138 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 if (badge) badge.classList.toggle('d-none', !offline);
             },
 
+            // ── PWA: Service Worker registration ────────────────────────────
+            _registerServiceWorker() {
+                if (!('serviceWorker' in navigator)) return;
+                if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+                    return; // SW requires secure context
+                }
+                navigator.serviceWorker.register('sw.js', { scope: '/' })
+                    .catch(err => console.warn('[pwa] sw register failed:', err));
+            },
+
+            // ── PWA: IndexedDB-backed offline write queue ───────────────────
+            _openOfflineDb() {
+                if (this._offlineDbPromise) return this._offlineDbPromise;
+                this._offlineDbPromise = new Promise((resolve, reject) => {
+                    if (typeof indexedDB === 'undefined') { reject(new Error('no-idb')); return; }
+                    const req = indexedDB.open('hoaph_offline_queue', 1);
+                    req.onupgradeneeded = () => {
+                        const db = req.result;
+                        if (!db.objectStoreNames.contains('pending')) {
+                            db.createObjectStore('pending', { keyPath: 'id', autoIncrement: true });
+                        }
+                    };
+                    req.onsuccess = () => resolve(req.result);
+                    req.onerror   = () => reject(req.error);
+                });
+                return this._offlineDbPromise;
+            },
+
+            async _enqueueOffline(item) {
+                const db = await this._openOfflineDb();
+                return new Promise((resolve, reject) => {
+                    const tx = db.transaction('pending', 'readwrite');
+                    const req = tx.objectStore('pending').add({ ...item, queued_at: Date.now() });
+                    req.onsuccess = () => resolve(req.result);
+                    req.onerror   = () => reject(req.error);
+                });
+            },
+
+            async _drainOfflineQueue() {
+                const db = await this._openOfflineDb();
+                return new Promise((resolve, reject) => {
+                    const tx = db.transaction('pending', 'readonly');
+                    const req = tx.objectStore('pending').getAll();
+                    req.onsuccess = () => resolve(req.result || []);
+                    req.onerror   = () => reject(req.error);
+                });
+            },
+
+            async _removeOfflineItem(id) {
+                const db = await this._openOfflineDb();
+                return new Promise((resolve) => {
+                    const tx = db.transaction('pending', 'readwrite');
+                    tx.objectStore('pending').delete(id);
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror    = () => resolve(false);
+                });
+            },
+
+            async _replayOfflineQueue() {
+                if (this._replayInFlight) return;
+                this._replayInFlight = true;
+                try {
+                    const items = await this._drainOfflineQueue();
+                    if (!items.length) return;
+                    let ok = 0, fail = 0;
+                    for (const item of items) {
+                        try {
+                            const res = await this.api(item.action, item.payload, item.method, false);
+                            if (res && res.status === 'success' && !res.queued) {
+                                await this._removeOfflineItem(item.id);
+                                ok++;
+                            } else { fail++; }
+                        } catch (e) { fail++; }
+                    }
+                    if (App.notify && App.notify.success && ok > 0) {
+                        App.notify.success(`Synced ${ok} offline change${ok === 1 ? '' : 's'}.`);
+                    }
+                    if (fail > 0 && App.notify && App.notify.error) {
+                        App.notify.error(`${fail} offline change${fail === 1 ? '' : 's'} failed to sync — retry available next reconnect.`);
+                    }
+                } catch (e) { /* swallow */ }
+                finally { this._replayInFlight = false; }
+            },
+
 
             startNotificationPolling() {
                 this.loadNotifications(true);
                 if (this.notificationsPollInterval) clearInterval(this.notificationsPollInterval);
+                // Try Server-Sent Events first; gracefully fall back to polling.
+                this._startSseStream();
                 this.notificationsPollInterval = setInterval(() => {
                     this.loadNotifications(true);
-                }, 120000); // 2 min
+                }, this._sseConnected ? 300000 : 120000); // 5 min if SSE up, else 2 min
+            },
+
+            _startSseStream() {
+                if (typeof EventSource === 'undefined') return;
+                // Circuit breaker: once SSE has hard-failed (401/404/etc) on this page load,
+                // do not keep re-opening it on every route change — polling fallback is fine.
+                if (this._sseDisabled) return;
+                if (this._sseSource) { try { this._sseSource.close(); } catch (e) {} }
+                try {
+                    const url = 'php/sse.php' + (this._sseLastId ? '?last_id=' + this._sseLastId : '');
+                    const es = new EventSource(url, { withCredentials: true });
+                    this._sseSource = es;
+                    es.addEventListener('change', (ev) => {
+                        try {
+                            const payload = JSON.parse(ev.data);
+                            this._sseLastId = payload.id || this._sseLastId;
+                            this.loadNotifications(true);
+                        } catch (e) { /* ignore malformed */ }
+                    });
+                    es.addEventListener('cycle', (ev) => {
+                        // Server closed politely after its window; reopen.
+                        try { const p = JSON.parse(ev.data); this._sseLastId = p.last_id || this._sseLastId; } catch(e){}
+                        es.close();
+                        setTimeout(() => this._startSseStream(), 500);
+                    });
+                    es.addEventListener('unsupported', () => {
+                        es.close();
+                        this._sseConnected = false;
+                    });
+                    es.onopen  = () => { this._sseConnected = true;  };
+                    es.onerror = () => {
+                        this._sseConnected = false;
+                        // Permanently disable SSE for this page load — polling continues.
+                        this._sseDisabled = true;
+                        try { es.close(); } catch (e) {}
+                    };
+                } catch (e) {
+                    this._sseConnected = false;
+                }
             },
 
             // =================================================================
@@ -18618,7 +18668,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             // =================================================================
             exportDataToCSV(data, columns, filename) {
                 if (!data || data.length === 0) {
-                    alert('No data to export.');
+                    App.notify.warning('No data to export.');
                     return;
                 }
                 const headers = columns.map(c => c.header);
@@ -18945,16 +18995,16 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     dateClick: (info) => {
                         // @ts-ignore
                         if (new Date(info.dateStr) < new Date().setHours(0,0,0,0)) {
-                            alert("You cannot book a past date.");
+                            App.notify.error("You cannot book a past date.");
                             return;
                         }
                         this.showBookingModal({ dateStr: info.dateStr });
                     },
-                    eventClick: (info) => {
-                        if (confirm(`Delete booking for ${info.event.extendedProps.fullTitle}?`)) {
+                    eventClick: async (info) => {
+                        if (await App.notify.confirm(`Delete booking for ${info.event.extendedProps.fullTitle}?`)) {
                             this.api('delete_booking', { id: info.event.id }, 'POST').then(result => {
                                 if (result) {
-                                    alert(result.message);
+                                    App.notify.success(result.message);
                                     this.bookingState.calendar.refetchEvents();
                                 }
                             });
@@ -19199,10 +19249,10 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     btn.addEventListener('click', async (e) => {
                         // @ts-ignore
                         const bookingId = e.currentTarget.getAttribute('data-id');
-                        if (confirm('Are you sure you want to cancel this booking?')) {
+                        if (await App.notify.confirm('Are you sure you want to cancel this booking?')) {
                             const result = await this.api('cancel_booking', { id: bookingId }, 'POST');
                             if (result && result.status === 'success') {
-                                alert(result.message);
+                                App.notify.success(result.message);
                                 this.loadBookingsList();
                                 if (this.bookingState.calendar) {
                                     this.bookingState.calendar.refetchEvents();
@@ -19234,7 +19284,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 
                 const result = await this.api('get_all_bookings', params, 'GET');
                 if (!result || !result.data || result.data.length === 0) {
-                    alert('No bookings to export');
+                    App.notify.warning('No bookings to export');
                     return;
                 }
                 
@@ -19367,7 +19417,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
         if (payload.amount) payload.amount = payload.amount.replace(/,/g, '');
         const result = await this.api('save_arrear', payload, 'POST');
         if (result) {
-            alert(result.message);
+            App.notify.success(result.message);
             this.router(); // Refresh the page content
         }
     });
@@ -19399,10 +19449,10 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             const action = currentStatus === 'unpaid' ? 'mark_arrear_paid' : 'mark_arrear_unpaid';
             const newStatus = currentStatus === 'unpaid' ? 'paid' : 'unpaid';
 
-            if (confirm(`Are you sure you want to change the status of this arrear to "${newStatus}"?`)) {
+            if (await App.notify.confirm(`Are you sure you want to change the status of this arrear to "${newStatus}"?`)) {
                 const result = await this.api(action, { id: btn.dataset.id }, 'POST');
                 if (result) {
-                    alert(result.message);
+                    App.notify.success(result.message);
                     this.router(); // Refresh
                 }
             }
@@ -19411,10 +19461,10 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
     container.querySelectorAll('.delete-arrear-btn').forEach(btn => {
         btn.addEventListener('click', async () => {
-            if (confirm('Are you sure you want to permanently delete this arrear? This action cannot be undone.')) {
+            if (await App.notify.confirm('Are you sure you want to permanently delete this arrear? This action cannot be undone.')) {
                 const result = await this.api('delete_arrear', { id: btn.dataset.id }, 'POST');
                 if (result) {
-                    alert(result.message);
+                    App.notify.success(result.message);
                     this.router(); // Refresh
                 }
             }
@@ -19589,7 +19639,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     payload.recurring_end_date = form.querySelector('[name="recurring_end_date"]').value;
                     
                     if (!payload.recurring_pattern || !payload.recurring_end_date) {
-                        alert('Please select both a recurring pattern and end date.');
+                        App.notify.warning('Please select both a recurring pattern and end date.');
                         submitBtn.disabled = false;
                         submitBtn.innerHTML = originalBtnText;
                         return;
@@ -19605,7 +19655,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     const message = result.bookings_created 
                         ? `Success! Created ${result.bookings_created} booking(s).${result.conflicts_skipped ? ` Skipped ${result.conflicts_skipped} conflicting dates.` : ''}${result.email_sent ? ' Confirmation email sent.' : ''}` 
                         : result.message;
-                    alert(message);
+                    App.notify.info(message);
                     bootstrap.Modal.getInstance(document.getElementById('booking-modal')).hide();
                     this.bookingState.calendar.refetchEvents();
                     
@@ -19994,7 +20044,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 });
             },
 
-            _collectSoaTplFields(standing) {
+            async _collectSoaTplFields(standing) {
                 const payload = { standing_type: standing };
                 const fields = ['payment_note_line1', 'payment_note_line2', 'reminder_1', 'reminder_2', 'reminder_3', 'reminder_4', 'reminder_5', 'reminder_6'];
                 for (const f of fields) {
@@ -20062,7 +20112,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             async deleteSoaTemplate(standing) {
                 if (standing === 'default') return;
                 const label = standing === 'delinquent' ? 'Delinquent' : 'On Terms';
-                if (!confirm(`Remove the ${label} override? Properties with this standing will use the Default template instead.`)) return;
+                if (!await App.notify.confirm(`Remove the ${label} override? Properties with this standing will use the Default template instead.`)) return;
 
                 try {
                     const result = await this.api('delete_soa_template', { standing_type: standing });
@@ -20112,6 +20162,542 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                     fine_type:          { label: 'Fine Types', group: 'Financial', icon: 'cash', desc: 'Categories of fines', bound: 'Violation fine forms' },
                     report_type:        { label: 'Report Types', group: 'Administration', icon: 'file-earmark-bar-graph', desc: 'Types of generated reports', bound: 'Report generation' },
                 };
+            },
+
+            async renderConcernsPage(container) {
+                if (!this.hasAccess('concerns')) return this.renderAccessDenied(container);
+                const [data, summary] = await Promise.all([
+                    this.api('get_concerns', {}, 'GET'),
+                    this.api('get_concern_summary', {}, 'GET')
+                ]);
+                if (!data) return;
+                const items = data.data || [];
+                const s = summary?.data || {};
+                const open = s.open || 0, inprog = s.in_progress || 0, resolved = s.resolved || 0;
+                container.innerHTML = `
+                    <div class="d-flex justify-content-between align-items-center pt-3 pb-2 mb-3">
+                        <h1 class="h3 mb-0"><i class="bi bi-chat-dots me-2"></i>Concerns &amp; Tickets</h1>
+                        ${this.hasAccess('concerns_edit') ? '<button class="btn btn-primary btn-sm" id="add-concern-btn"><i class="bi bi-plus-circle me-1"></i>New Concern</button>' : ''}
+                    </div>
+                    <div class="d-flex gap-2 mb-3">
+                        <span class="badge bg-danger fs-6">Open: ${open}</span>
+                        <span class="badge bg-warning text-dark fs-6">In Progress: ${inprog}</span>
+                        <span class="badge bg-success fs-6">Resolved: ${resolved}</span>
+                    </div>
+                    <div class="card">
+                        <div class="card-body p-0">
+                            <div class="table-responsive">
+                                <table class="table table-hover mb-0">
+                                    <thead class="table-light"><tr>
+                                        <th>Ticket</th><th>Date</th><th>Property</th><th>Title</th>
+                                        <th>Status</th><th>Priority</th><th>Comments</th><th></th>
+                                    </tr></thead>
+                                    <tbody>
+                                        ${items.length === 0 ? '<tr><td colspan="8" class="text-center text-muted py-4">No concerns on record.</td></tr>' :
+                                        items.map(c => `<tr>
+                                            <td><code>${this.sanitizeHTML(c.ticket_number || '#'+c.id)}</code></td>
+                                            <td>${(c.created_at || '').substring(0,10)}</td>
+                                            <td>${this.sanitizeHTML(c.block ? 'Blk '+c.block+' Lot '+c.lot : '—')}</td>
+                                            <td>${this.sanitizeHTML(c.title || c.subject || '—')}</td>
+                                            <td><span class="badge bg-${c.status==='resolved'||c.status==='closed'?'success':c.status==='in_progress'?'warning text-dark':'danger'}">${this.sanitizeHTML(c.status||'open')}</span></td>
+                                            <td>${this.sanitizeHTML(c.priority||'normal')}</td>
+                                            <td>${c.comment_count||0}</td>
+                                            <td>
+                                                <button class="btn btn-sm btn-outline-info concern-view-btn" data-id="${c.id}" title="View"><i class="bi bi-eye"></i></button>
+                                                ${this.hasAccess('concerns_edit') ? `<button class="btn btn-sm btn-outline-secondary concern-edit-btn ms-1" data-id="${c.id}" data-title="${this.sanitizeHTML(c.title||'')}" data-desc="${this.sanitizeHTML(c.description||'')}" data-status="${c.status||'open'}" data-priority="${c.priority||'normal'}" data-cat="${c.category||'general'}" title="Edit"><i class="bi bi-pencil"></i></button>` : ''}
+                                            </td>
+                                        </tr>`).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="modal-container"></div>`;
+
+                const _openConcernModal = (title, id='', defaults={}) => {
+                    document.getElementById('modal-container').innerHTML = `
+                        <div class="modal fade" id="concern-modal" tabindex="-1"><div class="modal-dialog modal-lg">
+                            <div class="modal-content">
+                                <div class="modal-header"><h5 class="modal-title">${title}</h5>
+                                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                                <form id="concern-form">
+                                    <div class="modal-body">
+                                        <input type="hidden" name="id" value="${id}">
+                                        <div class="mb-3"><label class="form-label">Title</label><input type="text" class="form-control" name="title" required value="${this.sanitizeHTML(defaults.title||'')}"></div>
+                                        <div class="row g-3 mb-3">
+                                            <div class="col-md-4"><label class="form-label">Category</label><select class="form-select" name="category"><option value="general" ${defaults.category==='general'?'selected':''}>General</option><option value="billing" ${defaults.category==='billing'?'selected':''}>Billing</option><option value="maintenance" ${defaults.category==='maintenance'?'selected':''}>Maintenance</option><option value="security" ${defaults.category==='security'?'selected':''}>Security</option><option value="noise" ${defaults.category==='noise'?'selected':''}>Noise</option><option value="other" ${defaults.category==='other'?'selected':''}>Other</option></select></div>
+                                            <div class="col-md-4"><label class="form-label">Priority</label><select class="form-select" name="priority"><option value="low" ${defaults.priority==='low'?'selected':''}>Low</option><option value="normal" ${!defaults.priority||defaults.priority==='normal'?'selected':''}>Normal</option><option value="high" ${defaults.priority==='high'?'selected':''}>High</option><option value="urgent" ${defaults.priority==='urgent'?'selected':''}>Urgent</option></select></div>
+                                            <div class="col-md-4"><label class="form-label">Status</label><select class="form-select" name="status"><option value="open" ${!defaults.status||defaults.status==='open'?'selected':''}>Open</option><option value="in_progress" ${defaults.status==='in_progress'?'selected':''}>In Progress</option><option value="resolved" ${defaults.status==='resolved'?'selected':''}>Resolved</option><option value="closed" ${defaults.status==='closed'?'selected':''}>Closed</option></select></div>
+                                        </div>
+                                        <div class="mb-3"><label class="form-label">Description</label><textarea class="form-control" name="description" rows="4">${this.sanitizeHTML(defaults.description||'')}</textarea></div>
+                                    </div>
+                                    <div class="modal-footer">
+                                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                                        <button type="submit" class="btn btn-primary">Save</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div></div>`;
+                    new bootstrap.Modal(document.getElementById('concern-modal')).show();
+                    document.getElementById('concern-form').addEventListener('submit', async e => {
+                        e.preventDefault();
+                        const payload = Object.fromEntries(new FormData(e.target).entries());
+                        const result = await this.api('save_concern', payload, 'POST');
+                        if (result) { this.hideModalAndRefresh('concern-modal', result.message, null); this.renderConcernsPage(container); }
+                    });
+                };
+
+                document.getElementById('add-concern-btn')?.addEventListener('click', () => _openConcernModal('New Concern'));
+                container.querySelectorAll('.concern-edit-btn').forEach(btn => {
+                    btn.addEventListener('click', () => _openConcernModal('Edit Concern', btn.dataset.id, { title: btn.dataset.title, description: btn.dataset.desc, status: btn.dataset.status, priority: btn.dataset.priority, category: btn.dataset.cat }));
+                });
+                container.querySelectorAll('.concern-view-btn').forEach(btn => {
+                    btn.addEventListener('click', async () => {
+                        const res = await this.api('get_concern_detail', { id: btn.dataset.id }, 'GET');
+                        if (!res) return;
+                        const c = res.concern;
+                        const comments = (res.comments || []).map(cm => `<div class="border-bottom py-2"><small class="text-muted">${cm.created_at} — ${this.sanitizeHTML(cm.user_name||'System')}</small><p class="mb-1">${this.sanitizeHTML(cm.comment)}</p></div>`).join('');
+                        this.renderModal({ id: 'concern-detail-modal', title: this.sanitizeHTML(c.title||c.subject||'Concern'), size: 'lg',
+                            body: `<p class="text-muted small mb-1">Status: <strong>${c.status}</strong> | Priority: <strong>${c.priority||'normal'}</strong> | Category: <strong>${c.category||'general'}</strong></p><hr><p>${this.sanitizeHTML(c.description||'No description.')}</p><h6 class="mt-3">Comments</h6>${comments||'<p class="text-muted small">No comments yet.</p>'}`,
+                            footer: '<button class="btn btn-secondary" data-bs-dismiss="modal">Close</button>'
+                        });
+                    });
+                });
+            },
+
+            async renderGuardAccountsPage(container) {
+                if (!this.hasAccess('guard_accounts')) return this.renderAccessDenied(container);
+                const res = await this.api('get_guard_accounts', {}, 'GET');
+                if (!res) return;
+                const accounts = res.data || [];
+                container.innerHTML = `
+                    <div class="d-flex justify-content-between align-items-center pt-3 pb-2 mb-3">
+                        <h1 class="h3 mb-0"><i class="bi bi-shield-lock me-2"></i>Guard Accounts</h1>
+                        ${this.hasAccess('guard_accounts_edit') ? '<button class="btn btn-primary btn-sm" id="add-guard-btn"><i class="bi bi-plus-circle me-1"></i>Add Guard</button>' : ''}
+                    </div>
+                    <ul class="nav nav-tabs mb-3">
+                        <li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#guard-acct-tab">Accounts</a></li>
+                        <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#guard-vehicle-tab">Vehicle Log</a></li>
+                        <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#guard-visitor-tab">Visitors</a></li>
+                        <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#guard-incident-tab">Incidents</a></li>
+                    </ul>
+                    <div class="tab-content">
+                        <div class="tab-pane fade show active" id="guard-acct-tab">
+                            <div class="card"><div class="card-body p-0">
+                                <table class="table table-hover mb-0">
+                                    <thead class="table-light"><tr>
+                                        <th>Username</th><th>Full Name</th><th>Status</th><th>Last Active</th>
+                                        ${this.hasAccess('guard_accounts_edit') ? '<th>Actions</th>' : ''}
+                                    </tr></thead>
+                                    <tbody>
+                                        ${accounts.length === 0 ? '<tr><td colspan="5" class="text-center text-muted py-4">No guard accounts found.</td></tr>' :
+                                        accounts.map(g => `<tr>
+                                            <td>${this.sanitizeHTML(g.username)}</td>
+                                            <td>${this.sanitizeHTML(g.full_name||g.username)}</td>
+                                            <td><span class="badge bg-${g.is_online?'success':'secondary'}">${g.is_online?'Online':'Offline'}</span></td>
+                                            <td>${g.last_active ? g.last_active.substring(0,16).replace('T',' ') : 'Never'}</td>
+                                            ${this.hasAccess('guard_accounts_edit') ? `<td>
+                                                <button class="btn btn-sm btn-outline-warning reset-guard-btn" data-id="${g.uuid}" title="Reset Password"><i class="bi bi-key"></i></button>
+                                                ${this.hasAccess('guard_accounts_delete') ? `<button class="btn btn-sm btn-outline-danger ms-1 del-guard-btn" data-id="${g.uuid}"><i class="bi bi-trash"></i></button>` : ''}
+                                            </td>` : ''}
+                                        </tr>`).join('')}
+                                    </tbody>
+                                </table>
+                            </div></div>
+                        </div>
+                        <div class="tab-pane fade" id="guard-vehicle-tab"><div id="guard-vehicle-content" class="py-4 text-center text-muted"><i class="bi bi-hourglass-split me-1"></i>Click tab to load…</div></div>
+                        <div class="tab-pane fade" id="guard-visitor-tab"><div id="guard-visitor-content" class="py-4 text-center text-muted"><i class="bi bi-hourglass-split me-1"></i>Click tab to load…</div></div>
+                        <div class="tab-pane fade" id="guard-incident-tab"><div id="guard-incident-content" class="py-4 text-center text-muted"><i class="bi bi-hourglass-split me-1"></i>Click tab to load…</div></div>
+                    </div>
+                    <div id="modal-container"></div>`;
+
+                document.getElementById('add-guard-btn')?.addEventListener('click', () => {
+                    document.getElementById('modal-container').innerHTML = `
+                        <div class="modal fade" id="guard-modal" tabindex="-1"><div class="modal-dialog">
+                            <div class="modal-content">
+                                <div class="modal-header"><h5 class="modal-title">Add Guard Account</h5>
+                                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                                <form id="guard-form">
+                                    <div class="modal-body">
+                                        <div class="mb-3"><label class="form-label">Username</label><input type="text" class="form-control" name="username" required autocomplete="off"></div>
+                                        <div class="mb-3"><label class="form-label">Full Name</label><input type="text" class="form-control" name="full_name" required></div>
+                                        <div class="mb-3"><label class="form-label">Password</label><input type="password" class="form-control" name="password" required minlength="6" autocomplete="new-password"></div>
+                                    </div>
+                                    <div class="modal-footer">
+                                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                                        <button type="submit" class="btn btn-primary">Create Guard</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div></div>`;
+                    new bootstrap.Modal(document.getElementById('guard-modal')).show();
+                    document.getElementById('guard-form').addEventListener('submit', async e => {
+                        e.preventDefault();
+                        const payload = Object.fromEntries(new FormData(e.target).entries());
+                        const result = await this.api('save_guard_account', payload, 'POST');
+                        if (result) { this.hideModalAndRefresh('guard-modal', result.message, null); this.renderGuardAccountsPage(container); }
+                    });
+                });
+
+                container.querySelectorAll('.reset-guard-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const id = btn.dataset.id;
+                        document.getElementById('modal-container').innerHTML = `
+                            <div class="modal fade" id="guard-pw-modal" tabindex="-1"><div class="modal-dialog">
+                                <div class="modal-content">
+                                    <div class="modal-header"><h5 class="modal-title">Reset Guard Password</h5>
+                                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                                    <form id="guard-pw-form">
+                                        <input type="hidden" name="uuid" value="${id}">
+                                        <input type="hidden" name="_reset_only" value="1">
+                                        <div class="modal-body">
+                                            <div class="mb-3"><label class="form-label">New Password</label><input type="password" class="form-control" name="password" required minlength="6" autocomplete="new-password"></div>
+                                        </div>
+                                        <div class="modal-footer">
+                                            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                                            <button type="submit" class="btn btn-warning">Reset</button>
+                                        </div>
+                                    </form>
+                                </div>
+                            </div></div>`;
+                        new bootstrap.Modal(document.getElementById('guard-pw-modal')).show();
+                        document.getElementById('guard-pw-form').addEventListener('submit', async e => {
+                            e.preventDefault();
+                            const payload = Object.fromEntries(new FormData(e.target).entries());
+                            const result = await this.api('save_guard_account', payload, 'POST');
+                            if (result) { this.hideModalAndRefresh('guard-pw-modal', result.message, null); }
+                        });
+                    });
+                });
+
+                container.querySelectorAll('.del-guard-btn').forEach(btn => {
+                    btn.addEventListener('click', async () => {
+                        if (!confirm('Delete this guard account? This cannot be undone.')) return;
+                        const result = await this.api('delete_guard_account', { id: btn.dataset.id }, 'POST');
+                        if (result) { this.showAlert(result.message || 'Guard deleted.', 'success'); this.renderGuardAccountsPage(container); }
+                    });
+                });
+
+                const _loadGateLog = async (logType, contentId) => {
+                    const el = document.getElementById(contentId);
+                    if (!el || el.dataset.loaded) return;
+                    el.dataset.loaded = '1';
+                    el.innerHTML = '<div class="text-center py-3"><div class="spinner-border spinner-border-sm"></div></div>';
+                    const r = await this.api('get_gate_log', { log_type: logType }, 'GET');
+                    if (!r || !r.data || r.data.length === 0) { el.innerHTML = '<p class="text-center text-muted py-3">No records found.</p>'; return; }
+                    const cols = Object.keys(r.data[0]).filter(k => !['id','property_id'].includes(k)).slice(0, 7);
+                    el.innerHTML = `<div class="table-responsive"><table class="table table-sm table-hover mb-0">
+                        <thead class="table-light"><tr>${cols.map(k=>`<th>${k.replace(/_/g,' ')}</th>`).join('')}</tr></thead>
+                        <tbody>${r.data.slice(0,200).map(row=>`<tr>${cols.map(k=>`<td>${this.sanitizeHTML(String(row[k]??''))}</td>`).join('')}</tr>`).join('')}</tbody>
+                    </table></div>`;
+                };
+                document.querySelector('[href="#guard-vehicle-tab"]')?.addEventListener('shown.bs.tab', () => _loadGateLog('vehicles', 'guard-vehicle-content'));
+                document.querySelector('[href="#guard-visitor-tab"]')?.addEventListener('shown.bs.tab', () => _loadGateLog('visitors', 'guard-visitor-content'));
+                document.querySelector('[href="#guard-incident-tab"]')?.addEventListener('shown.bs.tab', () => _loadGateLog('incidents', 'guard-incident-content'));
+            },
+
+            async renderPortalUsersPage(container) {
+                if (!this.hasAccess('portal_users')) return this.renderAccessDenied(container);
+                container.innerHTML = `
+                    <div class="d-flex justify-content-between align-items-center pt-3 pb-2 mb-3">
+                        <h1 class="h3 mb-0"><i class="bi bi-person-badge me-2"></i>Portal Users</h1>
+                    </div>
+                    <div class="card mb-3">
+                        <div class="card-body">
+                            <h5 class="card-title">Homeowner Portal Invitations</h5>
+                            <p class="text-muted mb-3">Send portal access invitation emails to homeowners so they can activate their accounts.</p>
+                            <div class="row g-3 align-items-end">
+                                <div class="col-md-3">
+                                    <label class="form-label">Mode</label>
+                                    <select class="form-select" id="portal-mode-select">
+                                        <option value="test">Test (single address)</option>
+                                        <option value="all">All homeowners with email</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-4" id="portal-test-group">
+                                    <label class="form-label">Test Email Address</label>
+                                    <input type="email" class="form-control" id="portal-test-email" placeholder="test@example.com">
+                                </div>
+                                <div class="col-auto">
+                                    <button class="btn btn-primary" id="portal-fetch-btn"><i class="bi bi-search me-1"></i>Preview Recipients</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="portal-recipients-panel"></div>`;
+
+                document.getElementById('portal-mode-select').addEventListener('change', function() {
+                    document.getElementById('portal-test-group').style.display = this.value === 'test' ? '' : 'none';
+                });
+
+                document.getElementById('portal-fetch-btn').addEventListener('click', async () => {
+                    const mode = document.getElementById('portal-mode-select').value;
+                    const params = { mode };
+                    if (mode === 'test') params.test_email = document.getElementById('portal-test-email').value;
+                    const res = await this.api('get_portal_migration_recipients', params, 'GET');
+                    if (!res) return;
+                    const recipients = res.data || [];
+                    const panel = document.getElementById('portal-recipients-panel');
+                    panel.innerHTML = `
+                        <div class="card">
+                            <div class="card-header d-flex justify-content-between align-items-center">
+                                <span><strong>${recipients.length}</strong> recipient(s) found</span>
+                                <button class="btn btn-sm btn-success" id="portal-send-all-btn"><i class="bi bi-envelope me-1"></i>Send All Invitations</button>
+                            </div>
+                            <div class="card-body p-0">
+                                <table class="table table-sm mb-0">
+                                    <thead class="table-light"><tr><th>Email</th><th>Name</th><th>Status</th><th>Action</th></tr></thead>
+                                    <tbody>${recipients.map((r, i) => `<tr id="portal-row-${i}">
+                                        <td>${this.sanitizeHTML(r.email)}</td>
+                                        <td>${this.sanitizeHTML(r.display_name)}</td>
+                                        <td id="portal-status-${i}"><span class="text-muted">—</span></td>
+                                        <td><button class="btn btn-xs btn-sm btn-outline-primary portal-send-one-btn" data-idx="${i}" data-email="${this.sanitizeHTML(r.email)}" data-name="${this.sanitizeHTML(r.display_name)}"><i class="bi bi-send me-1"></i>Send</button></td>
+                                    </tr>`).join('')}</tbody>
+                                </table>
+                            </div>
+                        </div>`;
+
+                    const _sendOne = async (email, name, idx) => {
+                        const statusEl = document.getElementById(`portal-status-${idx}`);
+                        const btn = panel.querySelector(`[data-idx="${idx}"]`);
+                        if (btn) btn.disabled = true;
+                        if (statusEl) statusEl.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+                        const r2 = await this.api('send_single_portal_migration_email', { email, display_name: name }, 'POST');
+                        if (statusEl) statusEl.innerHTML = r2 ? '<span class="text-success"><i class="bi bi-check-circle me-1"></i>Sent</span>' : '<span class="text-danger"><i class="bi bi-x-circle me-1"></i>Failed</span>';
+                        if (btn) btn.disabled = false;
+                    };
+
+                    panel.querySelectorAll('.portal-send-one-btn').forEach(btn => {
+                        btn.addEventListener('click', () => _sendOne(btn.dataset.email, btn.dataset.name, btn.dataset.idx));
+                    });
+                    document.getElementById('portal-send-all-btn').addEventListener('click', async () => {
+                        if (!confirm(`Send portal invitations to all ${recipients.length} recipient(s)?`)) return;
+                        for (let i = 0; i < recipients.length; i++) {
+                            await _sendOne(recipients[i].email, recipients[i].display_name, i);
+                        }
+                    });
+                });
+            },
+
+            async renderModuleManagementPage(container) {
+                if (!this.hasAccess('module_management')) return this.renderAccessDenied(container);
+                const moduleList = [
+                    { key: 'module_violations_enabled', label: 'Violations', icon: 'exclamation-triangle', group: 'Operations' },
+                    { key: 'module_concerns_enabled', label: 'Concerns & Tickets', icon: 'chat-dots', group: 'Operations' },
+                    { key: 'module_construction_permits_enabled', label: 'Construction Permits', icon: 'building-gear', group: 'Operations' },
+                    { key: 'module_maintenance_enabled', label: 'Maintenance', icon: 'tools', group: 'Operations' },
+                    { key: 'module_bookings_enabled', label: 'Facility Bookings', icon: 'calendar-check', group: 'Operations' },
+                    { key: 'module_gate_passes_enabled', label: 'Gate Passes', icon: 'door-open', group: 'Operations' },
+                    { key: 'module_guard_accounts_enabled', label: 'Guard Accounts', icon: 'shield-lock', group: 'Operations' },
+                    { key: 'module_stickers_enabled', label: 'Car Stickers', icon: 'car-front', group: 'Operations' },
+                    { key: 'module_announcements_enabled', label: 'Announcements', icon: 'megaphone', group: 'Communication' },
+                    { key: 'module_communications_enabled', label: 'Communications', icon: 'chat-square-text', group: 'Communication' },
+                    { key: 'module_events_enabled', label: 'Events', icon: 'calendar-event', group: 'Communication' },
+                    { key: 'module_portal_users_enabled', label: 'Portal Users', icon: 'person-badge', group: 'Communication' },
+                    { key: 'module_expenses_enabled', label: 'Expenses', icon: 'cash-stack', group: 'Finance' },
+                    { key: 'module_budget_enabled', label: 'Budget', icon: 'bar-chart', group: 'Finance' },
+                    { key: 'module_bonds_enabled', label: 'Bonds', icon: 'currency-dollar', group: 'Finance' },
+                    { key: 'module_refunds_enabled', label: 'Refunds', icon: 'arrow-counterclockwise', group: 'Finance' },
+                    { key: 'module_financial_reports_enabled', label: 'Financial Reports', icon: 'file-earmark-bar-graph', group: 'Finance' },
+                    { key: 'module_invoices_enabled', label: 'Invoices', icon: 'receipt', group: 'Finance' },
+                    { key: 'module_chart_of_accounts_enabled', label: 'Chart of Accounts', icon: 'journals', group: 'Finance' },
+                    { key: 'module_journal_entries_enabled', label: 'Journal Entries', icon: 'journal-text', group: 'Finance' },
+                    { key: 'module_inventory_enabled', label: 'Inventory', icon: 'boxes', group: 'Assets' },
+                    { key: 'module_rentals_enabled', label: 'Rentals', icon: 'house-door', group: 'Assets' },
+                    { key: 'module_property_transfer_enabled', label: 'Property Transfer', icon: 'arrow-left-right', group: 'Assets' },
+                    { key: 'module_dhsud_reports_enabled', label: 'DHSUD Reports', icon: 'file-earmark-text', group: 'Reports' },
+                    { key: 'module_letter_templates_enabled', label: 'Letter Templates', icon: 'envelope-paper', group: 'Reports' },
+                ];
+                const groups = [...new Set(moduleList.map(m => m.group))];
+                const settings = this.settings || {};
+                container.innerHTML = `
+                    <div class="d-flex justify-content-between align-items-center pt-3 pb-2 mb-3">
+                        <h1 class="h3 mb-0"><i class="bi bi-grid-3x3-gap me-2"></i>Module Management</h1>
+                        <button class="btn btn-primary" id="save-modules-btn"><i class="bi bi-check-lg me-1"></i>Save Changes</button>
+                    </div>
+                    <p class="text-muted mb-3">Enable or disable optional modules. Core modules (Dashboard, Properties, Payments) cannot be disabled.</p>
+                    ${groups.map(group => `
+                    <div class="card mb-3">
+                        <div class="card-header fw-semibold">${group}</div>
+                        <div class="card-body">
+                            <div class="row g-3">
+                                ${moduleList.filter(m => m.group === group).map(m => `
+                                <div class="col-md-4 col-sm-6">
+                                    <div class="form-check form-switch">
+                                        <input class="form-check-input module-toggle" type="checkbox" id="mod-${m.key}" name="${m.key}" ${settings[m.key] !== '0' ? 'checked' : ''}>
+                                        <label class="form-check-label" for="mod-${m.key}"><i class="bi bi-${m.icon} me-1"></i>${m.label}</label>
+                                    </div>
+                                </div>`).join('')}
+                            </div>
+                        </div>
+                    </div>`).join('')}`;
+
+                document.getElementById('save-modules-btn').addEventListener('click', async () => {
+                    const payload = {};
+                    container.querySelectorAll('.module-toggle').forEach(cb => { payload[cb.name] = cb.checked ? '1' : '0'; });
+                    const result = await this.api('save_module_config', payload, 'POST');
+                    if (result) this.showAlert(result.message || 'Module settings saved.', 'success');
+                });
+            },
+
+            async renderFeatureRoadmapPage(container) {
+                if (!this.hasAccess('feature_roadmap')) return this.renderAccessDenied(container);
+                const roadmapItems = [
+                    { phase: 'Q2 2026', status: 'released', icon: 'check-circle-fill', color: 'success', items: ['Audit trail with hash-chain integrity', 'Setup wizard v2 with guided onboarding', 'Bank reconciliation / import', 'Workflow automation builder', 'Dashboard widget designer'] },
+                    { phase: 'Q3 2026', status: 'in-progress', icon: 'arrow-right-circle-fill', color: 'primary', items: ['Mobile PWA improvements', 'Homeowner portal v2', 'AI-assisted delinquency insights', 'Bulk SMS / email campaigns', 'QR-based gate pass scanner'] },
+                    { phase: 'Q4 2026', status: 'planned', icon: 'clock-fill', color: 'warning', items: ['Multi-branch / cluster HOA support', 'Advanced financial forecasting', 'Vendor & contractor management', 'Digital voting / surveys', 'Neighborhood map with parcel viewer'] },
+                    { phase: '2027+', status: 'future', icon: 'stars', color: 'info', items: ['Open API / webhook integrations', 'Native mobile app (iOS & Android)', 'AI document drafting', 'E-signature for contracts', 'Integrated payment gateway (GCash, Maya)'] },
+                ];
+                container.innerHTML = `
+                    <div class="d-flex justify-content-between align-items-center pt-3 pb-2 mb-3">
+                        <h1 class="h3 mb-0"><i class="bi bi-map me-2"></i>Feature Roadmap</h1>
+                        <span class="badge bg-secondary">HOAPh Platform</span>
+                    </div>
+                    <p class="text-muted mb-4">Upcoming features and improvements planned for the HOAPh platform.</p>
+                    <div class="row g-4">
+                        ${roadmapItems.map(phase => `
+                        <div class="col-md-6">
+                            <div class="card h-100 border-${phase.color}">
+                                <div class="card-header bg-${phase.color} bg-opacity-10 border-${phase.color}">
+                                    <i class="bi bi-${phase.icon} text-${phase.color} me-2"></i>
+                                    <strong>${phase.phase}</strong>
+                                    <span class="badge bg-${phase.color} ms-2 float-end">${phase.status}</span>
+                                </div>
+                                <div class="card-body">
+                                    <ul class="list-unstyled mb-0">
+                                        ${phase.items.map(item => `<li class="py-1"><i class="bi bi-chevron-right text-${phase.color} me-2 small"></i>${item}</li>`).join('')}
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>`).join('')}
+                    </div>
+                    <div class="alert alert-info mt-4">
+                        <i class="bi bi-info-circle me-2"></i>
+                        Have a feature request? Contact your HOAPh administrator or visit <strong>hoaph.site</strong>.
+                    </div>`;
+            },
+
+            /**
+             * Fetch all active lookup values from the server and cache them on
+             * this._lookups as { [category]: [{id, lookup_key, label, badge_color, ...}] }.
+             * Called once per page load (guarded by this._lookupsLoaded).
+             */
+            async loadLookups() {
+                try {
+                    const result = await this.api('get_lookup_values');
+                    if (result?.status === 'success' && result.data) {
+                        this._lookups = result.data;
+                    } else {
+                        this._lookups = {};
+                    }
+                } catch {
+                    this._lookups = {};
+                }
+                this._lookupsLoaded = true;
+            },
+
+            /**
+             * Return the display label for a lookup key within a category.
+             * Falls back to the raw key if the value isn't found.
+             */
+            getLookupLabel(category, key) {
+                const list = this._lookups?.[category];
+                if (!list) return key ?? '';
+                const entry = list.find(v => v.lookup_key === key);
+                return entry?.label ?? key ?? '';
+            },
+
+            /**
+             * Return the Bootstrap badge colour string for a lookup key.
+             * Falls back to 'secondary'.
+             */
+            getLookupBadgeColor(category, key) {
+                const list = this._lookups?.[category];
+                if (!list) return 'secondary';
+                const entry = list.find(v => v.lookup_key === key);
+                return entry?.badge_color || 'secondary';
+            },
+
+            /**
+             * Return all active lookup entries for a category as an array.
+             * Returns [] if the category doesn't exist or lookups aren't loaded.
+             */
+            getLookupOptions(category) {
+                return this._lookups?.[category] ?? [];
+            },
+
+            /**
+             * Build <option> HTML for a <select> from a lookup category.
+             * @param {string} category  - lookup category key
+             * @param {string} [selected] - lookup_key to pre-select
+             * @returns {string} HTML string of <option> elements
+             */
+            buildLookupOptionsHTML(category, selected = '') {
+                const opts = this.getLookupOptions(category);
+                return opts.map(o => {
+                    const sel = (String(o.lookup_key) === String(selected)) ? ' selected' : '';
+                    return `<option value="${this.sanitizeHTML(o.lookup_key)}"${sel}>${this.sanitizeHTML(o.label)}</option>`;
+                }).join('');
+            },
+
+            /**
+             * Mount a per-module onboarding guide into a container element.
+             * Reads config from this._moduleGuides[key] if available.
+             * Silently no-ops when the guide config is not registered.
+             * @param {string} key         - module guide key (e.g. 'invoices')
+             * @param {string} containerId - id of the target DOM element
+             */
+            renderModuleGuide(key, containerId) {
+                const container = document.getElementById(containerId);
+                if (!container) return;
+                const guides = this._moduleGuides || {};
+                const config = guides[key];
+                if (!config) { container.innerHTML = ''; return; }
+
+                const storageKey = `mg_dismissed_${key}_${this.user?.id || 'anon'}`;
+                if (localStorage.getItem(storageKey)) { container.innerHTML = ''; return; }
+
+                const steps = config.steps || [];
+                const done = steps.filter(s => s.done?.()).length;
+                const total = steps.length;
+                const pct = total ? Math.round((done / total) * 100) : 0;
+                const activeIdx = steps.findIndex(s => !s.done?.());
+
+                const stepsHTML = steps.map((s, i) => {
+                    const isDone = s.done?.();
+                    const isActive = i === activeIdx;
+                    const cls = isDone ? 'is-done' : (isActive ? 'is-active' : 'is-pending');
+                    const circle = isDone ? '<i class="bi bi-check-lg"></i>' : (i + 1);
+                    const action = (isActive && s.href) ? `<a class="module-guide-step-action" href="${s.href}">Go</a>` : '';
+                    return `<li class="module-guide-step ${cls}">
+                        <span class="module-guide-step-circle">${circle}</span>
+                        <div class="module-guide-step-body">
+                            <h3 class="module-guide-step-title">${this.sanitizeHTML(s.title)}</h3>
+                            ${s.desc ? `<p class="module-guide-step-desc">${this.sanitizeHTML(s.desc)}</p>` : ''}
+                        </div>${action}
+                    </li>`;
+                }).join('');
+
+                container.innerHTML = `<div class="module-guide" data-guide-key="${key}">
+                    <header class="module-guide-header">
+                        <div>
+                            <h2 class="module-guide-title">${this.sanitizeHTML(config.title || key)} Guide</h2>
+                            <p class="module-guide-subtitle">${done} of ${total} steps completed</p>
+                        </div>
+                        <button class="module-guide-close" aria-label="Dismiss guide" data-mg-dismiss="${key}">
+                            <i class="bi bi-x-lg"></i>
+                        </button>
+                    </header>
+                    <div class="module-guide-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
+                        <div class="module-guide-progress-bar" style="width:${pct}%"></div>
+                    </div>
+                    <ol class="module-guide-steps">${stepsHTML}</ol>
+                </div>`;
+
+                container.querySelector('[data-mg-dismiss]')?.addEventListener('click', () => {
+                    localStorage.setItem(storageKey, '1');
+                    container.innerHTML = '';
+                });
             },
 
             async loadReferenceData() {
@@ -20300,7 +20886,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
             // @ts-ignore
             async deleteLookupValue(id, category) {
-                if (!confirm('Deactivate this value? It will no longer appear in dropdowns but existing records are preserved.')) return;
+                if (!await App.notify.confirm('Deactivate this value? It will no longer appear in dropdowns but existing records are preserved.')) return;
                 const r = await this.api('delete_lookup_value', { id }, 'POST');
                 if (r?.status === 'success') {
                     this.showToast('Value deactivated.', 'success');
@@ -20343,9 +20929,9 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 const monthName = document.getElementById('bulk-soa-month')?.options[document.getElementById('bulk-soa-month')?.selectedIndex]?.text;
                 
                 // @ts-ignore
-                if (!month || !year) { alert('Please select a month and year.'); return; }
+                if (!month || !year) { App.notify.warning('Please select a month and year.'); return; }
                 // @ts-ignore
-                if (!confirm(`Queue SOA emails for all homeowners with unpaid arrears for ${monthName} ${year}?\n\nEmails will be sent in the background \u2014 you can continue using the app.`)) return;
+                if (!await App.notify.confirm(`Queue SOA emails for all homeowners with unpaid arrears for ${monthName} ${year}?\n\nEmails will be sent in the background \u2014 you can continue using the app.`)) return;
                 
                 // @ts-ignore
                 btn.disabled = true;
@@ -20848,7 +21434,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 this.updateEmailQueueWidget();
             },
 
-            cancelEmailQueue() {
+            async cancelEmailQueue() {
                 // If already complete, just close
                 const allDone = this.emailQueue.items.length > 0 &&
                     this.emailQueue.items.every(i => i.status === 'sent' || i.status === 'failed');
@@ -20856,7 +21442,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
                 if (this.emailQueue.items.length === 0) { this.hideEmailQueueWidget(); return; }
 
-                if (!confirm(`Cancel the email queue? ${this.emailQueue.items.filter(i => i.status === 'pending').length} unsent emails will be discarded.`)) return;
+                if (!await App.notify.confirm(`Cancel the email queue? ${this.emailQueue.items.filter(i => i.status === 'pending').length} unsent emails will be discarded.`)) return;
                 this.emailQueue.paused = true; // signal processEmailQueue to stop
                 this.emailQueue.running = false;
                 this.hideEmailQueueWidget();
@@ -21468,7 +22054,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
             async _deletePSItem(id) {
                 const item = this.productsServicesState.allData.find(p => String(p.id) === String(id));
-                if (!confirm(`Delete "${item?.name || id}"? This cannot be undone.`)) return;
+                if (!await App.notify.confirm(`Delete "${item?.name || id}"? This cannot be undone.`)) return;
                 const result = await this.api('delete_product_service', { id }, 'POST');
                 if (result) {
                     this.showToast(result.message, 'success');
@@ -21693,7 +22279,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             },
 
             async _deleteVariant(variantId, productId, productCode) {
-                if (!confirm('Delete this variant? This cannot be undone.')) return;
+                if (!await App.notify.confirm('Delete this variant? This cannot be undone.')) return;
                 const result = await this.api('delete_product_variant', { id: variantId, product_id: productId }, 'POST');
                 if (result) {
                     this.showToast(result.message, 'success');
@@ -21897,7 +22483,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
             async _deleteDRItem(id) {
                 const item = this.discountRulesState.allData.find(d => String(d.id) === String(id));
-                if (!confirm(`Delete "${item?.name || id}"? This cannot be undone.`)) return;
+                if (!await App.notify.confirm(`Delete "${item?.name || id}"? This cannot be undone.`)) return;
                 const result = await this.api('delete_discount_rule', { id }, 'POST');
                 if (result) {
                     this.showToast(result.message, 'success');
@@ -22544,7 +23130,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 modal.show();
             },
 
-            _coaTypeChanged(type) {
+            async _coaTypeChanged(type) {
                 // Auto-set normal balance based on type
                 const normalBal = document.getElementById('coa-normal-bal');
                 if (normalBal) {
@@ -22593,7 +23179,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             },
 
             async _deleteCOAAccount(id, label) {
-                if (!confirm(`Delete account "${label}"?\n\nThis cannot be undone.`)) return;
+                if (!await App.notify.confirm(`Delete account "${label}"?\n\nThis cannot be undone.`)) return;
 
                 try {
                     const res = await this.api('delete_account', { id }, 'POST');
@@ -23183,7 +23769,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
                 const lines = [];
                 let hasError = false;
                 // @ts-ignore
-                tbody.querySelectorAll('tr').forEach((row, i) => {
+                tbody.querySelectorAll('tr').forEach(async (row, i) => {
                     // @ts-ignore
                     const account_id = row.querySelector('.je-line-account')?.value;
                     // @ts-ignore
@@ -23244,7 +23830,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             },
 
             async _postJournalEntry(id, entryNo) {
-                if (!confirm(`Post journal entry ${entryNo}?\n\nPosted entries become immutable and affect account balances.`)) return;
+                if (!await App.notify.confirm(`Post journal entry ${entryNo}?\n\nPosted entries become immutable and affect account balances.`)) return;
 
                 try {
                     const res = await this.api('post_journal_entry', { id }, 'POST');
@@ -23260,7 +23846,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             },
 
             async _reverseJournalEntry(id, entryNo) {
-                if (!confirm(`Reverse journal entry ${entryNo}?\n\nThis will create a new reversing entry that cancels the original.`)) return;
+                if (!await App.notify.confirm(`Reverse journal entry ${entryNo}?\n\nThis will create a new reversing entry that cancels the original.`)) return;
 
                 try {
                     const res = await this.api('reverse_journal_entry', { id, reversal_date: new Date().toISOString().split('T')[0] }, 'POST');
@@ -23276,7 +23862,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             },
 
             async _deleteJournalEntry(id, entryNo) {
-                if (!confirm(`Delete draft entry ${entryNo}?\n\nThis cannot be undone.`)) return;
+                if (!await App.notify.confirm(`Delete draft entry ${entryNo}?\n\nThis cannot be undone.`)) return;
 
                 try {
                     const res = await this.api('delete_journal_entry', { id }, 'POST');
@@ -25309,7 +25895,7 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
             },
 
             async deleteAuditReport(id) {
-                if (!confirm('Are you sure you want to delete this audit report?')) return;
+                if (!await App.notify.confirm('Are you sure you want to delete this audit report?')) return;
                 const result = await this.api('audit_delete_report', { id }, 'POST');
                 if (result?.status === 'success') {
                     this.showNotification('Report deleted.', 'success');

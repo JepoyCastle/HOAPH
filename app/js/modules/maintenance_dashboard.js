@@ -480,7 +480,7 @@ App._maintShowDetailModal = async function(id, container) {
     const result = await this.api('get_data', { type: 'maintenance', id }, 'GET');
     if (!result) return;
 
-    const t = Array.isArray(result.data) ? result.data.find(r => r.id == id) : result.data;
+    const t = Array.isArray(result.data) ? result.data.find(r => String(r.id) === String(id)) : result.data;
     if (!t) { this.showToast('Ticket not found.', 'danger'); return; }
 
     const canEdit = this.hasAccess('maintenance');

@@ -549,7 +549,7 @@ function handle_get_notifications(PDO $pdo, array $data, int $user_id, string $r
                 'title'  => 'Today is SOA Generation Day!',
                 'detail' => 'Generate this month\'s arrears and dues for all properties',
                 'time'   => 'Action required today',
-                'url'    => '#/reports',
+                'url'    => '#/dues_matrix',
             ];
         }
 
@@ -569,10 +569,10 @@ function handle_get_notifications(PDO $pdo, array $data, int $user_id, string $r
                         'type'   => 'soa',
                         'icon'   => 'exclamation-circle-fill',
                         'color'  => 'danger',
-                        'title'  => 'Arrears Not Yet Generated!',
-                        'detail' => 'No SOA records found for ' . $billingLabel,
-                        'time'   => 'Overdue — generate now',
-                        'url'    => '#/reports',
+                        'title'  => $billingLabel . ' arrears not generated',
+                        'detail' => 'Run the dues matrix to post ' . $billingLabel . ' charges to all properties.',
+                        'time'   => 'Open dues matrix',
+                        'url'    => '#/dues_matrix',
                     ];
                 }
             } catch (\Throwable $e) {}
@@ -596,7 +596,7 @@ function handle_get_notifications(PDO $pdo, array $data, int $user_id, string $r
                     'title'  => $row['cnt'] . ' Unpaid Due' . ($row['cnt'] > 1 ? 's' : '') . ' This Month',
                     'detail' => '₱' . number_format((float) $row['total'], 2) . ' outstanding for ' . date('F Y', mktime(0, 0, 0, $currentMonth, 1, $currentYear)),
                     'time'   => date('F Y', mktime(0, 0, 0, $currentMonth, 1, $currentYear)),
-                    'url'    => '#/reports',
+                    'url'    => '#/dues_matrix',
                 ];
             }
         } catch (\Throwable $e) {}
@@ -618,7 +618,7 @@ function handle_get_notifications(PDO $pdo, array $data, int $user_id, string $r
                     'title'  => $cnt . ' Delinquent Propert' . ($cnt > 1 ? 'ies' : 'y'),
                     'detail' => $cnt . ' propert' . ($cnt > 1 ? 'ies' : 'y') . ' with 3+ unpaid months — follow up needed',
                     'time'   => 'Requires attention',
-                    'url'    => '#/properties',
+                    'url'    => '#/properties?standing=delinquent',
                 ];
             }
         } catch (\Throwable $e) {}
@@ -793,7 +793,8 @@ function handle_get_notifications(PDO $pdo, array $data, int $user_id, string $r
     }
 
     // ── 17. Recent property transfers (last 7 days) ────────────────────────
-    if ($want('property_transfers')) {
+    // Module retired — keep block disabled to avoid querying missing tables.
+    if (false && $want('property_transfers')) {
         try {
             $cnt = (int) $pdo->query("
                 SELECT COUNT(*) FROM property_transfers
@@ -839,8 +840,6 @@ function handle_get_onboarding_progress(PDO $pdo, array $data, int $user_id, str
 {
     $dismissed = get_setting($pdo, 'onboarding_dismissed') === '1';
 
-    $wizard_done   = (bool)get_setting($pdo, 'setup_wizard_completed');
-
     // Check if MONTHLY_DUES has a non-zero amount in the catalog (canonical source)
     $dues_stmt = $pdo->prepare("SELECT unit_amount FROM products_services WHERE code = 'MONTHLY_DUES' LIMIT 1");
     $dues_stmt->execute();
@@ -858,13 +857,6 @@ function handle_get_onboarding_progress(PDO $pdo, array $data, int $user_id, str
     $dues_display = $catalog_dues > 0 ? number_format($catalog_dues, 2) : '0';
 
     $steps = [
-        [
-            'key'   => 'wizard',
-            'label' => 'Complete Setup Wizard',
-            'done'  => $wizard_done,
-            'url'   => '#/setup_wizard',
-            'hint'  => $wizard_done ? 'Setup complete' : 'Set your HOA name, start date, and core policies',
-        ],
         [
             'key'   => 'billing',
             'label' => 'Set Monthly Dues',

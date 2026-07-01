@@ -1,0 +1,275 @@
+/**
+ * HOA Management System — Homeowners Module Overlay
+ *
+ * Visual-only adaptation for App.renderOwnersPage. Mirrors the design
+ * language established by dashboard.css, payments.css, invoices.css,
+ * pos.css, and properties.css.
+ *
+ * Strict rules:
+ *   - Token-driven only (uses tokens from tokens.css).
+ *   - Wrapper class .own-shell is the ONLY new DOM hook required.
+ *   - All existing IDs (#owner-status-filter, #generic-crud-container,
+ *     #owners-modal, #owners-form, .add-btn, .edit-btn, .delete-btn)
+ *     and event wiring preserved untouched.
+ *   - Dark mode comes for free via [data-theme="dark"] semantic tokens.
+ *
+ * Loaded after style.css, shell.css, and module_guide.css.
+ */
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   LOCAL TOKENS
+═══════════════════════════════════════════════════════════════════════════ */
+.own-shell {
+    --own-radius-lg: 16px;
+    --own-radius-md: 12px;
+    --own-radius-sm: 10px;
+    --own-radius-pill: 999px;
+    --own-ease: cubic-bezier(0.4, 0, 0.2, 1);
+    --own-transition: 0.2s var(--own-ease);
+    --own-font: "Figtree", "Inter", -apple-system, BlinkMacSystemFont,
+                "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+    font-family: var(--own-font);
+    color: var(--text-primary);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PAGE HEADER
+═══════════════════════════════════════════════════════════════════════════ */
+.own-shell .own-page-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: var(--own-radius-lg);
+    box-shadow: var(--shadow-xs);
+    padding: 18px 22px;
+    margin-bottom: 16px;
+    transition: box-shadow var(--own-transition);
+}
+.own-shell .own-page-header:hover { box-shadow: var(--shadow-sm); }
+
+.own-shell .own-page-header h1 {
+    font-size: 1.45rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+    margin: 0;
+}
+.own-shell .own-page-header h1 i { color: var(--brand-primary); }
+
+.own-shell .own-page-header .btn {
+    border-radius: var(--own-radius-sm);
+    font-weight: 600;
+    transition: background var(--own-transition),
+                border-color var(--own-transition),
+                color var(--own-transition),
+                transform var(--own-transition),
+                box-shadow var(--own-transition);
+}
+.own-shell .own-page-header .btn:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-xs);
+}
+.own-shell .own-page-header .btn:focus-visible {
+    outline: none;
+    box-shadow: var(--shadow-focus);
+}
+
+/* Add Owner CTA — brand-green pill */
+.own-shell .own-page-header .add-btn {
+    background: var(--brand-primary);
+    border-color: var(--brand-primary);
+    color: var(--brand-on-primary);
+    border-radius: var(--own-radius-pill);
+    padding: 7px 18px;
+    font-size: 0.85rem;
+    box-shadow: var(--shadow-xs);
+}
+.own-shell .own-page-header .add-btn:hover {
+    background: var(--brand-primary-hover);
+    border-color: var(--brand-primary-hover);
+    box-shadow: var(--shadow-sm);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   FILTER (rendered as customHeader)
+═══════════════════════════════════════════════════════════════════════════ */
+.own-shell #owner-status-filter,
+.own-shell .form-select,
+.own-shell .form-control {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: var(--own-radius-sm);
+    color: var(--text-primary);
+    transition: border-color var(--own-transition),
+                box-shadow var(--own-transition);
+}
+.own-shell .form-select:focus,
+.own-shell .form-control:focus {
+    border-color: var(--brand-primary);
+    box-shadow: var(--shadow-focus);
+    outline: none;
+}
+.own-shell .form-label {
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 4px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   GENERIC CRUD TABLE
+═══════════════════════════════════════════════════════════════════════════ */
+.own-shell #generic-crud-container > .card,
+.own-shell #generic-crud-container .table-responsive {
+    background: var(--bg-surface);
+    border-radius: var(--own-radius-md);
+    box-shadow: var(--shadow-xs);
+    transition: box-shadow var(--own-transition);
+}
+.own-shell #generic-crud-container > .card:hover { box-shadow: var(--shadow-sm); }
+
+.own-shell #generic-crud-container table thead th {
+    background: var(--bg-sunken) !important;
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border-bottom: 1px solid var(--border-default);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+.own-shell #generic-crud-container table tbody tr {
+    transition: background var(--own-transition);
+}
+.own-shell #generic-crud-container table tbody tr:hover {
+    background: var(--bg-hover);
+}
+.own-shell #generic-crud-container table tbody td {
+    border-color: var(--border-default);
+    vertical-align: middle;
+}
+
+/* Linked-property pill badges in table */
+.own-shell #generic-crud-container td a.badge {
+    background: var(--brand-primary-subtle) !important;
+    color: var(--brand-primary) !important;
+    border-radius: var(--own-radius-pill);
+    padding: 3px 10px;
+    font-weight: 600;
+    transition: background var(--own-transition);
+}
+.own-shell #generic-crud-container td a.badge:hover {
+    background: var(--brand-primary) !important;
+    color: var(--brand-on-primary) !important;
+}
+
+/* Action column buttons */
+.own-shell #generic-crud-container .edit-btn,
+.own-shell #generic-crud-container .delete-btn {
+    border-radius: var(--own-radius-sm);
+    transition: transform var(--own-transition),
+                box-shadow var(--own-transition);
+}
+.own-shell #generic-crud-container .edit-btn:hover,
+.own-shell #generic-crud-container .delete-btn:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-xs);
+}
+
+/* Pagination */
+.own-shell .pagination .page-link {
+    border-radius: var(--own-radius-sm);
+    margin: 0 2px;
+    border-color: var(--border-default);
+    color: var(--text-secondary);
+}
+.own-shell .pagination .page-item.active .page-link {
+    background: var(--brand-primary);
+    border-color: var(--brand-primary);
+    color: var(--brand-on-primary);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   OWNER MODAL
+═══════════════════════════════════════════════════════════════════════════ */
+#owners-modal .modal-content {
+    border-radius: var(--own-radius-lg, 16px);
+    border: 1px solid var(--border-default);
+    box-shadow: var(--shadow-lg);
+}
+#owners-modal .modal-header {
+    border-bottom: 1px solid var(--border-default);
+    background: var(--bg-sunken);
+    border-top-left-radius: var(--own-radius-lg, 16px);
+    border-top-right-radius: var(--own-radius-lg, 16px);
+}
+#owners-modal .modal-title {
+    font-weight: 700;
+    color: var(--text-primary);
+}
+#owners-modal .form-control {
+    border-radius: 10px;
+    border: 1px solid var(--border-default);
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+#owners-modal .form-control:focus {
+    border-color: var(--brand-primary);
+    box-shadow: var(--shadow-focus);
+    outline: none;
+}
+#owners-modal .btn-primary {
+    background: var(--brand-primary);
+    border-color: var(--brand-primary);
+    border-radius: 999px;
+    padding: 7px 22px;
+    font-weight: 600;
+    box-shadow: var(--shadow-xs);
+}
+#owners-modal .btn-primary:hover {
+    background: var(--brand-primary-hover);
+    border-color: var(--brand-primary-hover);
+    box-shadow: var(--shadow-sm);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ACCESSIBILITY: REDUCED MOTION
+═══════════════════════════════════════════════════════════════════════════ */
+@media (prefers-reduced-motion: reduce) {
+    .own-shell .own-page-header,
+    .own-shell .own-page-header .btn,
+    .own-shell #generic-crud-container > .card,
+    .own-shell #generic-crud-container table tbody tr,
+    .own-shell #generic-crud-container td a.badge,
+    .own-shell #generic-crud-container .edit-btn,
+    .own-shell #generic-crud-container .delete-btn {
+        transition: none !important;
+    }
+    .own-shell .own-page-header .btn:hover,
+    .own-shell #generic-crud-container .edit-btn:hover,
+    .own-shell #generic-crud-container .delete-btn:hover {
+        transform: none !important;
+    }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PRINT
+═══════════════════════════════════════════════════════════════════════════ */
+@media print {
+    .own-shell .own-page-header .btn,
+    .own-shell #owner-status-filter,
+    .own-shell .pagination {
+        display: none !important;
+    }
+    .own-shell #generic-crud-container > .card {
+        box-shadow: none !important;
+        border-color: #999 !important;
+    }
+}

@@ -1,0 +1,25 @@
+# gitleaks config for the HOA System (Phase 0).
+# Extends the default ruleset and adds project-specific patterns.
+# Run a full history scan with:  gitleaks detect --redact
+# Run on staged changes (pre-commit): gitleaks protect --staged --redact
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "paymongo-secret-key"
+description = "PayMongo secret key (test or live)"
+regex = '''sk_(test|live)_[A-Za-z0-9]{16,}'''
+tags = ["payment", "paymongo"]
+
+[[rules]]
+id = "paymongo-webhook-secret"
+description = "PayMongo webhook signing secret"
+regex = '''whsk_[A-Za-z0-9]{16,}'''
+tags = ["payment", "paymongo"]
+
+[[rules]]
+id = "gmail-app-password"
+description = "Gmail app password (16 lowercase letters, no spaces)"
+regex = '''(?i)(smtp_pass|app_password)\s*(=>|[:=])\s*['"][a-z]{16}['"]'''
+tags = ["email", "smtp"]

@@ -103,9 +103,9 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
     // ── Property count from tenant DB ──────────────────────────────
     $property_count = 0;
     $max_properties = 0;
-    $plan_key = $row['plan'];
-    if (defined('SAAS_PLANS') && isset(SAAS_PLANS[$plan_key])) {
-        $max_properties = SAAS_PLANS[$plan_key]['max_properties'];
+    $plan_key = function_exists('normalize_plan_key') ? normalize_plan_key($row['plan']) : 'community';
+    if (defined('SAAS_PLAN_LIMITS') && isset(SAAS_PLAN_LIMITS[$plan_key])) {
+        $max_properties = SAAS_PLAN_LIMITS[$plan_key]['max_properties'];
     }
 
     $slug = $row['slug'];

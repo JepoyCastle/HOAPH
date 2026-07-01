@@ -171,7 +171,17 @@ function handle_get_reference_data_summary(PDO $pdo, array $data, int $user_id, 
     }
 
     $bond_types   = $pdo->query(
-        "SELECT id, code, display_name, total_amount, non_refundable_amount, active FROM bond_types ORDER BY code"
+        "SELECT ps.id,
+                LOWER(REPLACE(ps.code, 'BOND_', '')) AS code,
+                ps.name AS display_name,
+                ps.unit_amount AS total_amount,
+                COALESCE(nr.unit_amount, 0.00) AS non_refundable_amount,
+                CASE ps.status WHEN 'active' THEN 1 ELSE 0 END AS active
+         FROM products_services ps
+         LEFT JOIN products_services nr
+             ON nr.code = CONCAT('BOND_NR_', REPLACE(ps.code, 'BOND_', ''))
+         WHERE ps.code IN ('BOND_INTERIOR', 'BOND_EXTERIOR')
+         ORDER BY ps.code"
     )->fetchAll(\PDO::FETCH_ASSOC);
 
     $house_models = $pdo->query(

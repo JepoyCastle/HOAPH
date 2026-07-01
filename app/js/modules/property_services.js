@@ -604,18 +604,28 @@ App._psRenderPropertyCard = async function(propertyId) {
 App._psBuildPosServiceButtons = function() {
     const st = this.propertyServicesState;
     const coreCategories = ['dues', 'bond'];
+    const excludedCodes = ['MEMBERSHIP_FEE', 'BOND_NR_INTERIOR', 'BOND_NR_EXTERIOR', 'CAR_STICKER'];
     const services = st.catalog.filter(c =>
-        !coreCategories.includes(c.category) && c.status === 'active'
+        !coreCategories.includes(c.category) && c.status === 'active' && !excludedCodes.includes(c.code) && String(c.has_variants) !== '1'
     );
 
-    if (services.length === 0) return '';
+    // Car sticker button — always available if CAR_STICKER product exists and is active
+    const csProduct = st.catalog.find(c => c.code === 'CAR_STICKER' && c.status === 'active');
+    const carStickerBtn = csProduct ? `<button type="button" class="btn btn-outline-secondary btn-sm w-100 text-start mb-1 pos-tx-btn" data-type="car_sticker">
+        <i class="bi bi-car-front-fill me-2"></i><strong>${App.sanitizeHTML(csProduct.name)}</strong>
+        <span class="badge ms-1" style="background:var(--brand-primary);color:var(--brand-on-primary);font-size:0.6rem">OR</span>
+        <br><small class="text-muted">${App.sanitizeHTML(csProduct.description || 'Vehicle sticker fee')}</small>
+    </button>` : '';
+
+    const catalogBtns = services.map(s => `<button type="button" class="btn btn-outline-secondary btn-sm w-100 text-start mb-1 pos-tx-btn pos-service-btn" data-type="service" data-product-id="${s.id}" data-product-name="${App.sanitizeHTML(s.name)}" data-product-price="${s.unit_amount}">
+        <i class="bi bi-tag me-2"></i><strong>${App.sanitizeHTML(s.name)}</strong>
+        <span class="badge ms-1" style="background:var(--brand-primary);color:var(--brand-on-primary);font-size:0.6rem">OR</span>
+        <br><small class="text-muted">₱${App._fmtNum(s.unit_amount)}</small>
+    </button>`).join('');
 
     return `<div class="border-top mt-2 pt-2">
         <small class="text-muted fw-semibold d-block mb-1"><i class="bi bi-tags me-1"></i>Other Services</small>
-        ${services.map(s => `<button type="button" class="btn btn-outline-secondary btn-sm w-100 text-start mb-1 pos-tx-btn pos-service-btn" data-type="service" data-product-id="${s.id}" data-product-name="${App.sanitizeHTML(s.name)}" data-product-price="${s.unit_amount}">
-            <i class="bi bi-tag me-2"></i><strong>${App.sanitizeHTML(s.name)}</strong>
-            <span class="badge ms-1" style="background:var(--brand-primary);color:var(--brand-on-primary);font-size:0.6rem">OR</span>
-            <br><small class="text-muted">₱${App._fmtNum(s.unit_amount)}</small>
-        </button>`).join('')}
+        ${carStickerBtn}
+        ${catalogBtns}
     </div>`;
 };

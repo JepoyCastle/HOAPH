@@ -9,6 +9,52 @@ declare(strict_types=1);
  */
 
 /**
+ * Check whether a property is in good standing (not delinquent).
+ *
+ * Uses the canonical rule: unpaid_months >= threshold AND outstanding > 0.01 = delinquent.
+ *
+ * @return bool true if the property is in good standing
+ */
+function check_property_good_standing(PDO $pdo, int $property_id): bool
+{
+    $threshold = (int)(get_setting($pdo, 'delinquency_unpaid_months_threshold') ?: 4);
+    $stmt = $pdo->prepare(
+        "SELECT COUNT(*) AS unpaid_months, COALESCE(SUM(amount), 0) AS balance
+         FROM arrears WHERE property_id = ? AND status = 'unpaid'"
+    );
+    $stmt->execute([$property_id]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    $unpaid = (int)($row['unpaid_months'] ?? 0);
+    $balance = (float)($row['balance'] ?? 0);
+    return !($unpaid >= $threshold && $balance > 0.01);
+}
+
+/**
+ * Resolve the effective good-standing requirement for a product or variant.
+ *
+ * For variants: if requires_good_standing is NULL, inherit from parent product.
+ * For products without variants: use the product's own flag directly.
+ *
+ * @return bool true if good standing is required
+ */
+function resolve_good_standing_requirement(PDO $pdo, ?int $variant_id, int $product_id): bool
+{
+    if ($variant_id) {
+        $stmt = $pdo->prepare("SELECT requires_good_standing FROM product_variants WHERE id = ?");
+        $stmt->execute([$variant_id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($row && $row['requires_good_standing'] !== null) {
+            return (bool)(int)$row['requires_good_standing'];
+        }
+        // NULL → inherit from parent
+    }
+    $stmt = $pdo->prepare("SELECT requires_good_standing FROM products_services WHERE id = ?");
+    $stmt->execute([$product_id]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    return (bool)(int)($row['requires_good_standing'] ?? 0);
+}
+
+/**
  * Get all payments with optional filters (month, year, search, payment_type).
  *
  * @return array{status: string, data: list<array>}
@@ -107,6 +153,32 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
         return ['status' => 'error', 'message' => 'AR Number is required for bond payments.'];
     }
 
+    // ─── Behavior settings (mod_payments_*) ───────────────────────────────
+    // mod_payments_require_reference: force reference number for non-cash methods
+    $electronicMethods = ['GCash', 'Bank Transfer', 'Online Banking', 'PayMaya', 'Cheque', 'Check', 'Card'];
+    if (get_setting($pdo, 'mod_payments_require_reference') === '1'
+        && $paymentMethod && in_array($paymentMethod, $electronicMethods, true)
+        && empty(trim((string)$referenceNum))) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Reference number is required for ' . $paymentMethod . ' payments.'];
+    }
+    // mod_payments_allow_backdate / mod_payments_max_backdate_days
+    $allowBackdate    = get_setting($pdo, 'mod_payments_allow_backdate') !== '0'; // default ON
+    $maxBackdateDays  = (int)(get_setting($pdo, 'mod_payments_max_backdate_days') ?: 90);
+    if ($paymentDate < date('Y-m-d')) {
+        if (!$allowBackdate) {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => 'Backdated payments are disabled. Use today\'s date.'];
+        }
+        if ($maxBackdateDays > 0) {
+            $earliest = date('Y-m-d', strtotime("-{$maxBackdateDays} days"));
+            if ($paymentDate < $earliest) {
+                http_response_code(400);
+                return ['status' => 'error', 'message' => "Payment date is too far in the past (max {$maxBackdateDays} days)."];
+            }
+        }
+    }
+
     try {
         $pdo->beginTransaction();
         $remaining = $paymentAmount;
@@ -123,36 +195,36 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
         if ($bondType && $remaining > 0) {
             $bondPaymentType = '';
             $bondAmount      = 0.0;
-            $interiorTotal   = 10000.0;
-            $exteriorTotal   = 20000.0;
+            $interiorTotal   = 0.0;
+            $exteriorTotal   = 0.0;
 
-            try {
-                $btStmt = $pdo->prepare(
-                    "SELECT code, display_name, total_amount FROM bond_types WHERE code = ? AND active = 1"
-                );
-                $btStmt->execute([$bondType]);
-                $bt = $btStmt->fetch(PDO::FETCH_ASSOC);
-                if ($bt) {
-                    $bondPaymentType = 'construction_bond_' . $bt['code'];
-                    $bondAmount      = (float)$bt['total_amount'];
-                    if ($bt['code'] === 'interior') {
-                        $interiorTotal = (float)$bt['total_amount'];
-                    }
-                    if ($bt['code'] === 'exterior') {
-                        $exteriorTotal = (float)$bt['total_amount'];
-                    }
-                }
-            } catch (\Exception $e) {
-                // fall through to legacy defaults
+            $psCode = 'BOND_' . strtoupper($bondType);
+            $btStmt = $pdo->prepare(
+                "SELECT code, name AS display_name, unit_amount AS total_amount
+                 FROM products_services WHERE code = ? AND status = 'active'"
+            );
+            $btStmt->execute([$psCode]);
+            $bt = $btStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$bt) {
+                throw new \Exception('Bond type not found in product catalog. Please set up the bond in Products & Services.');
             }
 
-            if (!$bondPaymentType) {
-                if ($bondType === 'interior') {
-                    $bondPaymentType = 'construction_bond_interior';
-                    $bondAmount      = 10000.0;
-                } elseif ($bondType === 'exterior') {
-                    $bondPaymentType = 'construction_bond_exterior';
-                    $bondAmount      = 20000.0;
+            $shortCode = strtolower(str_replace('BOND_', '', $bt['code']));
+            $bondPaymentType = 'construction_bond_' . $shortCode;
+            $bondAmount      = (float)$bt['total_amount'];
+
+            // Look up both bond prices for upgrade calculation
+            $bothStmt = $pdo->prepare(
+                "SELECT code, unit_amount FROM products_services
+                 WHERE code IN ('BOND_INTERIOR', 'BOND_EXTERIOR') AND status = 'active'"
+            );
+            $bothStmt->execute();
+            foreach ($bothStmt->fetchAll(PDO::FETCH_ASSOC) as $brow) {
+                if ($brow['code'] === 'BOND_INTERIOR') {
+                    $interiorTotal = (float)$brow['unit_amount'];
+                }
+                if ($brow['code'] === 'BOND_EXTERIOR') {
+                    $exteriorTotal = (float)$brow['unit_amount'];
                 }
             }
 
@@ -171,14 +243,15 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
                 }
 
                 if ($remaining >= $chargeAmount && $chargeAmount > 0) {
+                    $bondReceiptType = get_receipt_type_for_payment($bondPaymentType, $pdo);
                     $stmt = $pdo->prepare(
                         "INSERT INTO payments
                          (property_id, payment_type, amount, or_number, receipt_type,
                           payment_method, reference_number, payment_date, cashier_id, processed_by_user_id)
-                         VALUES (?, ?, ?, ?, 'AR', ?, ?, ?, ?, ?)"
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                     );
                     $stmt->execute([
-                        $propertyId, $bondPaymentType, $chargeAmount, $arNumber,
+                        $propertyId, $bondPaymentType, $chargeAmount, $arNumber, $bondReceiptType,
                         $paymentMethod, $referenceNum, $paymentDate, $user_id, $user_id,
                     ]);
                     $bondPaymentId       = (int)$pdo->lastInsertId();
@@ -200,17 +273,56 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
         // ── Car sticker payment ──────────────────────────────────────
         $stickerAmount = 0.0;
         if ($carStickerType && $remaining > 0) {
-            $stickerAmount = ($carStickerType === '4wheel') ? 200.0 : 150.0;
-            if ($remaining >= $stickerAmount) {
-                $stickerLabel = ($carStickerType === '4wheel') ? 'car_sticker_4wheel' : 'car_sticker_2wheel';
+            // Sanitize: only alphanumeric + underscore allowed
+            if (!preg_match('/^[a-z0-9_]+$/i', $carStickerType)) {
+                throw new \Exception('Invalid car sticker type.');
+            }
+            $variantCode = 'CAR_STICKER_' . strtoupper($carStickerType);
+            $varStmt = $pdo->prepare(
+                "SELECT pv.code, pv.unit_amount
+                 FROM product_variants pv
+                 JOIN products_services ps ON pv.product_id = ps.id
+                 WHERE pv.code = ? AND pv.status = 'active' AND ps.status = 'active'"
+            );
+            $varStmt->execute([$variantCode]);
+            $varRow = $varStmt->fetch(PDO::FETCH_ASSOC);
+
+            if ($varRow) {
+                $stickerAmount = $varRow['unit_amount'];
+                $stickerLabel  = strtolower($varRow['code']);
+
+                // Check good-standing restriction on variant → parent
+                $csProduct = $pdo->prepare("SELECT id FROM products_services WHERE code = 'CAR_STICKER' AND status = 'active'");
+                $csProduct->execute();
+                $csRow = $csProduct->fetch(PDO::FETCH_ASSOC);
+                $csVariant = $pdo->prepare("SELECT id FROM product_variants WHERE code = ?");
+                $csVariant->execute([$variantCode]);
+                $csVarRow = $csVariant->fetch(PDO::FETCH_ASSOC);
+                if ($csRow && resolve_good_standing_requirement($pdo, $csVarRow ? (int)$csVarRow['id'] : null, (int)$csRow['id'])) {
+                    if (!check_property_good_standing($pdo, $propertyId)) {
+                        throw new \Exception('This product requires good standing. The property has overdue dues — please settle them first.');
+                    }
+                }
+            } elseif ($carStickerType === '4wheel' || $carStickerType === '2wheel') {
+                // Legacy fallback: allow payment for 4wheel/2wheel if variant/product lookup fails, but enforce good standing
+                if (!check_property_good_standing($pdo, $propertyId)) {
+                    throw new \Exception('Car sticker payment requires good standing. The property has overdue dues — please settle them first.');
+                }
+                // Fallback sticker amount and label
+                $stickerAmount = ($carStickerType === '4wheel') ? 200.00 : 150.00;
+                $stickerLabel = 'car_sticker_' . $carStickerType;
+            }
+
+            if (bccomp((string)$remaining, (string)$stickerAmount, 2) >= 0) {
+                $stickerReceiptType = get_receipt_type_for_payment($stickerLabel, $pdo);
                 $stmt = $pdo->prepare(
                     "INSERT INTO payments
                      (property_id, payment_type, amount, or_number, receipt_type,
                       payment_method, reference_number, payment_date, cashier_id, processed_by_user_id)
-                     VALUES (?, ?, ?, ?, 'OR', ?, ?, ?, ?, ?)"
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 );
                 $stmt->execute([
-                    $propertyId, $stickerLabel, $stickerAmount, $orNumber,
+                    $propertyId, $stickerLabel, $stickerAmount, $orNumber, $stickerReceiptType,
                     $paymentMethod, $referenceNum, $paymentDate, $user_id, $user_id,
                 ]);
                 $carStickerPaymentId = (int)$pdo->lastInsertId();
@@ -224,7 +336,7 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
                 } catch (\Throwable $e) {
                     error_log('log_property_event CAR_STICKER_PAID failed: ' . $e->getMessage());
                 }
-                $remaining -= $stickerAmount;
+                $remaining = bcsub((string)$remaining, (string)$stickerAmount, 2);
             }
         }
 
@@ -235,14 +347,15 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
             $membershipDetails = get_membership_fee_details($pdo, $property);
             if ($membershipDetails) {
                 $amountForMembership = min($remaining, (float)$membershipDetails['amount']);
+                $membershipReceiptType = get_receipt_type_for_payment('membership_fee', $pdo);
                 $stmt = $pdo->prepare(
                     "INSERT INTO payments
                      (property_id, payment_type, amount, or_number, receipt_type,
                       payment_method, reference_number, payment_date, cashier_id, processed_by_user_id)
-                     VALUES (?, ?, ?, ?, 'OR', ?, ?, ?, ?, ?)"
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 );
                 $stmt->execute([
-                    $propertyId, 'membership_fee', $amountForMembership, $orNumber,
+                    $propertyId, 'membership_fee', $amountForMembership, $orNumber, $membershipReceiptType,
                     $paymentMethod, $referenceNum, $paymentDate, $user_id, $user_id,
                 ]);
                 $memPaymentId = (int)$pdo->lastInsertId();
@@ -356,14 +469,15 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
             }
 
             if ($remaining > 0) {
+                $duesReceiptType = get_receipt_type_for_payment('monthly_dues', $pdo);
                 $stmt = $pdo->prepare(
                     "INSERT INTO payments
                      (property_id, payment_type, amount, or_number, receipt_type,
                       payment_method, reference_number, payment_date, cashier_id, processed_by_user_id)
-                     VALUES (?, ?, ?, ?, 'OR', ?, ?, ?, ?, ?)"
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 );
                 $stmt->execute([
-                    $propertyId, 'monthly_dues', $remaining, $orNumber,
+                    $propertyId, 'monthly_dues', $remaining, $orNumber, $duesReceiptType,
                     $paymentMethod, $referenceNum, $paymentDate, $user_id, $user_id,
                 ]);
                 $duesPaymentId       = (int)$pdo->lastInsertId();
@@ -380,6 +494,29 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
             }
         }
 
+        // Event bus (H1) — emit payment.approved before commit so it's atomic.
+        // Multiple sub-payments may have been created in this transaction
+        // (bond, membership, dues). Emit one event per created payment id.
+        if (class_exists('EventBus')) {
+            foreach ([
+                ['id' => $bondPaymentId ?? 0, 'type' => $bondPaymentType ?? 'bond', 'amount' => isset($chargeAmount) ? (string)$chargeAmount : '0', 'or_number' => $arNumber ?? null],
+                ['id' => $memPaymentId  ?? 0, 'type' => 'membership_fee',         'amount' => isset($amountForMembership) ? (string)$amountForMembership : '0', 'or_number' => $orNumber ?? null],
+                ['id' => $duesPaymentId ?? 0, 'type' => 'monthly_dues',           'amount' => isset($remaining) ? (string)$remaining : '0',           'or_number' => $orNumber ?? null],
+            ] as $evt) {
+                if ((int)$evt['id'] > 0) {
+                    EventBus::emit($pdo, 'payment.approved', [
+                        'payment_id'     => (int)$evt['id'],
+                        'property_id'    => (int)$propertyId,
+                        'payment_type'   => (string)$evt['type'],
+                        'amount'         => (string)$evt['amount'],
+                        'or_number'      => $evt['or_number'],
+                        'payment_method' => $paymentMethod,
+                        'payment_date'   => $paymentDate,
+                    ], 'payments', 'process_payment', $user_id);
+                }
+            }
+        }
+
         $pdo->commit();
     } catch (\Throwable $e) {
         if ($pdo->inTransaction()) {
@@ -387,6 +524,12 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
         }
         http_response_code(500);
         return ['status' => 'error', 'message' => $e->getMessage()];
+    }
+
+    // Event bus dispatch — post-commit, isolated; never throws.
+    if (class_exists('EventBus')) {
+        try { EventBus::dispatch_pending($pdo); }
+        catch (\Throwable $e) { error_log('[EventBus] dispatch after process_payment: ' . $e->getMessage()); }
     }
 
     // ── Post-commit: non-critical work ───────────────────────────────
@@ -422,7 +565,7 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
         }
         if ($duesPaymentId && $remaining > 0) {
             $penaltiesPaid = $totalPenaltiesPaid ?? '0.00';
-            $duesOnly = bcsub(number_format($remaining, 2, '.', ''), $penaltiesPaid, 2);
+            $duesOnly = bcsub(number_format((float)$remaining, 2, '.', ''), $penaltiesPaid, 2);
             if (bccomp($duesOnly, '0', 2) > 0) {
                 $desc = "Payment received: Monthly Dues - Blk {$blk} Lot {$lot} (OR# {$orNumber})";
                 create_payment_journal_entry(
@@ -440,12 +583,12 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
                 );
             }
         }
-        if ($carStickerPaymentId && $stickerAmount > 0) {
-            $label = ($carStickerType === '4wheel') ? '4-Wheel' : '2/3-Wheel';
+        if ($carStickerPaymentId && bccomp((string)$stickerAmount, '0', 2) > 0) {
+            $label = ucwords(str_replace('_', ' ', str_replace('car_sticker_', '', $stickerLabel)));
             $desc  = "Payment received: Car Sticker ({$label}) - Blk {$blk} Lot {$lot} (OR# {$orNumber})";
             create_payment_journal_entry(
                 $pdo, $carStickerPaymentId, 'car_sticker',
-                number_format($stickerAmount, 2, '.', ''), $paymentMethod,
+                number_format((float)$stickerAmount, 2, '.', ''), $paymentMethod,
                 $paymentDate, $orNumber, $desc, $user_id
             );
         }
@@ -554,15 +697,23 @@ function handle_process_service_payment(PDO $pdo, array $data, int $user_id, str
         return ['status' => 'error', 'message' => 'Property not found.'];
     }
 
-    // ── Fetch product ────────────────────────────────────────────────────────
+    // ── Fetch product (M1: include inventory_item_id when column exists) ────
+    $hasInvCol = (bool) $pdo->query(
+        "SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'products_services'
+           AND COLUMN_NAME = 'inventory_item_id' LIMIT 1"
+    )->fetchColumn();
+    $prodCols = "id, code, name, unit_amount, gl_account, category"
+              . ($hasInvCol ? ", inventory_item_id" : "");
     $prod_stmt = $pdo->prepare(
-        "SELECT id, code, name, unit_amount, gl_account, category FROM products_services WHERE id = ?"
+        "SELECT {$prodCols} FROM products_services WHERE id = ? AND status = 'active'"
     );
     $prod_stmt->execute([$product_id]);
     $product = $prod_stmt->fetch(\PDO::FETCH_ASSOC);
     if (!$product) {
         http_response_code(404);
-        return ['status' => 'error', 'message' => 'Product/Service not found.'];
+        return ['status' => 'error', 'message' => 'Product/Service not found or is inactive.'];
     }
 
     // ── Resolve price: property override → catalog ───────────────────────────
@@ -583,28 +734,56 @@ function handle_process_service_payment(PDO $pdo, array $data, int $user_id, str
         return ['status' => 'error', 'message' => 'Product amount must be greater than zero.'];
     }
 
+    // ── Good standing enforcement ────────────────────────────────────────────
+    if (resolve_good_standing_requirement($pdo, null, $product_id)) {
+        if (!check_property_good_standing($pdo, $property_id)) {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => 'This product requires good standing. The property has overdue dues — please settle them first.'];
+        }
+    }
+
     // ── Convert product code to payment_type slug ────────────────────────────
     $payment_type = strtolower($product['code']);
 
     $pdo->beginTransaction();
     try {
         // ── 1. Payment record ────────────────────────────────────────────────
+        $adhocReceiptType = get_receipt_type_for_payment($payment_type, $pdo);
         $pay_stmt = $pdo->prepare(
             "INSERT INTO payments
              (property_id, payment_type, amount, or_number, receipt_type,
               payment_method, reference_number, payment_date,
               cashier_id, processed_by_user_id)
-             VALUES (?, ?, ?, ?, 'OR', ?, ?, ?, ?, ?)"
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         $pay_stmt->execute([
-            $property_id, $payment_type, $amount, $or_number,
+            $property_id, $payment_type, $amount, $or_number, $adhocReceiptType,
             $payment_method !== '' ? $payment_method : null,
             $reference_num !== '' ? $reference_num : null,
             $payment_date, $user_id, $user_id,
         ]);
         $payment_id = (int)$pdo->lastInsertId();
 
-        // ── 2. Auto-invoice ──────────────────────────────────────────────────
+        // ── 1a. Inventory deduction (M1) ─────────────────────────────────────
+        // If this product is linked to an inventory item, atomically decrement
+        // stock inside the same transaction. Rollback (insufficient stock)
+        // bubbles up via exception → entire payment is rolled back.
+        $invItemId = $hasInvCol ? (int)($product['inventory_item_id'] ?? 0) : 0;
+        if ($invItemId > 0) {
+            // Quantity sold per service-payment line is always 1 (catalog-driven POS).
+            $qtySold = 1;
+            $upd = $pdo->prepare(
+                "UPDATE inventory
+                    SET quantity = quantity - ?
+                  WHERE id = ? AND quantity >= ?"
+            );
+            $upd->execute([$qtySold, $invItemId, $qtySold]);
+            if ($upd->rowCount() === 0) {
+                throw new \Exception('Insufficient stock for this product. Sale cancelled.');
+            }
+        }
+
+
         $invoice_number = generate_invoice_number($pdo);
         $inv_stmt = $pdo->prepare(
             "INSERT INTO invoices
@@ -645,6 +824,20 @@ function handle_process_service_payment(PDO $pdo, array $data, int $user_id, str
              VALUES (?, ?, ?, ?)"
         )->execute([$invoice_id, $payment_id, $amount, $user_id]);
 
+        // Event bus (H1) — emit payment.approved before commit so it's atomic.
+        if (class_exists('EventBus')) {
+            EventBus::emit($pdo, 'payment.approved', [
+                'payment_id'     => (int)$payment_id,
+                'property_id'    => (int)$property_id,
+                'payment_type'   => (string)$payment_type,
+                'amount'         => (string)$amount,
+                'or_number'      => $or_number,
+                'payment_method' => $payment_method,
+                'payment_date'   => $payment_date,
+                'invoice_id'     => (int)$invoice_id,
+            ], 'payments', 'process_service_payment', $user_id);
+        }
+
         $pdo->commit();
     } catch (\Throwable $e) {
         if ($pdo->inTransaction()) {
@@ -653,6 +846,12 @@ function handle_process_service_payment(PDO $pdo, array $data, int $user_id, str
         error_log('process_service_payment error: ' . $e->getMessage());
         http_response_code(500);
         return ['status' => 'error', 'message' => 'An internal error occurred. Please try again.'];
+    }
+
+    // Event bus dispatch — post-commit, isolated; never throws.
+    if (class_exists('EventBus')) {
+        try { EventBus::dispatch_pending($pdo); }
+        catch (\Throwable $e) { error_log('[EventBus] dispatch after process_service_payment: ' . $e->getMessage()); }
     }
 
     // ── Post-commit: journal entry + logging (non-critical) ──────────────────
@@ -734,7 +933,7 @@ function handle_save_payment(PDO $pdo, array $data, int $user_id, string $role, 
         $oldStmt->execute([$id]);
         $oldPayment = $oldStmt->fetch(PDO::FETCH_ASSOC);
 
-        $newReceiptType = get_receipt_type_for_payment($data['payment_type']);
+        $newReceiptType = get_receipt_type_for_payment($data['payment_type'], $pdo);
         $params[':receipt_type']        = $newReceiptType;
         $params[':updated_by_user_id']  = $user_id;
 
@@ -869,14 +1068,30 @@ function handle_delete_payment(PDO $pdo, array $data, int $user_id, string $role
                 error_log('payment_deletions_log insert failed: ' . $e->getMessage());
             }
 
-            // Reverse linked journal entry
+            // Reverse linked journal entry — with fallback lookup (L2 fix)
             try {
                 $jeId = $deleted['journal_entry_id'] ?? null;
+                if (!$jeId) {
+                    // Fallback: locate any non-reversing JE sourced from this payment
+                    $fbStmt = $pdo->prepare(
+                        "SELECT id FROM journal_entries
+                         WHERE source_type = 'payment' AND source_id = ? AND entry_type != 'reversing'
+                         ORDER BY id DESC LIMIT 1"
+                    );
+                    $fbStmt->execute([(int)$deleted['id']]);
+                    $jeId = $fbStmt->fetchColumn() ?: null;
+                }
                 if ($jeId) {
                     create_reversing_auto_journal_entry($pdo, (int)$jeId, $user_id);
                 }
             } catch (\Throwable $e) {
                 error_log('Auto-JE reversal (delete_payment) failed: ' . $e->getMessage());
+            }
+
+            // L5: record the voided OR/AR number in the BIR audit gap log
+            $orNum = $deleted['or_number'] ?? '';
+            if ($orNum !== '' && $orNum !== null && function_exists('log_voided_or_number')) {
+                log_voided_or_number($pdo, (string)$orNum, (int)$deleted['id'], $user_id, 'payment_deleted');
             }
 
             $delPropId = (int)$deleted['property_id'];
@@ -908,12 +1123,30 @@ function handle_delete_payment(PDO $pdo, array $data, int $user_id, string $role
             }
         }
 
+        // Event bus (H1) — emit before commit so it's atomic with the DELETE.
+        if (class_exists('EventBus') && $deleted) {
+            EventBus::emit($pdo, 'payment.deleted', [
+                'payment_id'        => (int)$deleted['id'],
+                'property_id'       => (int)$deleted['property_id'],
+                'payment_type'      => $deleted['payment_type'] ?? null,
+                'amount'            => (string)($deleted['amount'] ?? '0'),
+                'or_number'         => $deleted['or_number'] ?? null,
+                'journal_entry_id'  => isset($deleted['journal_entry_id']) ? (int)$deleted['journal_entry_id'] : null,
+            ], 'payments', 'delete_payment', $user_id);
+        }
+
         $pdo->commit();
     } catch (\Exception $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
         throw $e;
+    }
+
+    // Event bus dispatch — post-commit, isolated; never throws.
+    if (class_exists('EventBus')) {
+        try { EventBus::dispatch_pending($pdo); }
+        catch (\Throwable $e) { error_log('[EventBus] dispatch after delete_payment: ' . $e->getMessage()); }
     }
 
     // Post-payment automation
@@ -1011,7 +1244,7 @@ function handle_bulk_update_payments(PDO $pdo, array $data, int $user_id, string
 
                 // Auto-update receipt_type when payment_type changes
                 if ($field === 'payment_type') {
-                    $newRT    = get_receipt_type_for_payment($value);
+                    $newRT    = get_receipt_type_for_payment($value, $pdo);
                     $rtParams = array_merge([$newRT], array_map('intval', $ids));
                     $pdo->prepare("UPDATE payments SET receipt_type = ? WHERE id IN ({$placeholders})")
                         ->execute($rtParams);

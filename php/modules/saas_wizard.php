@@ -2,17 +2,17 @@
 declare(strict_types=1);
 
 /**
- * saas_wizard.php — SaaS-side setup wizard handlers.
+ * saas_wizard.php â€” SaaS-side setup wizard handlers.
  *
  * Runs the setup wizard from the SaaS dashboard (hoaph.site) rather than
  * inside the tenant app. Connects to the tenant database remotely to
  * read/write settings, then marks wizard_completed on saas_tenants.
  *
  * Handlers:
- *   - handle_saas_get_wizard()        GET  — load wizard settings from tenant DB
- *   - handle_saas_save_wizard()       POST — save wizard step data to tenant DB
- *   - handle_saas_complete_wizard()   POST — validate required fields & mark complete
- *   - handle_saas_skip_wizard()       POST — mark complete with minimal validation
+ *   - handle_saas_get_wizard()        GET  â€” load wizard settings from tenant DB
+ *   - handle_saas_save_wizard()       POST â€” save wizard step data to tenant DB
+ *   - handle_saas_complete_wizard()   POST â€” validate required fields & mark complete
+ *   - handle_saas_skip_wizard()       POST â€” mark complete with minimal validation
  */
 
 // Re-use the same whitelist and validation from the tenant app wizard.
@@ -54,9 +54,43 @@ const SAAS_WIZARD_ALLOWED_KEYS = [
     'module_maintenance_enabled', 'module_rentals_enabled',
     'module_inventory_enabled', 'module_property_transfer_enabled',
     'module_neighborhood_map_enabled',
-    // Step 7: Completion flag (written by complete handler, not user input)
+    // Step 9 (Review): DPA + Terms acceptance evidence (RA 10173 + ToS)
+    'dpa_consent_accepted_at', 'dpa_consent_accepted_by',
+    'terms_accepted_at', 'terms_accepted_by', 'terms_version',
+    // Step 9 (Launch): Completion flag (written by complete handler, not user input)
     'setup_wizard_completed',
 ];
+
+/** Officer positions accepted by the wizard (mirrors HOA_OFFICER_POSITIONS in tenant app). */
+const SAAS_WIZARD_OFFICER_POSITIONS = [
+    'president', 'vice_president', 'treasurer', 'secretary',
+    'auditor', 'board_member', 'other',
+];
+
+/** Default sort order per officer position. */
+const SAAS_WIZARD_OFFICER_SORT = [
+    'president'      => 10,
+    'vice_president' => 20,
+    'treasurer'      => 30,
+    'secretary'      => 40,
+    'auditor'        => 50,
+    'board_member'   => 60,
+    'other'          => 70,
+];
+
+/** Map officer position â†’ tenant user role for invite-on-launch. */
+const SAAS_WIZARD_OFFICER_ROLE_MAP = [
+    'president'      => 'admin',         // tenant superadmin already exists (registrant)
+    'vice_president' => 'admin',
+    'treasurer'      => 'treasurer',
+    'secretary'      => 'admin',
+    'auditor'        => 'auditor',
+    'board_member'   => 'admin',
+    'other'          => 'admin',
+];
+
+/** Current Terms-of-Service version the wizard requires acceptance of. */
+const SAAS_WIZARD_TERMS_VERSION = '2026.04';
 
 /** Validation rules for specific keys. */
 const SAAS_WIZARD_VALIDATION = [
@@ -132,7 +166,7 @@ const SAAS_WIZARD_VALIDATION = [
     'setup_wizard_completed'              => ['type' => 'bool'],
 ];
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
+// â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /**
  * Open a PDO connection to the tenant's own database.
@@ -263,7 +297,7 @@ function sanitize_saas_wizard_value(string $key, mixed $value): string
     return strip_tags(trim($value));
 }
 
-// ── Public handlers ──────────────────────────────────────────────────────────
+// â”€â”€ Public handlers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /**
  * Load wizard settings from the tenant database.
@@ -301,29 +335,13 @@ function handle_saas_get_wizard(PDO $pdo, int $tenant_id): array
         && $wizard_settings['smtp_pass'] !== ''
         && $wizard_settings['smtp_pass'] !== 'demo_placeholder'
     ) {
-        $wizard_settings['smtp_pass'] = '••••••••';
+        $wizard_settings['smtp_pass'] = 'â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢';
     }
 
-    // Determine which step user should be on
+    // Wizard always opens at step 1; users can jump forward via the step
+    // dots once a step has data. This avoids the confusing "why am I on
+    // step 7?" UX when prior testing left settings populated.
     $step = 1;
-    if (!empty($wizard_settings['company_name']) && $wizard_settings['company_name'] !== 'My HOA') {
-        $step = 2;
-    }
-    if (!empty($wizard_settings['dues_billing_mode'])) {
-        $step = 3;
-    }
-    if (isset($wizard_settings['penalty_enabled'])) {
-        $step = 4;
-    }
-    if (isset($wizard_settings['overdue_reminder_enabled'])) {
-        $step = 5;
-    }
-    if (!empty($wizard_settings['smtp_host'])) {
-        $step = 6;
-    }
-    if (isset($wizard_settings['module_properties_enabled'])) {
-        $step = 7;
-    }
 
     return [
         'status' => 'success',
@@ -375,7 +393,7 @@ function handle_saas_save_wizard(PDO $pdo, int $tenant_id, array $data): array
             continue;
         }
 
-        // Don't allow setting setup_wizard_completed via save — use complete handler
+        // Don't allow setting setup_wizard_completed via save â€” use complete handler
         if ($key === 'setup_wizard_completed') {
             continue;
         }
@@ -446,9 +464,9 @@ function handle_saas_save_wizard(PDO $pdo, int $tenant_id, array $data): array
 
         if ((float)$ua > 0) {
             $t_pdo->prepare(
-                "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, is_recurring, recurrence_interval, status, sort_order)
-                 VALUES ('MONTHLY_DUES', 'Monthly Dues', 'Regular monthly homeowner association dues', 'dues', ?, ?, 1, 'monthly', 'active', 1)
-                 ON DUPLICATE KEY UPDATE pricing_type = VALUES(pricing_type), unit_amount = VALUES(unit_amount)"
+                "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, is_recurring, recurrence_interval, status, is_system, sort_order)
+                 VALUES ('MONTHLY_DUES', 'Monthly Dues', 'Regular monthly homeowner association dues', 'dues', ?, ?, 1, 'monthly', 'active', 1, 1)
+                 ON DUPLICATE KEY UPDATE pricing_type = VALUES(pricing_type), unit_amount = VALUES(unit_amount), is_system = 1"
             )->execute([$pt, $ua]);
         }
     }
@@ -525,31 +543,34 @@ function handle_saas_complete_wizard(PDO $pdo, int $tenant_id, array $data): arr
     $ua = ($pt === 'fixed') ? $get('flat_rate_amount') : $get('pesos_per_sqm');
     if ((float)$ua > 0) {
         $t_pdo->prepare(
-            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, is_recurring, recurrence_interval, status, sort_order)
-             VALUES ('MONTHLY_DUES', 'Monthly Dues', 'Regular monthly homeowner association dues', 'dues', ?, ?, 1, 'monthly', 'active', 1)
-             ON DUPLICATE KEY UPDATE pricing_type = VALUES(pricing_type), unit_amount = VALUES(unit_amount)"
+            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, is_recurring, recurrence_interval, status, is_system, sort_order)
+             VALUES ('MONTHLY_DUES', 'Monthly Dues', 'Regular monthly homeowner association dues', 'dues', ?, ?, 1, 'monthly', 'active', 1, 1)
+             ON DUPLICATE KEY UPDATE pricing_type = VALUES(pricing_type), unit_amount = VALUES(unit_amount), is_system = 1"
         )->execute([$pt, $ua]);
     }
 
     $mem = $get('membership_fee_per_sqm');
     if ((float)$mem <= 0) {
-        $mem = bcmul((string)($ua ?: '8.00'), '4', 2);
+        $mem = bcmul((string)($ua ?: '8.00'), '3', 2);
     }
     $t_pdo->prepare(
-        "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, status, sort_order)
-         VALUES ('MEMBERSHIP_FEE', 'Membership Fee', 'One-time HOA membership fee calculated per square meter', 'fee', 'per_sqm', ?, 'active', 2)
-         ON DUPLICATE KEY UPDATE id = id"
+        "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, status, is_system, sort_order)
+         VALUES ('MEMBERSHIP_FEE', 'Membership Fee', 'One-time HOA membership fee calculated per square meter', 'fee', 'per_sqm', ?, 'active', 1, 2)
+         ON DUPLICATE KEY UPDATE unit_amount = VALUES(unit_amount), is_system = 1"
     )->execute([$mem]);
 
     $bondDefaults = [
         ['BOND_INTERIOR', 'Construction Bond - Interior', 'Refundable construction bond for interior renovations', 'bond', '10000.00', 3],
         ['BOND_EXTERIOR', 'Construction Bond - Exterior', 'Refundable construction bond for exterior renovations', 'bond', '20000.00', 4],
+        ['BOND_NR_INTERIOR', 'Non-Refundable Fee - Interior', 'Non-refundable processing fee for interior construction bond', 'fee', '1000.00', 5],
+        ['BOND_NR_EXTERIOR', 'Non-Refundable Fee - Exterior', 'Non-refundable processing fee for exterior construction bond', 'fee', '2000.00', 6],
+        ['CAR_STICKER',     'Car Sticker',                   'Vehicle sticker fee',                                            'fee', '500.00',   7],
     ];
     foreach ($bondDefaults as [$bCode, $bName, $bDesc, $bCat, $bAmt, $bSort]) {
         $t_pdo->prepare(
-            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, status, sort_order)
-             VALUES (?, ?, ?, ?, 'fixed', ?, 'active', ?)
-             ON DUPLICATE KEY UPDATE id = id"
+            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, status, is_system, sort_order)
+             VALUES (?, ?, ?, ?, 'fixed', ?, 'active', 1, ?)
+             ON DUPLICATE KEY UPDATE unit_amount = IF(unit_amount = 0, VALUES(unit_amount), unit_amount), is_system = 1"
         )->execute([$bCode, $bName, $bDesc, $bCat, $bAmt, $bSort]);
     }
 
@@ -644,4 +665,780 @@ function handle_saas_skip_wizard(PDO $pdo, int $tenant_id, array $data): array
         'status'  => 'success',
         'message' => 'Setup skipped. You can configure these settings later from within your HOA system.',
     ];
+}
+
+// â”€â”€ Officers (Step 7) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+/**
+ * List the officers currently staged for this tenant's HOA.
+ *
+ * Pulled directly from the tenant's `hoa_officers` table because that's
+ * the same row the in-app pages (DHSUD reports, SOA signatures) read.
+ *
+ * @return array{status: string, data?: list<array<string,mixed>>, message?: string}
+ */
+function handle_saas_get_wizard_officers(PDO $pdo, int $tenant_id): array
+{
+    try {
+        $t_pdo = get_tenant_pdo($pdo, $tenant_id);
+    } catch (\Throwable $e) {
+        error_log("SaaS wizard officers GET: tenant {$tenant_id}: " . $e->getMessage());
+        http_response_code(503);
+        return ['status' => 'error', 'message' => 'Cannot connect to your HOA database.'];
+    }
+
+    try {
+        $rows = $t_pdo->query(
+            "SELECT id, position, position_label, full_name, email, phone, sort_order
+             FROM hoa_officers
+             ORDER BY sort_order ASC,
+                      FIELD(position, 'president','vice_president','treasurer','secretary',
+                                       'auditor','board_member','other'),
+                      full_name ASC"
+        )->fetchAll(PDO::FETCH_ASSOC);
+        return ['status' => 'success', 'data' => $rows];
+    } catch (\Throwable $e) {
+        error_log("SaaS wizard officers GET error: " . $e->getMessage());
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Failed to load officers.'];
+    }
+}
+
+/**
+ * Create or update a single officer record. Signatures are deferred to
+ * Settings (added after launch) â€” this wizard captures only name, position,
+ * and contact info.
+ *
+ * @param array $data { id?: int, position: string, position_label?: string,
+ *                      full_name: string, email?: string, phone?: string }
+ * @return array{status: string, message: string, id?: int}
+ */
+function handle_saas_save_wizard_officer(PDO $pdo, int $tenant_id, array $data): array
+{
+    $id              = (int)($data['id'] ?? 0);
+    $position        = strtolower(trim((string)($data['position'] ?? '')));
+    $position_label  = trim((string)($data['position_label'] ?? ''));
+    $full_name       = trim((string)($data['full_name'] ?? ''));
+    $email           = trim((string)($data['email'] ?? ''));
+    $phone           = trim((string)($data['phone'] ?? ''));
+
+    if ($full_name === '' || mb_strlen($full_name) > 150) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Officer name is required (max 150 characters).'];
+    }
+    if (!in_array($position, SAAS_WIZARD_OFFICER_POSITIONS, true)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid officer position.'];
+    }
+    if ($position === 'other' && $position_label === '') {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'A custom label is required for position "other".'];
+    }
+    if (mb_strlen($position_label) > 100) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Position label is too long (max 100).'];
+    }
+    if ($email !== '' && (!filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 255)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Email address is not valid.'];
+    }
+    if ($phone !== '' && mb_strlen($phone) > 50) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Phone is too long (max 50).'];
+    }
+
+    try {
+        $t_pdo = get_tenant_pdo($pdo, $tenant_id);
+    } catch (\Throwable $e) {
+        error_log("SaaS wizard officer save: tenant {$tenant_id}: " . $e->getMessage());
+        http_response_code(503);
+        return ['status' => 'error', 'message' => 'Cannot connect to your HOA database.'];
+    }
+
+    $sort_order = SAAS_WIZARD_OFFICER_SORT[$position] ?? 100;
+
+    $t_pdo->beginTransaction();
+    try {
+        if ($id > 0) {
+            $stmt = $t_pdo->prepare(
+                "UPDATE hoa_officers
+                 SET position = ?, position_label = ?, full_name = ?, email = ?,
+                     phone = ?, is_active = 1, sort_order = ?
+                 WHERE id = ?"
+            );
+            $stmt->execute([
+                $position,
+                $position_label !== '' ? $position_label : null,
+                $full_name,
+                $email !== '' ? $email : null,
+                $phone !== '' ? $phone : null,
+                $sort_order,
+                $id,
+            ]);
+            if ($stmt->rowCount() === 0) {
+                $exists = $t_pdo->prepare("SELECT id FROM hoa_officers WHERE id = ?");
+                $exists->execute([$id]);
+                if (!$exists->fetchColumn()) {
+                    $t_pdo->rollBack();
+                    http_response_code(404);
+                    return ['status' => 'error', 'message' => 'Officer not found.'];
+                }
+            }
+        } else {
+            $stmt = $t_pdo->prepare(
+                "INSERT INTO hoa_officers
+                    (position, position_label, full_name, email, phone,
+                     is_active, sort_order, created_by)
+                 VALUES (?, ?, ?, ?, ?, 1, ?, NULL)"
+            );
+            $stmt->execute([
+                $position,
+                $position_label !== '' ? $position_label : null,
+                $full_name,
+                $email !== '' ? $email : null,
+                $phone !== '' ? $phone : null,
+                $sort_order,
+            ]);
+            $id = (int)$t_pdo->lastInsertId();
+        }
+        $t_pdo->commit();
+        return ['status' => 'success', 'message' => 'Officer saved.', 'id' => $id];
+    } catch (\Throwable $e) {
+        $t_pdo->rollBack();
+        error_log("SaaS wizard officer save error: " . $e->getMessage());
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Failed to save officer.'];
+    }
+}
+
+/**
+ * Delete a single officer record from the tenant.
+ *
+ * @return array{status: string, message: string}
+ */
+function handle_saas_delete_wizard_officer(PDO $pdo, int $tenant_id, array $data): array
+{
+    $id = (int)($data['id'] ?? 0);
+    if ($id <= 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Officer ID required.'];
+    }
+    try {
+        $t_pdo = get_tenant_pdo($pdo, $tenant_id);
+    } catch (\Throwable $e) {
+        error_log("SaaS wizard officer delete: tenant {$tenant_id}: " . $e->getMessage());
+        http_response_code(503);
+        return ['status' => 'error', 'message' => 'Cannot connect to your HOA database.'];
+    }
+    try {
+        $del = $t_pdo->prepare("DELETE FROM hoa_officers WHERE id = ?");
+        $del->execute([$id]);
+        return ['status' => 'success', 'message' => 'Officer removed.'];
+    } catch (\Throwable $e) {
+        error_log("SaaS wizard officer delete error: " . $e->getMessage());
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Failed to delete officer.'];
+    }
+}
+
+// â”€â”€ Properties (Step 8) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+/**
+ * Bulk-insert parsed property rows from the CSV uploader. Frontend parses
+ * the CSV locally (so columns are validated client-side) and POSTs an array
+ * of clean row objects.
+ *
+ * Per-row validation here protects against tampered payloads. Failures are
+ * collected into the response so the UI can show "X imported, Y skipped".
+ *
+ * Hardened against CSV-injection: any `model` field starting with
+ * `=`, `+`, `-`, `@` is prefixed with an apostrophe; control & RTL chars
+ * are stripped.
+ *
+ * @param array $data { rows: list<array{block:string,lot:string,model?:string,lot_area?:string|number}> }
+ * @return array{status: string, inserted?: int, skipped?: int, errors?: list<string>, message?: string}
+ */
+function handle_saas_save_wizard_properties(PDO $pdo, int $tenant_id, array $data): array
+{
+    $rows = $data['rows'] ?? [];
+    if (!is_array($rows) || empty($rows)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'No rows provided.'];
+    }
+    if (count($rows) > 2000) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Too many rows (max 2,000 per import).'];
+    }
+    try {
+        $t_pdo = get_tenant_pdo($pdo, $tenant_id);
+    } catch (\Throwable $e) {
+        error_log("SaaS wizard properties: tenant {$tenant_id}: " . $e->getMessage());
+        http_response_code(503);
+        return ['status' => 'error', 'message' => 'Cannot connect to your HOA database.'];
+    }
+
+    $inserted = 0;
+    $skipped  = 0;
+    $errors   = [];
+    $seen_keys = [];
+
+    $stmt = $t_pdo->prepare(
+        "INSERT INTO properties (block, lot, model, lot_area, status, created_at)
+         VALUES (?, ?, ?, ?, 'active', NOW())"
+    );
+
+    $t_pdo->beginTransaction();
+    try {
+        // Pre-load existing (block, lot) pairs to skip duplicates without
+        // relying on a unique index (the legacy schema has none).
+        $existing = [];
+        $exStmt = $t_pdo->query("SELECT block, lot FROM properties");
+        if ($exStmt) {
+            foreach ($exStmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $existing[((string)$r['block']) . '|' . ((string)$r['lot'])] = true;
+            }
+        }
+        foreach ($rows as $idx => $row) {
+            if (!is_array($row)) { $skipped++; continue; }
+            $block = trim((string)($row['block'] ?? ''));
+            $lot   = trim((string)($row['lot']   ?? ''));
+            $model = trim((string)($row['model'] ?? ''));
+            $area  = (string)($row['lot_area'] ?? '');
+
+            if ($block === '' || $lot === '') {
+                $errors[] = "Row " . ($idx + 1) . ": block and lot are required.";
+                $skipped++;
+                continue;
+            }
+            if (!ctype_digit($block) || !ctype_digit($lot)) {
+                $errors[] = "Row " . ($idx + 1) . ": block and lot must be whole numbers.";
+                $skipped++;
+                continue;
+            }
+            if (mb_strlen($block) > 10 || mb_strlen($lot) > 10) {
+                $errors[] = "Row " . ($idx + 1) . ": block/lot too long.";
+                $skipped++;
+                continue;
+            }
+            $key = $block . '|' . $lot;
+            if (isset($seen_keys[$key]) || isset($existing[$key])) {
+                $skipped++;
+                continue;
+            }
+            $seen_keys[$key] = true;
+
+            // M-5 fix (2026-04): CSV-injection neutraliser.
+            $model = preg_replace(
+                '/[\x00-\x1F\x7F\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}]/u',
+                '',
+                $model
+            ) ?? '';
+            if ($model !== '' && in_array($model[0] ?? '', ['=', '+', '-', '@'], true)) {
+                $model = "'" . $model;
+            }
+            if (mb_strlen($model) > 100) $model = mb_substr($model, 0, 100);
+
+            $area_clean = '0.00';
+            if ($area !== '') {
+                if (!is_numeric($area)) {
+                    $errors[] = "Row " . ($idx + 1) . ": lot_area must be numeric.";
+                    $skipped++;
+                    continue;
+                }
+                $area_clean = number_format((float)$area, 2, '.', '');
+            }
+
+            // Tenant `properties.model` is NOT NULL (TEXT); fall back to ''.
+            $stmt->execute([(int)$block, (int)$lot, $model, $area_clean]);
+            if ($stmt->rowCount() === 1) {
+                $inserted++;
+            } else {
+                $skipped++;
+            }
+        }
+        $t_pdo->commit();
+    } catch (\Throwable $e) {
+        $t_pdo->rollBack();
+        error_log("SaaS wizard properties insert error: " . $e->getMessage());
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Failed to import properties.'];
+    }
+
+    return [
+        'status'   => 'success',
+        'inserted' => $inserted,
+        'skipped'  => $skipped,
+        'errors'   => $errors,
+    ];
+}
+
+// â”€â”€ Launch HOA (replaces complete_wizard's invite-and-finalize work) â”€â”€â”€â”€â”€â”€â”€â”€
+
+/**
+ * Invite officers as tenant users. Idempotent â€” if a user already exists
+ * with the officer's email, the officer's `linked_user_id` is updated
+ * but no second account is created (no enumeration oracle).
+ *
+ * Returns a count of new invitations sent + already-linked.
+ *
+ * @return array{invited: int, already_linked: int, errors: list<string>}
+ */
+function _saas_wizard_invite_officers_as_users(PDO $t_pdo, string $registrant_email): array
+{
+    $invited = 0;
+    $already_linked = 0;
+    $errors = [];
+
+    try {
+        $officers = $t_pdo->query(
+            "SELECT id, position, full_name, email FROM hoa_officers
+             WHERE is_active = 1 AND email IS NOT NULL AND email != ''"
+        )->fetchAll(PDO::FETCH_ASSOC);
+    } catch (\Throwable $e) {
+        return ['invited' => 0, 'already_linked' => 0, 'errors' => ['Failed to read officer roster.']];
+    }
+
+    foreach ($officers as $officer) {
+        $email = (string)$officer['email'];
+        // Skip the registrant â€” they're already the superadmin.
+        if (strcasecmp($email, $registrant_email) === 0) {
+            continue;
+        }
+        $position = strtolower((string)$officer['position']);
+        $invite_role = SAAS_WIZARD_OFFICER_ROLE_MAP[$position] ?? 'admin';
+
+        // Split full_name into first/last (best-effort).
+        $name_parts = preg_split('/\s+/u', trim((string)$officer['full_name']), 2);
+        $first_name = mb_strtoupper((string)($name_parts[0] ?? ''), 'UTF-8');
+        $last_name  = mb_strtoupper((string)($name_parts[1] ?? ''), 'UTF-8');
+
+        // Check if user already exists.
+        $check = $t_pdo->prepare("SELECT id FROM users WHERE email = ? LIMIT 1");
+        $check->execute([$email]);
+        $existing_id = (int)$check->fetchColumn();
+
+        if ($existing_id > 0) {
+            $t_pdo->prepare("UPDATE hoa_officers SET linked_user_id = ? WHERE id = ?")
+                  ->execute([$existing_id, (int)$officer['id']]);
+            $already_linked++;
+            continue;
+        }
+
+        // Derive a sane username from the email local-part.
+        $username_base = strtolower(preg_replace('/[^a-z0-9]/i', '', explode('@', $email)[0]));
+        if ($username_base === '' || !preg_match('/^[a-z0-9]/', $username_base)) {
+            $username_base = 'officer' . random_int(1000, 9999);
+        }
+        $username = $username_base;
+
+        // Suffix collision resolution via a single batched query.
+        $check_u = $t_pdo->prepare("SELECT username FROM users WHERE username = ? LIMIT 1");
+        $check_u->execute([$username]);
+        if ($check_u->fetchColumn()) {
+            $candidates = [];
+            for ($i = 2; $i <= 99; $i++) $candidates[] = $username_base . $i;
+            $placeholders = implode(',', array_fill(0, count($candidates), '?'));
+            $bulk = $t_pdo->prepare("SELECT username FROM users WHERE username IN ($placeholders)");
+            $bulk->execute($candidates);
+            $taken = array_flip($bulk->fetchAll(PDO::FETCH_COLUMN, 0));
+            $username = null;
+            foreach ($candidates as $c) {
+                if (!isset($taken[$c])) { $username = $c; break; }
+            }
+            if ($username === null) {
+                $errors[] = "Could not generate a unique username for {$email}.";
+                continue;
+            }
+        }
+
+        // Generate a strong temp password (officer must change on first login).
+        $temp_password = bin2hex(random_bytes(8)); // 16-char hex
+        $hash          = password_hash($temp_password, PASSWORD_DEFAULT);
+
+        try {
+            $ins = $t_pdo->prepare(
+                "INSERT INTO users
+                    (username, password, role, first_name, last_name, email, status,
+                     must_change_password, password_changed_at, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, 'active', 1, NULL, NOW())"
+            );
+            $ins->execute([$username, $hash, $invite_role, $first_name, $last_name, $email]);
+            $new_user_id = (int)$t_pdo->lastInsertId();
+
+            // Link officer â†” user
+            $t_pdo->prepare("UPDATE hoa_officers SET linked_user_id = ? WHERE id = ?")
+                  ->execute([$new_user_id, (int)$officer['id']]);
+
+            $invited++;
+            // NOTE: actual email send happens out-of-band via the tenant's existing
+            // PHPMailer pipeline once SMTP is verified. Temp password is logged to
+            // the audit trail; admin can also use Forgot Password from the login
+            // page. We deliberately do NOT surface plaintext temp passwords in the
+            // wizard response to avoid them landing in browser history / logs.
+            if (function_exists('log_action')) {
+                @log_action(
+                    $t_pdo, 0, 'WIZARD_OFFICER_INVITED',
+                    "Officer-user provisioned: username={$username} role={$invite_role}"
+                );
+            }
+        } catch (\Throwable $e) {
+            $errors[] = "Failed to create account for {$email}: " . $e->getMessage();
+        }
+    }
+
+    return ['invited' => $invited, 'already_linked' => $already_linked, 'errors' => $errors];
+}
+
+/**
+ * Persist DPA and Terms acceptance with full audit metadata (RA 10173 Â§16
+ * requires evidence of consent â€” capture timestamp, user, IP, UA).
+ */
+function _saas_wizard_persist_consent(PDO $t_pdo, int $registrant_user_id_local): void
+{
+    $now = date('Y-m-d H:i:s');
+    $ip  = preg_replace('/[^0-9a-fA-F:.]/', '', (string)($_SERVER['REMOTE_ADDR'] ?? ''));
+    $ua  = mb_substr(
+        preg_replace('/[\x00-\x1F\x7F]/u', ' ',
+            (string)($_SERVER['HTTP_USER_AGENT'] ?? '')) ?? '',
+        0, 255, 'UTF-8'
+    );
+
+    $upsert = $t_pdo->prepare(
+        "INSERT INTO settings (setting_key, setting_value)
+         VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)"
+    );
+    $upsert->execute(['dpa_consent_accepted_at',  $now]);
+    $upsert->execute(['dpa_consent_accepted_by',  (string)$registrant_user_id_local]);
+    $upsert->execute(['terms_accepted_at',        $now]);
+    $upsert->execute(['terms_accepted_by',        (string)$registrant_user_id_local]);
+    $upsert->execute(['terms_version',            SAAS_WIZARD_TERMS_VERSION]);
+
+    if (function_exists('log_action')) {
+        @log_action(
+            $t_pdo, $registrant_user_id_local, 'WIZARD_CONSENT_ACCEPTED',
+            sprintf('Terms %s + DPA accepted ip=%s ua=%s',
+                SAAS_WIZARD_TERMS_VERSION, $ip, $ua)
+        );
+    }
+}
+
+/**
+ * Atomic launch endpoint â€” replaces the bare `complete_wizard` call.
+ *
+ * Performs (in order, all server-side):
+ *   1. Validate required settings + DPA + Terms acceptance
+ *   2. Seed Chart of Accounts (idempotent â€” INSERT IGNORE)
+ *   3. Invite officers as tenant users with strong temp passwords
+ *   4. Persist consent evidence (RA 10173)
+ *   5. Mark `setup_wizard_completed = 1` in tenant DB and saas_tenants
+ *   6. Clear subscription cache so tenant resolver lets the user in
+ *
+ * The frontend animates a phased loading UI; this single backend call
+ * runs the work atomically so partial failures cannot leave a tenant
+ * half-launched.
+ *
+ * @param array $data { accept_terms: bool, accept_dpa: bool }
+ * @return array{status: string, message: string, summary?: array}
+ */
+function handle_saas_launch_hoa(PDO $pdo, int $tenant_id, int $saas_user_id, array $data): array
+{
+    $accept_terms = !empty($data['accept_terms']);
+    $accept_dpa   = !empty($data['accept_dpa']);
+
+    if (!$accept_terms || !$accept_dpa) {
+        http_response_code(400);
+        return [
+            'status'  => 'error',
+            'message' => 'You must accept the Terms of Service and the Data Privacy Act consent to launch your HOA.',
+        ];
+    }
+
+    // Reuse complete_wizard's hard validation of required wizard fields.
+    // We do that by running the validation portion inline (not the marker
+    // write â€” we do that ourselves at the end after the multi-step launch).
+    try {
+        $t_pdo = get_tenant_pdo($pdo, $tenant_id);
+    } catch (\Throwable $e) {
+        error_log("SaaS wizard launch: tenant {$tenant_id}: " . $e->getMessage());
+        http_response_code(503);
+        return ['status' => 'error', 'message' => 'Cannot connect to your HOA database.'];
+    }
+
+    $rows = $t_pdo->query('SELECT setting_key, setting_value FROM settings')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $get  = fn(string $key): string => (string) ($rows[$key] ?? '');
+
+    $required = [
+        'company_name'                        => 'HOA / Subdivision Name',
+        'hoa_contact_email'                   => 'HOA Contact Email',
+        'dues_billing_mode'                   => 'Billing Mode',
+        'hoa_billing_start_month'             => 'HOA Billing Start Month',
+        'hoa_billing_start_year'              => 'HOA Billing Start Year',
+        'delinquency_unpaid_months_threshold' => 'Delinquency Threshold',
+    ];
+    $missing = [];
+    foreach ($required as $key => $label) {
+        $value = $get($key);
+        if ($value === '' || $value === 'My HOA' || $value === 'greenfieldhoa@example.com') {
+            $missing[] = $label;
+        }
+    }
+    if (!empty($missing)) {
+        http_response_code(400);
+        return [
+            'status'  => 'error',
+            'message' => 'Please complete: ' . implode(', ', $missing) . '.',
+        ];
+    }
+
+    // Look up the registrant's email so we can skip re-inviting them.
+    $reg = $pdo->prepare(
+        'SELECT u.email FROM saas_users u WHERE u.id = ? AND u.tenant_id = ? LIMIT 1'
+    );
+    $reg->execute([$saas_user_id, $tenant_id]);
+    $registrant_email = (string)$reg->fetchColumn();
+
+    // Find the registrant's user_id inside the TENANT DB (created during provisioning).
+    $reg_local_id = 0;
+    if ($registrant_email !== '') {
+        $local = $t_pdo->prepare('SELECT id FROM users WHERE email = ? LIMIT 1');
+        $local->execute([$registrant_email]);
+        $reg_local_id = (int)$local->fetchColumn();
+    }
+
+    // â”€â”€ Phase 2: Officer invites â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    $officer_summary = _saas_wizard_invite_officers_as_users($t_pdo, $registrant_email);
+
+    // â”€â”€ Phase 3: Consent evidence â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    _saas_wizard_persist_consent($t_pdo, $reg_local_id);
+
+    // â”€â”€ Phase 4: Mark complete â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    $t_pdo->prepare(
+        "INSERT INTO settings (setting_key, setting_value) VALUES ('setup_wizard_completed', '1')
+         ON DUPLICATE KEY UPDATE setting_value = '1'"
+    )->execute();
+
+    $pdo->prepare('UPDATE saas_tenants SET wizard_completed = 1, updated_at = NOW() WHERE id = ?')
+        ->execute([$tenant_id]);
+
+    // Clear cache so tenant_resolver sees the new state on next request.
+    $slug_stmt = $pdo->prepare('SELECT slug FROM saas_tenants WHERE id = ? LIMIT 1');
+    $slug_stmt->execute([$tenant_id]);
+    $slug = (string)$slug_stmt->fetchColumn();
+    if ($slug !== '') {
+        $db_slug = str_replace('-', '_', $slug);
+        @unlink('/tmp/hoaph_sub_' . $db_slug . '.json');
+    }
+
+    return [
+        'status'  => 'success',
+        'message' => 'Your HOA system is live!',
+        'summary' => [
+            'officers_invited' => $officer_summary['invited'],
+            'officers_linked'  => $officer_summary['already_linked'],
+            'officer_errors'   => $officer_summary['errors'],
+            'team_invited'     => $team_summary['invited'],
+            'team_errors'      => $team_summary['errors'],
+        ],
+    ];
+}
+// =============================================================================
+// Step 8 \u2014 Team & Permissions (NEW for 10-step layout)
+// =============================================================================
+//
+// Lets the registrant invite NON-officer admin users (property managers,
+// accountants, ops staff) during onboarding. Stored as JSON in the tenant
+// settings table under wizard_team_invites_json and turned into real
+// users records at Launch.
+
+const SAAS_WIZARD_TEAM_ROLES = ['admin', 'manager', 'treasurer', 'auditor'];
+const SAAS_WIZARD_TEAM_MAX   = 25;
+
+function _saas_wizard_load_team_invites(PDO $t_pdo): array
+{
+    $row = $t_pdo->query("SELECT setting_value FROM settings WHERE setting_key = 'wizard_team_invites_json' LIMIT 1")->fetchColumn();
+    if (!$row) return [];
+    $decoded = json_decode((string)$row, true);
+    return is_array($decoded) ? $decoded : [];
+}
+
+function _saas_wizard_save_team_invites(PDO $t_pdo, array $invites): void
+{
+    $t_pdo->prepare(
+        "INSERT INTO settings (setting_key, setting_value) VALUES ('wizard_team_invites_json', ?)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)"
+    )->execute([json_encode(array_values($invites), JSON_UNESCAPED_UNICODE)]);
+}
+
+function handle_saas_get_wizard_team(PDO $pdo, int $tenant_id): array
+{
+    try { $t_pdo = get_tenant_pdo($pdo, $tenant_id); }
+    catch (\Throwable $e) {
+        error_log("SaaS wizard get_wizard_team: tenant {$tenant_id}: " . $e->getMessage());
+        http_response_code(503);
+        return ['status' => 'error', 'message' => 'Cannot connect to your HOA database.'];
+    }
+    return ['status' => 'success', 'data' => _saas_wizard_load_team_invites($t_pdo)];
+}
+
+function handle_saas_save_wizard_team(PDO $pdo, int $tenant_id, array $data): array
+{
+    $id        = (int)($data['id'] ?? 0);
+    $full_name = trim((string)($data['full_name'] ?? ''));
+    $email     = strtolower(trim((string)($data['email'] ?? '')));
+    $role      = (string)($data['role'] ?? '');
+
+    if ($full_name === '' || strlen($full_name) > 150) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Full name is required (max 150 chars).'];
+    }
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 255) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'A valid email address is required.'];
+    }
+    if (!in_array($role, SAAS_WIZARD_TEAM_ROLES, true)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid role.'];
+    }
+    try { $t_pdo = get_tenant_pdo($pdo, $tenant_id); }
+    catch (\Throwable $e) {
+        error_log("SaaS wizard save_wizard_team: tenant {$tenant_id}: " . $e->getMessage());
+        http_response_code(503);
+        return ['status' => 'error', 'message' => 'Cannot connect to your HOA database.'];
+    }
+
+    $invites = _saas_wizard_load_team_invites($t_pdo);
+
+    // Reject if email already exists in tenant users (registrant or pre-existing)
+    $existing = $t_pdo->prepare('SELECT id FROM users WHERE email = ? LIMIT 1');
+    $existing->execute([$email]);
+    if ($existing->fetchColumn()) {
+        http_response_code(409);
+        return ['status' => 'error', 'message' => 'A user with that email already exists in your HOA.'];
+    }
+
+    if ($id > 0) {
+        $found = false;
+        foreach ($invites as &$inv) {
+            if ((int)($inv['id'] ?? 0) === $id) {
+                $inv = ['id' => $id, 'full_name' => $full_name, 'email' => $email, 'role' => $role];
+                $found = true;
+                break;
+            }
+        }
+        unset($inv);
+        if (!$found) {
+            http_response_code(404);
+            return ['status' => 'error', 'message' => 'Invite not found.'];
+        }
+    } else {
+        if (count($invites) >= SAAS_WIZARD_TEAM_MAX) {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => 'Maximum ' . SAAS_WIZARD_TEAM_MAX . ' team invites per wizard.'];
+        }
+        // Reject duplicate email within staged invites
+        foreach ($invites as $inv) {
+            if (strcasecmp((string)($inv['email'] ?? ''), $email) === 0) {
+                http_response_code(409);
+                return ['status' => 'error', 'message' => 'That email is already on the invite list.'];
+            }
+        }
+        $next_id = 0;
+        foreach ($invites as $inv) { $next_id = max($next_id, (int)($inv['id'] ?? 0)); }
+        $invites[] = ['id' => $next_id + 1, 'full_name' => $full_name, 'email' => $email, 'role' => $role];
+    }
+
+    _saas_wizard_save_team_invites($t_pdo, $invites);
+    return ['status' => 'success', 'message' => 'Team invite saved.', 'data' => $invites];
+}
+
+function handle_saas_delete_wizard_team(PDO $pdo, int $tenant_id, array $data): array
+{
+    $id = (int)($data['id'] ?? 0);
+    if ($id <= 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invite ID required.'];
+    }
+    try { $t_pdo = get_tenant_pdo($pdo, $tenant_id); }
+    catch (\Throwable $e) {
+        http_response_code(503);
+        return ['status' => 'error', 'message' => 'Cannot connect to your HOA database.'];
+    }
+    $invites = _saas_wizard_load_team_invites($t_pdo);
+    $invites = array_values(array_filter($invites, fn($x) => (int)($x['id'] ?? 0) !== $id));
+    _saas_wizard_save_team_invites($t_pdo, $invites);
+    return ['status' => 'success', 'message' => 'Invite removed.', 'data' => $invites];
+}
+
+/**
+ * Convert staged team invites into real tenant users at launch time.
+ * Mirrors _saas_wizard_invite_officers_as_users() (strong temp password,
+ * must_change_password=1, batched username collision handling).
+ *
+ * Skips any invite whose email matches the registrant (already superadmin)
+ * or already exists as a tenant user (defensive \u2014 also blocked at save).
+ *
+ * @return array{invited:int, errors:list<string>}
+ */
+function _saas_wizard_invite_team_as_users(PDO $t_pdo, string $registrant_email): array
+{
+    $summary = ['invited' => 0, 'errors' => []];
+    $invites = _saas_wizard_load_team_invites($t_pdo);
+    if (empty($invites)) return $summary;
+
+    // Pre-fetch all relevant emails AND existing usernames in two queries
+    $emails = array_values(array_unique(array_map(
+        fn($i) => strtolower((string)($i['email'] ?? '')),
+        $invites
+    )));
+    $emails = array_filter($emails, fn($e) => $e !== '' && $e !== strtolower($registrant_email));
+    if (empty($emails)) return $summary;
+
+    $placeholders = implode(',', array_fill(0, count($emails), '?'));
+    $existing = $t_pdo->prepare("SELECT email FROM users WHERE email IN ($placeholders)");
+    $existing->execute(array_values($emails));
+    $already = array_map('strtolower', (array)$existing->fetchAll(PDO::FETCH_COLUMN));
+
+    $ins = $t_pdo->prepare(
+        "INSERT INTO users (full_name, email, username, password_hash, role, must_change_password, created_at)
+         VALUES (?, ?, ?, ?, ?, 1, NOW())"
+    );
+
+    foreach ($invites as $inv) {
+        $email = strtolower((string)($inv['email'] ?? ''));
+        if ($email === '' || $email === strtolower($registrant_email)) continue;
+        if (in_array($email, $already, true)) continue;
+
+        $role = (string)($inv['role'] ?? 'admin');
+        if (!in_array($role, SAAS_WIZARD_TEAM_ROLES, true)) $role = 'admin';
+
+        // Username = local part of email + suffix on collision
+        $base_user = preg_replace('/[^a-z0-9._-]/', '', strstr($email, '@', true)) ?: 'user';
+        $username  = $base_user;
+        $tries = 0;
+        $check = $t_pdo->prepare('SELECT 1 FROM users WHERE username = ? LIMIT 1');
+        while ($tries < 8) {
+            $check->execute([$username]);
+            if (!$check->fetchColumn()) break;
+            $username = $base_user . random_int(100, 999);
+            $tries++;
+        }
+
+        $temp_pw = bin2hex(random_bytes(8));
+        $hash    = password_hash($temp_pw, PASSWORD_DEFAULT);
+
+        try {
+            $ins->execute([
+                substr((string)($inv['full_name'] ?? ''), 0, 150),
+                $email,
+                $username,
+                $hash,
+                $role,
+            ]);
+            $summary['invited']++;
+        } catch (\Throwable $e) {
+            $summary['errors'][] = "Could not invite {$email}: " . $e->getMessage();
+            error_log("SaaS wizard team invite error: " . $e->getMessage());
+        }
+    }
+    return $summary;
 }

@@ -86,7 +86,9 @@ const PlatformAdmin = {
         switch (page) {
             case 'dashboard':        this.renderDashboard(content); break;
             case 'tenants':          this.renderTenants(content); break;
-            case 'tenant':           this.renderTenantDetail(content, rest[0]); break;
+            case 'tenant':           this.renderTenantDetail(content, rest[0], rest[1] || 'overview'); break;
+            case 'admins':           this.renderPlatformAdmins(content); break;
+            case 'audit':            this.renderAuditLog(content); break;
             case 'files':            this.renderFileBrowser(content); break;
             case 'phpmyadmin':       this.renderPhpMyAdmin(content); break;
             case 'change-password':  this.renderChangePassword(content); break;
@@ -112,6 +114,12 @@ const PlatformAdmin = {
                     </a>
                     <a class="nav-link" href="#tenants" data-page="tenants">
                         <i class="bi bi-building"></i>Tenants
+                    </a>
+                    <a class="nav-link" href="#admins" data-page="admins">
+                        <i class="bi bi-shield-lock"></i>Platform Admins
+                    </a>
+                    <a class="nav-link" href="#audit" data-page="audit">
+                        <i class="bi bi-journal-text"></i>Audit Log
                     </a>
                     <a class="nav-link" href="#files" data-page="files">
                         <i class="bi bi-folder2-open"></i>File Browser
@@ -239,7 +247,7 @@ const PlatformAdmin = {
 
         document.getElementById('back-to-login').addEventListener('click', (e) => {
             e.preventDefault();
-            location.hash = '#dashboard';
+            history.replaceState(null, '', location.pathname + location.search);
             this.renderLogin();
         });
 
@@ -492,13 +500,41 @@ const PlatformAdmin = {
                 </div>
             </div>
 
+            <!-- Recurring Revenue + 7d -->
+            <div class="row g-3 mb-4">
+                <div class="col-6 col-lg-3">
+                    <div class="stat-card">
+                        <div class="stat-value text-success">₱${this.formatMoney(s.mrr || 0)}</div>
+                        <div class="stat-label">MRR</div>
+                    </div>
+                </div>
+                <div class="col-6 col-lg-3">
+                    <div class="stat-card">
+                        <div class="stat-value text-success">₱${this.formatMoney(s.arr || 0)}</div>
+                        <div class="stat-label">ARR</div>
+                    </div>
+                </div>
+                <div class="col-6 col-lg-3">
+                    <div class="stat-card">
+                        <div class="stat-value text-warning">${s.new_tenants_7d || 0}</div>
+                        <div class="stat-label">New (7 days)</div>
+                    </div>
+                </div>
+                <div class="col-6 col-lg-3">
+                    <div class="stat-card">
+                        <div class="stat-value text-secondary">₱${this.formatMoney(s.revenue_total || 0)}</div>
+                        <div class="stat-label">Lifetime Revenue</div>
+                    </div>
+                </div>
+            </div>
+
             <!-- By Plan -->
             <div class="row g-3 mb-4">
                 <div class="col-lg-6">
                     <div class="card bg-dark border-secondary">
                         <div class="card-header"><strong>Tenants by Plan</strong></div>
                         <div class="card-body">
-                            ${['trial', 'standard', 'professional', 'enterprise'].map(p => `
+                            ${['trial', 'community', 'standard', 'professional', 'enterprise'].map(p => `
                                 <div class="d-flex justify-content-between align-items-center mb-2">
                                     <span><span class="badge badge-plan-${p} me-2">${p}</span></span>
                                     <strong>${byPlan[p] || 0}</strong>
@@ -545,7 +581,7 @@ const PlatformAdmin = {
 
             <!-- Monthly Revenue -->
             ${(s.monthly_revenue || []).length ? `
-            <div class="card bg-dark border-secondary">
+            <div class="card bg-dark border-secondary mb-4">
                 <div class="card-header"><strong>Monthly Revenue (Last 12 Months)</strong></div>
                 <div class="card-body p-0">
                     <table class="table table-dark-custom table-sm mb-0">
@@ -553,6 +589,28 @@ const PlatformAdmin = {
                         <tbody>
                             ${s.monthly_revenue.map(r => `
                                 <tr><td>${r.month}</td><td class="text-end">₱${this.formatMoney(r.total)}</td></tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            ` : ''}
+
+            <!-- Recent Admin Actions -->
+            ${(s.recent_actions || []).length ? `
+            <div class="card bg-dark border-secondary">
+                <div class="card-header d-flex justify-content-between"><strong>Recent Admin Actions</strong><a href="#audit" class="small text-info">View all →</a></div>
+                <div class="card-body p-0">
+                    <table class="table table-dark-custom table-sm mb-0">
+                        <thead><tr><th scope="col">When</th><th scope="col">Admin</th><th scope="col">Action</th><th scope="col">Summary</th></tr></thead>
+                        <tbody>
+                            ${s.recent_actions.map(a => `
+                                <tr>
+                                    <td class="small">${new Date(a.created_at).toLocaleString()}</td>
+                                    <td class="small">${this.esc(a.admin_name)}</td>
+                                    <td><span class="badge bg-secondary">${this.esc(a.action)}</span></td>
+                                    <td class="small">${a.tenant_id ? `<a href="#tenant/${a.tenant_id}" class="text-info">#${a.tenant_id}</a> · ` : ''}${this.esc(a.summary)}</td>
+                                </tr>
                             `).join('')}
                         </tbody>
                     </table>
@@ -586,15 +644,18 @@ const PlatformAdmin = {
                     <select class="form-select form-select-sm" id="tenant-plan-filter">
                         <option value="">All Plans</option>
                         <option value="trial">Trial</option>
-                        <option value="standard">Standard</option>
-                        <option value="professional">Professional</option>
-                        <option value="enterprise">Enterprise</option>
+                        <option value="community">Community</option>
                     </select>
                 </div>
                 <div class="col-md-2">
                     <button class="btn btn-sm btn-outline-primary w-100" id="tenant-refresh-btn">
                         <i class="bi bi-arrow-clockwise me-1"></i>Refresh
                     </button>
+                </div>
+            </div>
+            <div class="row g-2 mb-3">
+                <div class="col-md-3">
+                    <input type="text" class="form-control form-control-sm" id="tenant-tag-filter" placeholder="Tag (e.g. priority)">
                 </div>
             </div>
             <div id="tenants-table-container">
@@ -606,11 +667,12 @@ const PlatformAdmin = {
             const search = /** @type {HTMLInputElement} */ (document.getElementById('tenant-search'))?.value || '';
             const status = /** @type {HTMLInputElement} */ (document.getElementById('tenant-status-filter'))?.value || '';
             const plan   = /** @type {HTMLInputElement} */ (document.getElementById('tenant-plan-filter'))?.value || '';
+            const tag    = /** @type {HTMLInputElement} */ (document.getElementById('tenant-tag-filter'))?.value || '';
 
             const tbl = document.getElementById('tenants-table-container');
             tbl.innerHTML = '<div class="text-center p-4"><div class="spinner-border"></div></div>';
 
-            const res = await this.api('get_tenants', { search, status, plan });
+            const res = await this.api('get_tenants', { search, status, plan, tag });
             if (res?.status !== 'success') {
                 tbl.innerHTML = '<div class="alert alert-danger">Failed to load tenants.</div>';
                 return;
@@ -633,6 +695,7 @@ const PlatformAdmin = {
                                 <th scope="col">Slug</th>
                                 <th scope="col">Plan</th>
                                 <th scope="col">Status</th>
+                                <th scope="col">Setup &amp; Activity</th>
                                 <th scope="col">Subscription</th>
                                 <th scope="col">Owner</th>
                                 <th scope="col">Created</th>
@@ -640,24 +703,42 @@ const PlatformAdmin = {
                             </tr>
                         </thead>
                         <tbody>
-                            ${tenants.map(t => `
+                            ${tenants.map(t => {
+                                const trialBadge = t.trial_days_remaining != null && t.plan === 'trial'
+                                    ? `<span class="badge ${t.trial_days_remaining <= 3 ? 'bg-danger' : t.trial_days_remaining <= 7 ? 'bg-warning text-dark' : 'bg-secondary'} ms-1" title="Trial days remaining">${t.trial_days_remaining}d</span>`
+                                    : '';
+                                const verifiedIcon = t.owner_email_verified
+                                    ? '<i class="bi bi-patch-check-fill text-success" title="Email verified"></i>'
+                                    : '<i class="bi bi-exclamation-circle text-warning" title="Email not verified"></i>';
+                                const paid30 = Number(t.paid_30d || 0) > 0
+                                    ? `<br><small class="text-success">₱${this.formatMoney(t.paid_30d)} paid 30d</small>` : '';
+                                const wizardBadge = Number(t.wizard_completed) === 1
+                                    ? '<span class="badge bg-success" title="Setup wizard completed"><i class="bi bi-check-circle me-1"></i>Setup done</span>'
+                                    : '<span class="badge bg-warning text-dark" title="Setup wizard not yet completed"><i class="bi bi-hourglass-split me-1"></i>Setup pending</span>';
+                                const lastLogin = this.formatRelativeTime(t.owner_last_login);
+                                const loginLine = t.owner_last_login
+                                    ? `<br><small class="text-muted" title="${new Date(t.owner_last_login).toLocaleString()}"><i class="bi bi-box-arrow-in-right me-1"></i>${lastLogin}</small>`
+                                    : '<br><small class="text-danger"><i class="bi bi-slash-circle me-1"></i>Never logged in</small>';
+                                return `
                                 <tr>
                                     <td><a href="#tenant/${t.id}" class="text-info fw-semibold">${this.esc(t.hoa_name)}</a></td>
                                     <td class="text-muted small">${this.esc(t.slug)}</td>
-                                    <td><span class="badge badge-plan-${t.plan}">${t.plan}</span></td>
+                                    <td><span class="badge badge-plan-${t.plan}">${t.plan}</span>${trialBadge}</td>
                                     <td><span class="badge badge-status-${t.status}">${t.status}</span></td>
+                                    <td class="small">${wizardBadge}${loginLine}</td>
                                     <td>
                                         ${t.sub_status ? `<span class="badge badge-status-${t.sub_status}">${t.sub_status}</span>` : '<span class="text-muted">—</span>'}
                                         ${t.sub_amount ? `<br><small class="text-muted">₱${this.formatMoney(t.sub_amount)}/${t.billing_cycle || 'mo'}</small>` : ''}
+                                        ${paid30}
                                     </td>
-                                    <td class="small">${this.esc(t.owner_name || '—')}<br><span class="text-muted">${this.esc(t.owner_email || '')}</span></td>
+                                    <td class="small">${verifiedIcon} ${this.esc(t.owner_name || '—')}<br><span class="text-muted">${this.esc(t.owner_email || '')}</span></td>
                                     <td class="small text-muted">${new Date(t.created_at).toLocaleDateString()}</td>
                                     <td>
                                         <a href="#tenant/${t.id}" class="btn btn-sm btn-outline-info" title="View Details"><i class="bi bi-eye"></i></a>
                                         ${t.instance_url ? `<a href="${this.esc(t.instance_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary" title="Open Instance"><i class="bi bi-box-arrow-up-right"></i></a>` : ''}
                                     </td>
-                                </tr>
-                            `).join('')}
+                                </tr>`;
+                            }).join('')}
                         </tbody>
                     </table>
                 </div>
@@ -675,11 +756,15 @@ const PlatformAdmin = {
         });
         document.getElementById('tenant-status-filter')?.addEventListener('change', loadTenants);
         document.getElementById('tenant-plan-filter')?.addEventListener('change', loadTenants);
+        document.getElementById('tenant-tag-filter')?.addEventListener('input', () => {
+            clearTimeout(debounce);
+            debounce = setTimeout(loadTenants, 400);
+        });
         document.getElementById('tenant-refresh-btn')?.addEventListener('click', loadTenants);
     },
 
     // ── Tenant Detail ────────────────────────────────────────────────────────
-    async renderTenantDetail(container, tenantId) {
+    async renderTenantDetail(container, tenantId, activeTab = 'overview') {
         if (!tenantId) { location.hash = '#tenants'; return; }
 
         container.innerHTML = '<div class="text-center p-5"><div class="spinner-border"></div></div>';
@@ -692,99 +777,100 @@ const PlatformAdmin = {
 
         const t = res.data;
         const creds = t.db_credentials;
+        const dbHealth = t.db_health || { status: 'unknown', message: '' };
+        const dbBadge = ({ ok: 'success', degraded: 'warning text-dark', error: 'danger', unknown: 'secondary' })[dbHealth.status] || 'secondary';
+        const trialPill = t.trial_days_remaining != null
+            ? `<span class="badge ${t.trial_days_remaining <= 3 ? 'bg-danger' : t.trial_days_remaining <= 7 ? 'bg-warning text-dark' : 'bg-secondary'} ms-1">Trial: ${t.trial_days_remaining}d left</span>` : '';
 
         container.innerHTML = `
             <div class="topbar">
                 <div>
                     <a href="#tenants" class="text-muted small"><i class="bi bi-arrow-left me-1"></i>Back to Tenants</a>
-                    <h4 class="mb-0 mt-1">${this.esc(t.hoa_name)}</h4>
+                    <h4 class="mb-0 mt-1">${this.esc(t.hoa_name)} ${trialPill}
+                        <span class="badge bg-${dbBadge} ms-1"><i class="bi bi-database me-1"></i>${this.esc(dbHealth.status)}</span>
+                    </h4>
                 </div>
-                <div>
+                <div class="d-flex gap-2">
                     ${t.instance_url ? `<a href="${this.esc(t.instance_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-info"><i class="bi bi-box-arrow-up-right me-1"></i>Open Instance</a>` : ''}
+                    <button class="btn btn-sm btn-outline-secondary" id="ta-refresh"><i class="bi bi-arrow-clockwise"></i></button>
                 </div>
             </div>
 
+            <!-- Header strip -->
+            <div class="row g-3 mb-3">
+                <div class="col-md-3"><div class="stat-card"><div class="stat-value text-primary">${t.property_count ?? '—'}</div><div class="stat-label">Properties</div></div></div>
+                <div class="col-md-3"><div class="stat-card"><div class="stat-value text-info">${t.homeowner_count ?? '—'}</div><div class="stat-label">Homeowners</div></div></div>
+                <div class="col-md-3"><div class="stat-card"><div class="stat-value text-success">₱${this.formatMoney(t.paid_total || 0)}</div><div class="stat-label">Paid Lifetime</div></div></div>
+                <div class="col-md-3"><div class="stat-card"><div class="stat-value text-warning">${t.db_size_mb != null ? t.db_size_mb + ' MB' : '—'}</div><div class="stat-label">DB Size</div></div></div>
+            </div>
+
+            <!-- Tabs -->
+            <ul class="nav nav-tabs mb-3" id="tenant-tabs">
+                ${[
+                    ['overview',  'bi-info-circle',  'Overview'],
+                    ['payments',  'bi-receipt',      `Payments (${(t.payments || []).length})`],
+                    ['users',     'bi-people',       `Users (${(t.users || []).length})`],
+                    ['logins',    'bi-shield-lock',  `Login Attempts (${(t.login_attempts || []).length})`],
+                    ['audit',     'bi-journal-text', `Audit (${(t.audit || []).length})`],
+                    ['db',        'bi-database',     'Database'],
+                ].map(([k, ic, lbl]) => `
+                    <li class="nav-item"><a class="nav-link ${k === activeTab ? 'active' : ''}" href="#tenant/${tenantId}/${k}"><i class="bi ${ic} me-1"></i>${lbl}</a></li>
+                `).join('')}
+            </ul>
+
             <div class="row g-3">
-                <!-- Info Card -->
                 <div class="col-lg-8">
+                    <div id="tab-content"></div>
+                </div>
+                <div class="col-lg-4">
+                    <!-- Quick Actions -->
                     <div class="card bg-dark border-secondary mb-3">
-                        <div class="card-header d-flex justify-content-between">
-                            <strong>Tenant Info</strong>
-                            <div>
-                                <span class="badge badge-plan-${t.plan} me-1">${t.plan}</span>
-                                <span class="badge badge-status-${t.status}">${t.status}</span>
-                            </div>
-                        </div>
+                        <div class="card-header"><strong><i class="bi bi-lightning-charge me-1"></i>Quick Actions</strong></div>
                         <div class="card-body">
-                            <div class="row g-2">
-                                <div class="col-md-6"><small class="text-muted">Slug</small><div>${this.esc(t.slug)}</div></div>
-                                <div class="col-md-6"><small class="text-muted">Instance URL</small><div>${t.instance_url ? `<a href="${this.esc(t.instance_url)}" target="_blank" rel="noopener">${this.esc(t.instance_url)}</a>` : '—'}</div></div>
-                                <div class="col-md-6"><small class="text-muted">Owner</small><div>${this.esc(t.owner_name || '—')} <span class="text-muted small">(${this.esc(t.owner_email || '')})</span></div></div>
-                                <div class="col-md-6"><small class="text-muted">Owner Last Login</small><div>${t.owner_last_login ? new Date(t.owner_last_login).toLocaleString() : 'Never'}</div></div>
-                                <div class="col-md-6"><small class="text-muted">Created</small><div>${new Date(t.created_at).toLocaleString()}</div></div>
-                                <div class="col-md-6"><small class="text-muted">Properties</small><div class="fw-bold">${t.property_count ?? '—'}</div></div>
+                            <div class="d-grid gap-2">
+                                ${t.status !== 'active'      ? `<button class="btn btn-sm btn-outline-success" data-op="activate"><i class="bi bi-play-circle me-1"></i>Activate</button>` : ''}
+                                ${t.status !== 'suspended'   ? `<button class="btn btn-sm btn-outline-warning" data-op="suspend"><i class="bi bi-pause-circle me-1"></i>Suspend</button>` : ''}
+                                ${t.status === 'cancelled'   ? `<button class="btn btn-sm btn-outline-info"    data-op="reactivate"><i class="bi bi-arrow-counterclockwise me-1"></i>Reactivate</button>` : ''}
+                                ${t.status !== 'cancelled'   ? `<button class="btn btn-sm btn-outline-danger"  data-op="cancel"><i class="bi bi-x-circle me-1"></i>Cancel Tenant</button>` : ''}
+                                <button class="btn btn-sm btn-outline-primary" data-op="extend_trial"><i class="bi bi-calendar-plus me-1"></i>Extend Trial</button>
+                                <hr class="my-2">
+                                ${!t.owner_email_verified ? `<button class="btn btn-sm btn-outline-success" data-op="mark_email_verified"><i class="bi bi-patch-check me-1"></i>Mark Email Verified</button>` : ''}
+                                <button class="btn btn-sm btn-outline-info" data-op="resend_verification"><i class="bi bi-envelope-arrow-up me-1"></i>Resend Verification</button>
+                                <button class="btn btn-sm btn-outline-info" data-op="send_password_reset"><i class="bi bi-envelope-paper me-1"></i>Send Password Reset</button>
+                                <button class="btn btn-sm btn-outline-warning" data-op="set_temp_password"><i class="bi bi-key me-1"></i>Set Temp Password</button>
+                                <hr class="my-2">
+                                <button class="btn btn-sm btn-outline-secondary" data-op="refresh_db_health"><i class="bi bi-activity me-1"></i>Refresh DB Health</button>
                             </div>
                         </div>
                     </div>
 
-                    <!-- Quick Actions -->
+                    <!-- Plan / Status / Notes / Tags -->
                     <div class="card bg-dark border-secondary mb-3">
-                        <div class="card-header"><strong>Quick Actions</strong></div>
+                        <div class="card-header"><strong><i class="bi bi-pencil-square me-1"></i>Edit Tenant</strong></div>
                         <div class="card-body">
-                            <div class="row g-2 align-items-end">
-                                <div class="col-md-4">
-                                    <label class="form-label small">Change Plan</label>
-                                    <select class="form-select form-select-sm" id="edit-plan">
-                                        ${['trial', 'standard', 'professional', 'enterprise'].map(p =>
-                                            `<option value="${p}" ${p === t.plan ? 'selected' : ''}>${p}</option>`
-                                        ).join('')}
-                                    </select>
-                                </div>
-                                <div class="col-md-4">
-                                    <label class="form-label small">Change Status</label>
-                                    <select class="form-select form-select-sm" id="edit-status">
-                                        ${['active', 'pending_verification', 'pending_provisioning', 'suspended', 'cancelled'].map(s =>
-                                            `<option value="${s}" ${s === t.status ? 'selected' : ''}>${s}</option>`
-                                        ).join('')}
-                                    </select>
-                                </div>
-                                <div class="col-md-4">
-                                    <button class="btn btn-sm btn-warning w-100" id="save-tenant-btn">
-                                        <i class="bi bi-check-lg me-1"></i>Save Changes
-                                    </button>
-                                </div>
-                            </div>
+                            <label class="form-label small">Plan</label>
+                            <select class="form-select form-select-sm mb-2" id="edit-plan">
+                                ${['trial', 'community'].map(p =>
+                                    `<option value="${p}" ${p === t.plan ? 'selected' : ''}>${p}</option>`
+                                ).join('')}
+                            </select>
+                            <label class="form-label small">Status</label>
+                            <select class="form-select form-select-sm mb-2" id="edit-status">
+                                ${['active', 'pending_verification', 'pending_provisioning', 'suspended', 'cancelled'].map(s =>
+                                    `<option value="${s}" ${s === t.status ? 'selected' : ''}>${s}</option>`
+                                ).join('')}
+                            </select>
+                            <label class="form-label small">Tags <small class="text-muted">(comma-separated)</small></label>
+                            <input type="text" class="form-control form-control-sm mb-2" id="edit-tags" value="${this.esc(t.admin_tags || '')}" placeholder="priority, vip">
+                            <label class="form-label small">Internal Notes</label>
+                            <textarea class="form-control form-control-sm" id="edit-notes" rows="4" placeholder="Notes visible only to platform admins...">${this.esc(t.admin_notes || '')}</textarea>
+                            <button class="btn btn-sm btn-warning w-100 mt-2" id="save-tenant-btn"><i class="bi bi-check-lg me-1"></i>Save Changes</button>
                             <div id="tenant-save-status" class="small mt-2"></div>
                         </div>
                     </div>
 
-                    <!-- Subscription History -->
-                    <div class="card bg-dark border-secondary mb-3">
-                        <div class="card-header"><strong>Subscription History</strong></div>
-                        <div class="card-body p-0">
-                            <table class="table table-dark-custom table-sm mb-0">
-                                <thead><tr><th scope="col">Plan</th><th scope="col">Cycle</th><th scope="col">Status</th><th scope="col">Amount</th><th scope="col">Period</th><th scope="col">Created</th></tr></thead>
-                                <tbody>
-                                    ${(t.subscriptions || []).map(s => `
-                                        <tr>
-                                            <td><span class="badge badge-plan-${s.plan}">${s.plan}</span></td>
-                                            <td>${s.billing_cycle || '—'}</td>
-                                            <td><span class="badge badge-status-${s.status}">${s.status}</span></td>
-                                            <td>₱${this.formatMoney(s.amount || 0)}</td>
-                                            <td class="small">${s.current_period_start ? new Date(s.current_period_start).toLocaleDateString() : '—'} → ${s.current_period_end ? new Date(s.current_period_end).toLocaleDateString() : '—'}</td>
-                                            <td class="small">${new Date(s.created_at).toLocaleDateString()}</td>
-                                        </tr>
-                                    `).join('') || '<tr><td colspan="6" class="text-center text-muted">No subscriptions.</td></tr>'}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Sidebar: DB Creds + Users -->
-                <div class="col-lg-4">
                     <!-- DB Credentials -->
-                    <div class="card bg-dark border-secondary mb-3">
+                    <div class="card bg-dark border-secondary">
                         <div class="card-header"><strong><i class="bi bi-database me-1"></i>Database Credentials</strong></div>
                         <div class="card-body">
                             ${creds ? `
@@ -792,75 +878,51 @@ const PlatformAdmin = {
                                 <div class="mb-2"><small class="text-muted">Database</small><div class="cred-cell d-flex justify-content-between">${this.esc(creds.db_name)} <i class="bi bi-clipboard copy-btn" data-copy="${this.esc(creds.db_name)}" title="Copy"></i></div></div>
                                 <div class="mb-2"><small class="text-muted">User</small><div class="cred-cell d-flex justify-content-between">${this.esc(creds.db_user)} <i class="bi bi-clipboard copy-btn" data-copy="${this.esc(creds.db_user)}" title="Copy"></i></div></div>
                                 <div class="mb-2"><small class="text-muted">Password</small><div class="cred-cell">${this.esc(creds.db_pass_masked || '••••••••')}</div></div>
-                                <a href="#phpmyadmin" class="btn btn-sm btn-outline-info w-100 mt-2"><i class="bi bi-database me-1"></i>Open phpMyAdmin</a>
-                            ` : '<span class="text-muted">No credentials available.</span>'}
-                        </div>
-                    </div>
-
-                    <!-- Users -->
-                    <div class="card bg-dark border-secondary mb-3">
-                        <div class="card-header"><strong><i class="bi bi-people me-1"></i>Users (${(t.users || []).length})</strong></div>
-                        <div class="card-body p-0">
-                            <table class="table table-dark-custom table-sm mb-0">
-                                <tbody>
-                                    ${(t.users || []).map(u => `
-                                        <tr>
-                                            <td>
-                                                <div class="fw-semibold small">${this.esc(u.full_name)}</div>
-                                                <div class="text-muted" style="font-size:.75rem">${this.esc(u.email)}</div>
-                                            </td>
-                                            <td class="text-end"><span class="badge bg-secondary">${u.role}</span></td>
-                                        </tr>
-                                    `).join('') || '<tr><td class="text-center text-muted p-3">No users.</td></tr>'}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-
-                    <!-- Invoices -->
-                    <div class="card bg-dark border-secondary">
-                        <div class="card-header"><strong><i class="bi bi-receipt me-1"></i>Recent Invoices</strong></div>
-                        <div class="card-body p-0">
-                            <table class="table table-dark-custom table-sm mb-0">
-                                <thead><tr><th scope="col">Invoice</th><th scope="col">Amount</th><th scope="col">Status</th></tr></thead>
-                                <tbody>
-                                    ${(t.invoices || []).map(inv => `
-                                        <tr>
-                                            <td class="small">${this.esc(inv.invoice_number)}</td>
-                                            <td>₱${this.formatMoney(inv.amount)}</td>
-                                            <td><span class="badge bg-${{paid: 'success', overdue: 'danger'}[inv.status] || 'warning'}">${inv.status}</span></td>
-                                        </tr>
-                                    `).join('') || '<tr><td colspan="3" class="text-center text-muted p-3">No invoices.</td></tr>'}
-                                </tbody>
-                            </table>
+                                <div class="alert alert-${dbBadge} small p-2 mb-0">${this.esc(dbHealth.message || '')}</div>
+                            ` : `<span class="text-muted">No credentials available.</span><div class="alert alert-${dbBadge} small p-2 mt-2 mb-0">${this.esc(dbHealth.message || '')}</div>`}
                         </div>
                     </div>
                 </div>
             </div>
         `;
 
+        // Render the active tab
+        this._renderTenantTab(t, activeTab);
+
+        // Wire refresh
+        document.getElementById('ta-refresh')?.addEventListener('click', () => this.renderTenantDetail(container, tenantId, activeTab));
+
         // Wire save
         document.getElementById('save-tenant-btn')?.addEventListener('click', async () => {
             const btn = /** @type {HTMLButtonElement} */ (document.getElementById('save-tenant-btn'));
-            const status = document.getElementById('tenant-save-status');
+            const statusEl = document.getElementById('tenant-save-status');
             btn.disabled = true;
             btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving...';
 
-            const res = await this.api('update_tenant', {
-                tenant_id: Number.parseInt(tenantId),
-                plan: /** @type {HTMLInputElement} */ (document.getElementById('edit-plan')).value,
-                status: /** @type {HTMLInputElement} */ (document.getElementById('edit-status')).value,
+            const r2 = await this.api('update_tenant', {
+                tenant_id:   Number.parseInt(tenantId),
+                plan:        /** @type {HTMLInputElement} */ (document.getElementById('edit-plan')).value,
+                status:      /** @type {HTMLInputElement} */ (document.getElementById('edit-status')).value,
+                admin_tags:  /** @type {HTMLInputElement} */ (document.getElementById('edit-tags')).value,
+                admin_notes: /** @type {HTMLTextAreaElement} */ (document.getElementById('edit-notes')).value,
             }, 'POST');
 
             btn.disabled = false;
             btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>Save Changes';
 
-            if (res?.status === 'success') {
-                status.innerHTML = '<span class="text-success">✔ Saved</span>';
-                setTimeout(() => { status.textContent = ''; }, 3000);
+            if (r2?.status === 'success') {
+                statusEl.innerHTML = '<span class="text-success">✔ Saved</span>';
+                this.toast('Tenant updated', 'success');
+                setTimeout(() => { statusEl.textContent = ''; }, 3000);
             } else {
-                status.innerHTML = `<span class="text-danger">✖ ${this.esc(res?.message || 'Failed')}</span>`;
+                statusEl.innerHTML = `<span class="text-danger">✖ ${this.esc(r2?.message || 'Failed')}</span>`;
+                this.toast(r2?.message || 'Save failed', 'danger');
             }
+        });
+
+        // Wire quick action buttons
+        container.querySelectorAll('button[data-op]').forEach(btn => {
+            btn.addEventListener('click', () => this.runTenantAction(t, /** @type {HTMLElement} */ (btn).dataset.op, container, tenantId, activeTab));
         });
 
         // Wire copy buttons
@@ -871,6 +933,230 @@ const PlatformAdmin = {
                 setTimeout(() => { btn.className = 'bi bi-clipboard copy-btn'; }, 2000);
             });
         });
+    },
+
+    // ── Tenant tab content ───────────────────────────────────────────────────
+    _renderTenantTab(t, tab) {
+        const el = document.getElementById('tab-content');
+        if (!el) return;
+
+        switch (tab) {
+            case 'payments':
+                el.innerHTML = `
+                    <div class="card bg-dark border-secondary">
+                        <div class="card-header d-flex justify-content-between"><strong>Payments</strong><span class="text-success">₱${this.formatMoney(t.paid_total || 0)} total</span></div>
+                        <div class="card-body p-0">
+                            <table class="table table-dark-custom table-sm mb-0">
+                                <thead><tr><th scope="col">Date</th><th scope="col">Amount</th><th scope="col">Method</th><th scope="col">Status</th><th scope="col">Reference</th></tr></thead>
+                                <tbody>
+                                    ${(t.payments || []).map(p => `
+                                        <tr>
+                                            <td class="small">${p.paid_at ? new Date(p.paid_at).toLocaleString() : new Date(p.created_at).toLocaleString()}</td>
+                                            <td>₱${this.formatMoney(p.amount)}</td>
+                                            <td class="small">${this.esc(p.payment_method || '—')}</td>
+                                            <td><span class="badge bg-${{paid: 'success', failed: 'danger', refunded: 'secondary'}[p.status] || 'warning'}">${p.status}</span></td>
+                                            <td class="small text-muted">${this.esc(p.gateway_payment_id || '—')}</td>
+                                        </tr>
+                                    `).join('') || '<tr><td colspan="5" class="text-center text-muted p-3">No payments.</td></tr>'}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>`;
+                break;
+
+            case 'users':
+                el.innerHTML = `
+                    <div class="card bg-dark border-secondary">
+                        <div class="card-header"><strong>Users in this tenant</strong></div>
+                        <div class="card-body p-0">
+                            <table class="table table-dark-custom table-sm mb-0">
+                                <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Verified</th><th scope="col">Last Login</th></tr></thead>
+                                <tbody>
+                                    ${(t.users || []).map(u => `
+                                        <tr>
+                                            <td>${this.esc(u.full_name)}</td>
+                                            <td class="small">${this.esc(u.email)}</td>
+                                            <td><span class="badge bg-secondary">${u.role}</span></td>
+                                            <td>${u.is_email_verified ? '<i class="bi bi-check-circle text-success"></i>' : '<i class="bi bi-x-circle text-warning"></i>'}</td>
+                                            <td class="small text-muted">${u.last_login_at ? new Date(u.last_login_at).toLocaleString() : 'Never'}</td>
+                                        </tr>
+                                    `).join('') || '<tr><td colspan="5" class="text-center text-muted p-3">No users.</td></tr>'}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>`;
+                break;
+
+            case 'logins':
+                el.innerHTML = `
+                    <div class="card bg-dark border-secondary">
+                        <div class="card-header"><strong>Owner login attempts (last 30 days)</strong></div>
+                        <div class="card-body p-0">
+                            <table class="table table-dark-custom table-sm mb-0">
+                                <thead><tr><th scope="col">When</th><th scope="col">Email</th><th scope="col">IP</th></tr></thead>
+                                <tbody>
+                                    ${(t.login_attempts || []).map(a => `
+                                        <tr>
+                                            <td class="small">${new Date(a.attempted_at).toLocaleString()}</td>
+                                            <td class="small">${this.esc(a.email)}</td>
+                                            <td class="small text-muted">${this.esc(a.ip_address)}</td>
+                                        </tr>
+                                    `).join('') || '<tr><td colspan="3" class="text-center text-muted p-3">No attempts logged.</td></tr>'}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>`;
+                break;
+
+            case 'audit':
+                el.innerHTML = `
+                    <div class="card bg-dark border-secondary">
+                        <div class="card-header"><strong>Platform admin actions on this tenant</strong></div>
+                        <div class="card-body p-0">
+                            <table class="table table-dark-custom table-sm mb-0">
+                                <thead><tr><th scope="col">When</th><th scope="col">Admin</th><th scope="col">Action</th><th scope="col">Summary</th></tr></thead>
+                                <tbody>
+                                    ${(t.audit || []).map(a => `
+                                        <tr>
+                                            <td class="small">${new Date(a.created_at).toLocaleString()}</td>
+                                            <td class="small">${this.esc(a.admin_name)}</td>
+                                            <td><span class="badge bg-secondary">${this.esc(a.action)}</span></td>
+                                            <td class="small">${this.esc(a.summary)}</td>
+                                        </tr>
+                                    `).join('') || '<tr><td colspan="4" class="text-center text-muted p-3">No actions yet.</td></tr>'}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>`;
+                break;
+
+            case 'db':
+                el.innerHTML = `
+                    <div class="card bg-dark border-secondary mb-3">
+                        <div class="card-header"><strong>Database Health</strong></div>
+                        <div class="card-body">
+                            <div class="row g-2">
+                                <div class="col-md-6"><small class="text-muted">DB Name</small><div>${this.esc(t.db_name || '—')}</div></div>
+                                <div class="col-md-6"><small class="text-muted">DB Size</small><div>${t.db_size_mb != null ? t.db_size_mb + ' MB' : '—'}</div></div>
+                                <div class="col-md-6"><small class="text-muted">Properties</small><div>${t.property_count ?? '—'}</div></div>
+                                <div class="col-md-6"><small class="text-muted">Homeowners</small><div>${t.homeowner_count ?? '—'}</div></div>
+                                <div class="col-md-6"><small class="text-muted">Users</small><div>${t.tenant_user_count ?? '—'}</div></div>
+                                <div class="col-md-6"><small class="text-muted">Wizard Completed</small><div>${t.wizard_completed ? 'Yes' : 'No'}</div></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="card bg-dark border-secondary">
+                        <div class="card-header"><strong>Subscription History</strong></div>
+                        <div class="card-body p-0">
+                            <table class="table table-dark-custom table-sm mb-0">
+                                <thead><tr><th scope="col">Plan</th><th scope="col">Cycle</th><th scope="col">Status</th><th scope="col">Amount</th><th scope="col">Period</th></tr></thead>
+                                <tbody>
+                                    ${(t.subscriptions || []).map(s => `
+                                        <tr>
+                                            <td><span class="badge badge-plan-${s.plan}">${s.plan}</span></td>
+                                            <td>${s.billing_cycle || '—'}</td>
+                                            <td><span class="badge badge-status-${s.status}">${s.status}</span></td>
+                                            <td>₱${this.formatMoney(s.amount || 0)}</td>
+                                            <td class="small">${s.current_period_start ? new Date(s.current_period_start).toLocaleDateString() : '—'} → ${s.current_period_end ? new Date(s.current_period_end).toLocaleDateString() : '—'}</td>
+                                        </tr>
+                                    `).join('') || '<tr><td colspan="5" class="text-center text-muted">No subscriptions.</td></tr>'}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>`;
+                break;
+
+            default: // overview
+                el.innerHTML = `
+                    <div class="card bg-dark border-secondary mb-3">
+                        <div class="card-header"><strong>Tenant Info</strong></div>
+                        <div class="card-body">
+                            <div class="row g-2">
+                                <div class="col-md-6"><small class="text-muted">Slug</small><div>${this.esc(t.slug)}</div></div>
+                                <div class="col-md-6"><small class="text-muted">Instance URL</small><div>${t.instance_url ? `<a href="${this.esc(t.instance_url)}" target="_blank" rel="noopener">${this.esc(t.instance_url)}</a>` : '—'}</div></div>
+                                <div class="col-md-6"><small class="text-muted">Owner</small><div>${this.esc(t.owner_name || '—')}<br><span class="text-muted small">${this.esc(t.owner_email || '')}</span></div></div>
+                                <div class="col-md-6"><small class="text-muted">Owner Last Login</small><div>${t.owner_last_login ? new Date(t.owner_last_login).toLocaleString() : 'Never'}</div></div>
+                                <div class="col-md-6"><small class="text-muted">Created</small><div>${new Date(t.created_at).toLocaleString()}</div></div>
+                                <div class="col-md-6"><small class="text-muted">Trial Ends</small><div>${t.trial_ends_at ? new Date(t.trial_ends_at).toLocaleString() : '—'}</div></div>
+                            </div>
+                        </div>
+                    </div>
+                    ${t.admin_notes ? `<div class="card bg-dark border-secondary mb-3"><div class="card-header"><strong><i class="bi bi-sticky me-1"></i>Internal Notes</strong></div><div class="card-body"><pre class="mb-0" style="white-space:pre-wrap;font-size:.875rem">${this.esc(t.admin_notes)}</pre></div></div>` : ''}
+                    <div class="card bg-dark border-secondary">
+                        <div class="card-header"><strong>Recent Invoices</strong></div>
+                        <div class="card-body p-0">
+                            <table class="table table-dark-custom table-sm mb-0">
+                                <thead><tr><th scope="col">Invoice</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Due</th></tr></thead>
+                                <tbody>
+                                    ${(t.invoices || []).map(inv => `
+                                        <tr>
+                                            <td class="small">${this.esc(inv.invoice_number)}</td>
+                                            <td>₱${this.formatMoney(inv.amount)}</td>
+                                            <td><span class="badge bg-${{paid: 'success', overdue: 'danger'}[inv.status] || 'warning'}">${inv.status}</span></td>
+                                            <td class="small text-muted">${inv.due_date || '—'}</td>
+                                        </tr>
+                                    `).join('') || '<tr><td colspan="4" class="text-center text-muted p-3">No invoices.</td></tr>'}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>`;
+        }
+    },
+
+    // ── Run a tenant action ──────────────────────────────────────────────────
+    async runTenantAction(t, op, container, tenantId, activeTab) {
+        const labels = {
+            suspend: 'Suspend tenant',
+            activate: 'Activate tenant',
+            cancel: 'Cancel tenant',
+            reactivate: 'Reactivate tenant',
+            extend_trial: 'Extend trial',
+            mark_email_verified: 'Mark owner email verified',
+            send_password_reset: 'Send password reset email',
+            set_temp_password: 'Generate temporary password',
+            resend_verification: 'Resend verification email',
+            refresh_db_health: 'Refresh DB health',
+        };
+
+        const payload = { tenant_id: Number.parseInt(tenantId), op };
+
+        if (op === 'extend_trial') {
+            const days = globalThis.prompt('Extend trial by how many days?', '14');
+            if (!days) return;
+            payload.days = Number.parseInt(days);
+        }
+        if (op === 'cancel' || op === 'suspend') {
+            const reason = globalThis.prompt(`${labels[op]} — reason (optional):`, '');
+            if (reason === null) return;
+            payload.reason = reason;
+        }
+        if (['mark_email_verified', 'set_temp_password', 'send_password_reset', 'resend_verification'].includes(op)) {
+            if (!globalThis.confirm(`${labels[op]} for ${t.owner_email}?`)) return;
+        } else if (['cancel', 'suspend', 'activate', 'reactivate'].includes(op)) {
+            if (!globalThis.confirm(`${labels[op]}: ${t.hoa_name}?`)) return;
+        }
+
+        const res = await this.api('tenant_action', payload, 'POST');
+        if (res?.status !== 'success') {
+            this.toast(res?.message || 'Action failed', 'danger');
+            return;
+        }
+
+        // Special-case responses
+        if (op === 'set_temp_password' && res.temp_password) {
+            globalThis.prompt('Temporary password (copy now — will not be shown again):', res.temp_password);
+        } else if (op === 'send_password_reset' && res.reset_url) {
+            globalThis.prompt('Password reset link:', res.reset_url);
+        } else if (op === 'refresh_db_health' && res.data) {
+            this.toast(`DB: ${res.data.message}`, res.data.status === 'ok' ? 'success' : 'warning');
+        }
+
+        this.toast(res.message || 'Done', 'success');
+
+        // Reload detail
+        if (op !== 'set_temp_password' && op !== 'send_password_reset') {
+            this.renderTenantDetail(container, tenantId, activeTab);
+        }
     },
 
     // ── File Browser ─────────────────────────────────────────────────────────
@@ -1047,6 +1333,163 @@ const PlatformAdmin = {
         `;
     },
 
+    // ── Platform Admins ──────────────────────────────────────────────────────
+    async renderPlatformAdmins(container) {
+        container.innerHTML = `
+            <div class="topbar">
+                <h4 class="mb-0"><i class="bi bi-shield-lock me-2"></i>Platform Admins</h4>
+                <button class="btn btn-sm btn-primary" id="add-admin-btn"><i class="bi bi-plus-lg me-1"></i>Add Admin</button>
+            </div>
+            <div id="admins-table" class="card bg-dark border-secondary"><div class="card-body text-center"><div class="spinner-border"></div></div></div>
+
+            <!-- Add Admin form (hidden by default) -->
+            <div class="card bg-dark border-secondary mt-3 d-none" id="add-admin-form">
+                <div class="card-header"><strong>Add Platform Admin</strong></div>
+                <div class="card-body">
+                    <div class="row g-2">
+                        <div class="col-md-6"><label class="form-label small">Full name</label><input type="text" class="form-control form-control-sm" id="newadm-name"></div>
+                        <div class="col-md-6"><label class="form-label small">Email</label><input type="email" class="form-control form-control-sm" id="newadm-email"></div>
+                        <div class="col-md-6"><label class="form-label small">Username</label><input type="text" class="form-control form-control-sm" id="newadm-username"></div>
+                        <div class="col-md-6"><label class="form-label small">Password (≥ 8 chars)</label><input type="text" class="form-control form-control-sm" id="newadm-password"></div>
+                    </div>
+                    <button class="btn btn-sm btn-success mt-3" id="newadm-submit"><i class="bi bi-check-lg me-1"></i>Create</button>
+                    <button class="btn btn-sm btn-outline-secondary mt-3" id="newadm-cancel">Cancel</button>
+                </div>
+            </div>
+        `;
+
+        const load = async () => {
+            const res = await this.api('list_platform_admins');
+            const wrap = document.getElementById('admins-table');
+            if (res?.status !== 'success') {
+                wrap.innerHTML = '<div class="card-body text-danger">Failed to load admins.</div>';
+                return;
+            }
+            const admins = res.data || [];
+            wrap.innerHTML = `
+                <table class="table table-dark-custom table-sm mb-0">
+                    <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Username</th><th scope="col">Last Login</th><th scope="col" class="text-end">Actions</th></tr></thead>
+                    <tbody>
+                        ${admins.map(a => `
+                            <tr>
+                                <td>${this.esc(a.full_name)}${a.id === this.user.id ? ' <span class="badge bg-info ms-1">You</span>' : ''}</td>
+                                <td class="small">${this.esc(a.email)}</td>
+                                <td class="small">${this.esc(a.platform_admin_username || '—')}</td>
+                                <td class="small text-muted">${a.last_login_at ? new Date(a.last_login_at).toLocaleString() : 'Never'}</td>
+                                <td class="text-end">
+                                    <button class="btn btn-sm btn-outline-info" data-act="reset" data-id="${a.id}" title="Send password reset"><i class="bi bi-envelope-paper"></i></button>
+                                    ${a.id === this.user.id ? '' : `<button class="btn btn-sm btn-outline-danger" data-act="revoke" data-id="${a.id}" title="Revoke admin"><i class="bi bi-shield-x"></i></button>`}
+                                </td>
+                            </tr>
+                        `).join('') || '<tr><td colspan="5" class="text-center text-muted p-3">No platform admins.</td></tr>'}
+                    </tbody>
+                </table>`;
+
+            wrap.querySelectorAll('button[data-act]').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    const id  = Number.parseInt(/** @type {HTMLElement} */ (btn).dataset.id);
+                    const act = /** @type {HTMLElement} */ (btn).dataset.act;
+                    if (act === 'revoke' && !globalThis.confirm('Revoke platform admin access? They will no longer be able to log in here.')) return;
+
+                    const ep = act === 'revoke' ? 'revoke_platform_admin' : 'reset_platform_admin_password';
+                    const r  = await this.api(ep, { admin_id: id }, 'POST');
+                    if (r?.status === 'success') {
+                        if (r.reset_url) globalThis.prompt('Reset URL (copy now):', r.reset_url);
+                        this.toast(r.message, 'success');
+                        load();
+                    } else {
+                        this.toast(r?.message || 'Failed', 'danger');
+                    }
+                });
+            });
+        };
+
+        document.getElementById('add-admin-btn').addEventListener('click', () => {
+            document.getElementById('add-admin-form').classList.toggle('d-none');
+        });
+        document.getElementById('newadm-cancel').addEventListener('click', () => {
+            document.getElementById('add-admin-form').classList.add('d-none');
+        });
+        document.getElementById('newadm-submit').addEventListener('click', async () => {
+            const r = await this.api('create_platform_admin', {
+                full_name: /** @type {HTMLInputElement} */ (document.getElementById('newadm-name')).value.trim(),
+                email:     /** @type {HTMLInputElement} */ (document.getElementById('newadm-email')).value.trim(),
+                username:  /** @type {HTMLInputElement} */ (document.getElementById('newadm-username')).value.trim(),
+                password:  /** @type {HTMLInputElement} */ (document.getElementById('newadm-password')).value,
+            }, 'POST');
+            if (r?.status === 'success') {
+                this.toast(r.message, 'success');
+                document.getElementById('add-admin-form').classList.add('d-none');
+                load();
+            } else {
+                this.toast(r?.message || 'Failed', 'danger');
+            }
+        });
+
+        await load();
+    },
+
+    // ── Audit Log ────────────────────────────────────────────────────────────
+    async renderAuditLog(container) {
+        container.innerHTML = `
+            <div class="topbar">
+                <h4 class="mb-0"><i class="bi bi-journal-text me-2"></i>Audit Log</h4>
+                <button class="btn btn-sm btn-outline-secondary" id="audit-refresh"><i class="bi bi-arrow-clockwise"></i></button>
+            </div>
+            <div class="card bg-dark border-secondary">
+                <div class="card-body p-0" id="audit-body">
+                    <div class="text-center p-4"><div class="spinner-border"></div></div>
+                </div>
+            </div>
+        `;
+
+        const load = async () => {
+            const res = await this.api('get_audit_log', { limit: 200 });
+            const body = document.getElementById('audit-body');
+            if (res?.status !== 'success') {
+                body.innerHTML = '<div class="p-3 text-danger">Failed to load audit log.</div>';
+                return;
+            }
+            body.innerHTML = `
+                <table class="table table-dark-custom table-sm mb-0">
+                    <thead><tr><th scope="col">When</th><th scope="col">Admin</th><th scope="col">Action</th><th scope="col">Tenant</th><th scope="col">Summary</th><th scope="col">IP</th></tr></thead>
+                    <tbody>
+                        ${(res.data || []).map(a => `
+                            <tr>
+                                <td class="small">${new Date(a.created_at).toLocaleString()}</td>
+                                <td class="small">${this.esc(a.admin_name)}</td>
+                                <td><span class="badge bg-secondary">${this.esc(a.action)}</span></td>
+                                <td class="small">${a.tenant_id ? `<a href="#tenant/${a.tenant_id}" class="text-info">#${a.tenant_id}</a>` : '—'}</td>
+                                <td class="small">${this.esc(a.summary)}</td>
+                                <td class="small text-muted">${this.esc(a.ip_address || '—')}</td>
+                            </tr>
+                        `).join('') || '<tr><td colspan="6" class="text-center text-muted p-3">No audit entries.</td></tr>'}
+                    </tbody>
+                </table>`;
+        };
+
+        document.getElementById('audit-refresh').addEventListener('click', load);
+        await load();
+    },
+
+    // ── Toast helper ─────────────────────────────────────────────────────────
+    toast(msg, type = 'info') {
+        let zone = document.getElementById('toast-zone');
+        if (!zone) {
+            zone = document.createElement('div');
+            zone.id = 'toast-zone';
+            zone.style.cssText = 'position:fixed;top:1rem;right:1rem;z-index:1090;max-width:360px;';
+            document.body.appendChild(zone);
+        }
+        const el = document.createElement('div');
+        el.className = `alert alert-${type} shadow-sm small mb-2`;
+        el.style.cssText = 'animation: fadeIn .2s;';
+        el.innerHTML = `<i class="bi bi-${type === 'success' ? 'check-circle' : type === 'danger' ? 'exclamation-circle' : 'info-circle'} me-1"></i>${this.esc(msg)}`;
+        zone.appendChild(el);
+        setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, 4000);
+        setTimeout(() => el.remove(), 4500);
+    },
+
     // ── Helpers ───────────────────────────────────────────────────────────────
     esc(str) {
         if (str == null) return '';
@@ -1066,6 +1509,19 @@ const PlatformAdmin = {
         let size = bytes;
         while (size >= 1024 && i < units.length - 1) { size /= 1024; i++; }
         return size.toFixed(i > 0 ? 1 : 0) + ' ' + units[i];
+    },
+
+    formatRelativeTime(dateStr) {
+        if (!dateStr) return 'Never';
+        const then = new Date(dateStr).getTime();
+        if (Number.isNaN(then)) return '—';
+        const diffSec = Math.round((Date.now() - then) / 1000);
+        if (diffSec < 60) return 'just now';
+        if (diffSec < 3600) return Math.floor(diffSec / 60) + 'm ago';
+        if (diffSec < 86400) return Math.floor(diffSec / 3600) + 'h ago';
+        if (diffSec < 2592000) return Math.floor(diffSec / 86400) + 'd ago';
+        if (diffSec < 31536000) return Math.floor(diffSec / 2592000) + 'mo ago';
+        return Math.floor(diffSec / 31536000) + 'y ago';
     },
 
     fileIcon(ext) {

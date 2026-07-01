@@ -11,15 +11,39 @@ declare(strict_types=1);
 
 /**
  * Generate next invoice number: INV-{YEAR}-{NNNN}
+ *
+ * Atomic via INSERT ... ON DUPLICATE KEY UPDATE so concurrent callers always
+ * get a unique counter and a missing settings row is auto-created instead of
+ * silently no-op'ing (which previously made every invoice reuse INV-YEAR-0001).
  */
 function generate_invoice_number(PDO $pdo): string {
     $year = date('Y');
+
+    // Seed counter from MAX existing invoice number for this year so we never
+    // collide with rows already in the table (legacy data + any test runs).
+    $maxStmt = $pdo->prepare(
+        "SELECT MAX(CAST(SUBSTRING_INDEX(invoice_number, '-', -1) AS UNSIGNED))
+           FROM invoices WHERE invoice_number LIKE ?"
+    );
+    $maxStmt->execute(["INV-{$year}-%"]);
+    $maxExisting = (int)$maxStmt->fetchColumn();
+
+    // Atomic upsert: bump by 1 OR seed to (max+1) if larger than current.
+    $pdo->prepare(
+        "INSERT INTO settings (setting_key, setting_value)
+         VALUES ('invoice_counter', ?)
+         ON DUPLICATE KEY UPDATE setting_value = GREATEST(
+             CAST(setting_value AS UNSIGNED) + 1,
+             CAST(VALUES(setting_value) AS UNSIGNED)
+         )"
+    )->execute([(string)($maxExisting + 1)]);
+
     $stmt = $pdo->prepare("SELECT setting_value FROM settings WHERE setting_key = 'invoice_counter'");
     $stmt->execute();
     $counter = (int)$stmt->fetchColumn();
-    $counter++;
-    $pdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = 'invoice_counter'")
-        ->execute([(string)$counter]);
+    if ($counter < 1) {
+        $counter = $maxExisting + 1;
+    }
     return 'INV-' . $year . '-' . str_pad((string)$counter, 4, '0', STR_PAD_LEFT);
 }
 

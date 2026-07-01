@@ -1,0 +1,27 @@
+Act as a Principal Software Architect and DevOps Lead. We are going to implement the following item from our system audit:
+
+Target Item: 
+H1. No central event bus — every cross-module reaction is hand-wired — Complexity 8
+Every loophole above stems from the same root: handlers mutate state without emitting domain events. Adding new automations requires editing N callers.
+Fix: Introduce a thin app/php/event_bus.php with emit($event, $payload) and a subscribers.php registry; refactor payment-success, status-change, and arrear-state-change emitters first. All future automations subscribe.
+
+
+Before writing the final code, generate a strict, step-by-step execution plan designed for a multi-tenant PHP/MySQL production environment. Your response must follow this exact structure:
+
+**Phase 1: Impact & Blast Radius Analysis**
+1. List all database tables, API endpoints, and frontend components this touches.
+2. Identify the worst-case scenario if this code fails in production (e.g., 'Homeowners get double-charged', 'Gate access is completely blocked').
+
+**Phase 2: Step-by-Step Implementation Plan**
+1. **Database Migrations:** Provide the exact SQL queries needed (up AND down/rollback scripts). Ensure schema changes are non-blocking where possible.
+2. **Backend/API:** Outline the required controller, service, or repository updates. Mention specific design patterns to use (e.g., wrapping operations in DB transactions).
+3. **Frontend:** Outline the state management or UI changes needed.
+
+**Phase 3: Pre-Deployment Verification**
+Provide 3-5 specific edge-case scenarios that MUST be tested in staging before this touches production. Focus on multi-tenant leakage and race conditions.
+
+**Phase 4: Safe Deployment & Rollback Strategy**
+1. **Deployment:** How should this be rolled out? (e.g., Feature flag it first? Run a background script to backfill data before enabling the UI?)
+2. **Rollback:** If alerts fire 5 minutes after deployment, what is the exact sequence of steps to revert the system to a clean state without losing new, unrelated tenant data?
+
+Output this plan clearly. Do not write the full codebase yet; wait for my approval on this execution plan.

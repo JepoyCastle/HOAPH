@@ -22,7 +22,7 @@ declare(strict_types=1);
  */
 function handle_get_property_services(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
-    $property_id = (int)($data['property_id'] ?? 0);
+    $property_id = (int)($_GET['property_id'] ?? $data['property_id'] ?? 0);
     if ($property_id <= 0) {
         http_response_code(400);
         return ['status' => 'error', 'message' => 'Property ID is required.'];

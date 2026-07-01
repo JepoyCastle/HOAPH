@@ -65,6 +65,20 @@ function handle_save_expense(PDO $pdo, array $data, int $user_id, string $role, 
         return ['status' => 'error', 'message' => 'Invalid date format.'];
     }
 
+    // mod_expenses_require_receipt — server enforces a non-empty receipt
+    // number (or attached receipt file reference) on new expense entries.
+    if (get_setting($pdo, 'mod_expenses_require_receipt') === '1') {
+        $rcptNum = trim((string)($data['receipt_number'] ?? ''));
+        $rcptAtt = trim((string)($data['receipt_attached'] ?? ''));
+        if ($rcptNum === '' && $rcptAtt === '') {
+            http_response_code(400);
+            return [
+                'status'  => 'error',
+                'message' => 'Receipt is required by HOA policy. Provide a receipt number or attach a scanned receipt before saving.',
+            ];
+        }
+    }
+
     $id = $data['id'] ?? null;
 
     $params = [

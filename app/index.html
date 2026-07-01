@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:,">
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#0d6efd">
+    <meta name="apple-mobile-web-app-capable" content="yes">
     <title>HOA PH Management System</title>
     
     <!-- External CSS Libraries -->
@@ -13,9 +16,27 @@
     <!-- Design Token System (load first — defines all CSS custom properties) -->
     <link href="css/tokens.css" rel="stylesheet">
 
-    <!-- Application Stylesheet -->
-    <link href="css/style.css" rel="stylesheet">
-    
+    <!-- Application Stylesheet (login screen, layout, legacy components) -->
+    <link href="css/style.css?v=20260425b" rel="stylesheet">
+
+    <!-- App Shell overlay (header, sidebar, notification panel, global search) -->
+    <link href="css/shell.css?v=20260505a" rel="stylesheet">
+
+    <!-- Module overlays (load after style.css so tokens cascade correctly) -->
+    <link href="css/module_guide.css?v=20260422a" rel="stylesheet">
+    <link href="css/dashboard.css?v=20260422a" rel="stylesheet">
+    <link href="css/property_details.css?v=20260422a" rel="stylesheet">
+    <link href="css/payments.css?v=20260422a" rel="stylesheet">
+    <link href="css/invoices.css?v=20260422a" rel="stylesheet">
+    <link href="css/pos.css?v=20260422a" rel="stylesheet">
+    <link href="css/properties.css?v=20260423a" rel="stylesheet">
+    <link href="css/owners.css?v=20260423b" rel="stylesheet">
+    <link href="css/tenants.css?v=20260423a" rel="stylesheet">
+    <link href="css/concerns.css?v=20260423a" rel="stylesheet">
+    <link href="css/products_services.css?v=20260426a" rel="stylesheet">
+    <link href="css/discount_rules.css?v=20260423a" rel="stylesheet">
+    <link href="css/data_toolbar.css?v=20260423a" rel="stylesheet">
+
     <!-- External JavaScript Libraries (must load before app.js) -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -74,39 +95,23 @@
     <!-- Bootstrap Bundle (required for Bootstrap components) -->
     <script src="resources/js/bootstrap.bundle.min.js"></script>
     
-    <!-- AI Analysis Module (must load before app.js) -->
-    <script src="js/ai_analysis.js"></script>
-
     <!-- Application JavaScript (must come last) -->
-    <script src="js/app.js?v=20260417d"></script>
-    
-    <!-- New Features JavaScript -->
-    <script src="js/new_features.js"></script>
-    
-    <!-- Property Details Enhancements -->
-    <script src="js/property_details_enhancements.js"></script>
-    
-    <!-- Lookup Manager Module -->
-    <script src="js/lookup_manager.js"></script>
+    <!-- ?v= token is rewritten by index.php from filemtime(js/app.js) -->
+    <script src="js/app.js?v=__APP_JS_VER__"></script>
 
-    <!-- Guard Accounts Module -->
-    <script src="js/guard_accounts.js"></script>
+    <!-- Global UX layer (G3 notify, G2 standing pill) — must load immediately after app.js -->
+    <script src="js/modules/notify.js?v=20260503a"></script>
+    <script src="js/modules/standing_pill.js?v=20260503a"></script>
 
     <!-- Invoice Management Module -->
-    <script src="js/invoices.js"></script>
-
-    <!-- Concerns Management Module -->
-    <script src="js/concerns.js"></script>
-
-    <!-- Neighborhood Map Module -->
-    <script src="js/modules/neighborhood_map.js"></script>
+    <script src="js/invoices.js?v=20260422a"></script>
 
     <!-- Construction Permits Module -->
     <script src="https://cdn.jsdelivr.net/npm/signature_pad@4.1.7/dist/signature_pad.umd.min.js"></script>
     <script src="js/modules/construction_permits.js"></script>
 
     <!-- Setup Wizard Module -->
-    <script src="js/modules/setup_wizard.js"></script>
+    <script src="js/modules/setup_wizard.js?v=20260425a"></script>
 
     <!-- Phase 2 Feature Modules -->
     <script src="js/modules/dhsud_reports.js"></script>
@@ -114,9 +119,16 @@
     <script src="js/modules/facility_calendar.js"></script>
     <script src="js/modules/maintenance_dashboard.js"></script>
     <script src="js/modules/property_services.js"></script>
-
-    <!-- Admin Tools: Module Management, Backup & Export, Portal Editor -->
-    <script src="js/admin_tools.js"></script>
+    <script src="js/modules/event_log.js?v=20260501a"></script>
+    <script src="js/modules/audit_trail.js?v=20260503a"></script>
+    <script src="js/modules/global_search.js?v=20260503a"></script>
+    <script src="js/modules/tenant_health.js?v=20260504a"></script>
+    <script src="js/modules/approval_inbox.js?v=20260504a"></script>
+    <script src="js/modules/bulk_dues.js?v=20260504a"></script>
+    <script src="js/modules/impersonation.js?v=20260504a"></script>
+    <script src="js/modules/bank_imports.js?v=20260504a"></script>
+    <script src="js/modules/dashboard_designer.js?v=20260504a"></script>
+    <script src="js/modules/workflow_builder.js?v=20260504a"></script>
 </body>
 </html>
 
