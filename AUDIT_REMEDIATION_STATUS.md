@@ -24,6 +24,9 @@ Deploy method: SCP + atomic swap (backup → replace preserving perms → HTTPS 
 |---|---|---|
 | `*.hoaph.site` — tenant app (`/var/www/hoaph-app`) | **C1** gate fix (`api.php`) + **C2** `save_user` guard (`users.php`) + **Phase 0** `.htaccess` (merged) | `get_settings` HTTP 200, `config.php` 403, `.htaccess` 403, C1/C2 markers present. Rollback point: `.bak.20260701022517` |
 | `hoaph.site` — SaaS/marketing (`/var/www/hoaph`) | **Phase 0** `.htaccess` (created; none existed) | root 200, `config.php` 403, `.htaccess` 403 |
+| `*.hoaph.site` — tenant app | **Phase 2A**: HSTS header; `tenant_resolver` fail-closed (503 on registry outage); OTP throttle+lockout+constant-time (2FA brute-force fix) | get_settings 200, root 200, bad-login 401, HSTS header present. Rollback: `.bak.20260701032642` |
+
+Note (Phase 2 re-validation): **session fixation was already fixed** in live code (`complete_login` calls `session_regenerate_id(true)`) — dropped from scope.
 
 **Verify yourself:** at a **tenant** subdomain (e.g. `demo.hoaph.site`), log in as non-admin (POS still works, user-mgmt/delete denied) and as admin (cannot promote to superadmin). `admin.hoaph.site` is IP-locked to `136.158.78.0/24` (pre-existing control).
 
@@ -37,12 +40,15 @@ Deploy method: SCP + atomic swap (backup → replace preserving perms → HTTPS 
 | Phase 0 git hygiene | Untracking `temp/` + PII and `.gitignore` hardening were staged earlier but **reverted when the git tree reset**. Parked pending git recovery. |
 | Credential rotation (your item #1) | You'll do later; values preserved in the quarantine file. |
 
-## ⛔ BLOCKED — needs your decision
+## ✅ RESOLVED — git recovery & drift reconciliation (2026-07-01)
 
-| Blocker | Why it matters |
-|---|---|
-| **Git repository is broken** | HEAD is a partial 244-file tree missing files it depends on; ~320 real files untracked; empty reflog; `origin` points to an invalid URL (`hoaph`). The real app exists only as the on-disk working tree (safely backed up). |
-| **Local ⇄ Live have diverged (~59 files)** | You designated the **VPS as source of truth**, but at session start these same files were locally *modified* (uncommitted) — so we can't assume which side is newer. **Deploying local now could clobber live; overwriting local with live could destroy your in-progress work.** This must be reconciled before Phase 1 edits or any deploy. |
+- **Local ⇄ Live drift** reconciled **live-wins**: pulled live docroots down so local mirrors production, then layered Phase 0/1 fixes on top.
+- **Git rebaselined**: clean commit `95f824a` on `security/phase-0-containment`; **429 files** tracked (was a partial/broken 244), working tree clean, no secrets tracked, boot-dependency files restored.
+
+### Remaining git follow-ups (tied to credential rotation)
+- **`main` still points at the old partial commit** `4f2d230` — fast-forward it to the baseline when ready.
+- **Prior history still contains secrets** (commits before the baseline) — needs `git filter-repo` purge **after** rotation, before any push.
+- **`origin` remote is invalid** (`hoaph`) — re-point to the real remote only after history purge + rotation.
 
 ## 📋 Local vs Live parity (read-only, EOL-normalized)
 

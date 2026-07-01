@@ -147,9 +147,29 @@ HTML;
                     $access_ok = $wizard_done && ($trial_active || $sub_active);
                     $saas_pdo = null;
                 } catch (\Throwable $e) {
-                    // On DB failure, allow access (fail-open to avoid blocking tenants)
-                    $access_ok   = true;
-                    $wizard_done = true;
+                    // SECURITY (H1): fail CLOSED. A SaaS-registry outage must not grant
+                    // access to expired/unprovisioned tenants. Return a transient 503 so
+                    // valid tenants simply retry once the registry recovers (no access
+                    // decision is cached on error).
+                    error_log('tenant_resolver: SaaS registry check failed for "' . $slug . '": ' . $e->getMessage());
+                    $is_api = (
+                        (isset($_SERVER['HTTP_ACCEPT']) && str_contains($_SERVER['HTTP_ACCEPT'], 'application/json'))
+                        || isset($_SERVER['HTTP_X_CSRF_TOKEN'])
+                    );
+                    http_response_code(503);
+                    header('Retry-After: 30');
+                    if ($is_api) {
+                        header('Content-Type: application/json; charset=utf-8');
+                        echo json_encode([
+                            'status'  => 'error',
+                            'message' => 'Service temporarily unavailable. Please try again in a moment.',
+                        ]);
+                    } else {
+                        header('Content-Type: text/html; charset=utf-8');
+                        echo '<!doctype html><meta charset="utf-8"><title>Temporarily unavailable</title>'
+                           . '<p>Service temporarily unavailable. Please try again in a moment.</p>';
+                    }
+                    exit;
                 }
 
                 // Cache result

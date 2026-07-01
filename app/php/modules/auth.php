@@ -84,13 +84,14 @@ function handle_login(PDO $pdo, array $data): void {
             return;
         }
 
-        // Verify inline OTP
-        if ($otp_input !== $user['otp_code']
-            || !$user['otp_expires_at']
-            || strtotime($user['otp_expires_at']) < time()
-        ) {
+        // Verify inline OTP (constant-time; throttle + lock on wrong code)
+        if (!$user['otp_expires_at'] || strtotime($user['otp_expires_at']) < time()) {
             http_response_code(401);
-            echo json_encode(['status' => 'error', 'message' => 'Invalid or expired verification code.']);
+            echo json_encode(['status' => 'error', 'message' => 'Verification code has expired. Please login again.']);
+            return;
+        }
+        if (!hash_equals((string)$user['otp_code'], (string)$otp_input)) {
+            handle_failed_otp($pdo, $user);
             return;
         }
 
@@ -132,6 +133,15 @@ function handle_verify_otp(PDO $pdo, array $data): void {
         return;
     }
 
+    // SECURITY (H3): enforce account lockout on the OTP step too, so a stolen
+    // password cannot be leveraged to brute-force the 6-digit 2FA code.
+    if ($user['locked_until'] && strtotime($user['locked_until']) > time()) {
+        $mins_left = (int)ceil((strtotime($user['locked_until']) - time()) / 60);
+        http_response_code(423);
+        echo json_encode(['status' => 'error', 'message' => "Account locked. Try again in {$mins_left} minute(s)."]);
+        return;
+    }
+
     if (!$user['otp_code'] || !$user['otp_expires_at']) {
         echo json_encode(['status' => 'error', 'message' => 'No OTP pending. Please login again.']);
         return;
@@ -140,8 +150,9 @@ function handle_verify_otp(PDO $pdo, array $data): void {
         echo json_encode(['status' => 'error', 'message' => 'OTP code has expired. Please login again.']);
         return;
     }
-    if ($otp_input !== $user['otp_code']) {
-        echo json_encode(['status' => 'error', 'message' => 'Invalid OTP code. Please try again.']);
+    // Constant-time comparison; throttle + lock on repeated wrong codes.
+    if (!hash_equals((string)$user['otp_code'], (string)$otp_input)) {
+        handle_failed_otp($pdo, $user);
         return;
     }
 
@@ -591,6 +602,30 @@ function handle_failed_login(PDO $pdo, array $user): void {
 
     http_response_code(401);
     echo json_encode(['status' => 'error', 'message' => $msg]);
+}
+
+/**
+ * Throttle a failed OTP verification (SECURITY H3). Reuses the account-lockout
+ * counter so the 2FA step cannot be brute-forced; locks after 5 total failures.
+ */
+function handle_failed_otp(PDO $pdo, array $user): void {
+    $attempts = ($user['failed_login_attempts'] ?? 0) + 1;
+
+    if ($attempts >= 5) {
+        $pdo->prepare(
+            "UPDATE users SET locked_until = DATE_ADD(NOW(), INTERVAL 15 MINUTE), failed_login_attempts = 0 WHERE id = ?"
+        )->execute([$user['id']]);
+        http_response_code(423);
+        echo json_encode(['status' => 'error', 'message' => 'Too many incorrect codes. Account locked for 15 minutes.']);
+    } else {
+        $pdo->prepare("UPDATE users SET failed_login_attempts = ? WHERE id = ?")
+            ->execute([$attempts, $user['id']]);
+        $remaining = 5 - $attempts;
+        http_response_code(401);
+        echo json_encode(['status' => 'error', 'message' => "Invalid verification code. {$remaining} attempt(s) remaining."]);
+    }
+
+    log_login_history($pdo, (int)$user['id'], 'failed');
 }
 
 /**

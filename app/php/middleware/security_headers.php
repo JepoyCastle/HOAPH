@@ -18,5 +18,12 @@ function apply_security_headers(): void
     header('Referrer-Policy: no-referrer');
     header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
     header('Cache-Control: no-store, no-cache, must-revalidate, private');
+
+    // HSTS — only over HTTPS (sending it over plain HTTP is invalid and ignored).
+    // Tells browsers to use HTTPS for this host + subdomains for 1 year.
+    if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
+        header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
+    }
+
     header_remove('X-Powered-By');
 }
