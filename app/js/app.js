@@ -17449,6 +17449,16 @@ _attachBudgetRowEvents(container, categoryStats, allCategories) {
 
                 document.body.addEventListener('submit', (e) => {
 				
+                    // Double-submit guard: disable the submit control on any form
+                    // submission (re-enabled after a short failsafe delay) so a rapid
+                    // double-click cannot fire a duplicate action (e.g. a double payment).
+                    const _submitBtn = (e.target instanceof HTMLElement)
+                        ? e.target.querySelector('button[type="submit"]:not([disabled]), button:not([type]):not([disabled])')
+                        : null;
+                    if (_submitBtn) {
+                        _submitBtn.disabled = true;
+                        setTimeout(() => { _submitBtn.disabled = false; }, 3000);
+                    }
                     // @ts-ignore
                     if (e.target.id === 'login-form') { e.preventDefault(); this.handleLogin(e); }
                     // @ts-ignore

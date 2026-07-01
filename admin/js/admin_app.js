@@ -104,6 +104,9 @@ const PlatformAdmin = {
             return;
         }
         app.innerHTML = `
+            <button id="sidebar-toggle" class="btn btn-dark d-md-none position-fixed" style="top:.5rem;left:.5rem;z-index:200;padding:.25rem .55rem;" aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="false">
+                <i class="bi bi-list"></i>
+            </button>
             <nav class="sidebar" id="sidebar" aria-label="Admin navigation">
                 <div class="brand">
                     <i class="bi bi-buildings me-2"></i>HOA PH Admin
@@ -140,6 +143,18 @@ const PlatformAdmin = {
                 <div class="text-center p-5"><div class="spinner-border"></div></div>
             </div>
         `;
+
+        // H17: mobile navigation — hamburger toggles the off-canvas sidebar,
+        // and choosing a destination closes it again.
+        const _sbToggle = document.getElementById('sidebar-toggle');
+        const _sb = document.getElementById('sidebar');
+        _sbToggle?.addEventListener('click', () => {
+            const shown = _sb?.classList.toggle('show');
+            _sbToggle.setAttribute('aria-expanded', shown ? 'true' : 'false');
+        });
+        document.querySelectorAll('#sidebar .nav-link').forEach(link => {
+            link.addEventListener('click', () => _sb?.classList.remove('show'));
+        });
 
         document.getElementById('logout-link')?.addEventListener('click', async (e) => {
             e.preventDefault();

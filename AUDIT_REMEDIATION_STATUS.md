@@ -50,6 +50,10 @@ Note (Phase 2 re-validation): **session fixation was already fixed** in live cod
 
 ⚠️ **VERIFY IN BROWSER:** the `app.js` change can't be browser-tested from here — please confirm the staff app loads and booking details render correctly on a tenant (e.g. `demo.hoaph.site`).
 
+**Phase 6 (UI/UX) — deployed:** (1) Double-submit guard — a global submit listener now disables the submit control on any form submission (failsafe re-enable), preventing rapid double-clicks from firing duplicate actions (e.g. a double payment/refund) across the tenant app. (2) H17 — added a mobile hamburger toggle for the platform-admin sidebar (`admin_app.js`); the `.sidebar.show` CSS existed but had no trigger. Deploy gate: both files md5 == locally `node --check`-validated; tenant app.js + index serve 200 (admin is IP-locked, md5-gated). Browser-verify the admin nav on a phone + a double-click on a payment form.
+
+⚠️ **Phase 6 remaining (lower priority):** replace native `prompt()/confirm()` for destructive admin ops with modals; broader a11y (aria-labels on icon-only buttons); inline field validation. Phase 7 (deployment hardening: least-priv DB user, env secrets, CSP rollout, CI secret-scanning) still open.
+
 **Verify yourself:** at a **tenant** subdomain (e.g. `demo.hoaph.site`), log in as non-admin (POS still works, user-mgmt/delete denied) and as admin (cannot promote to superadmin). `admin.hoaph.site` is IP-locked to `136.158.78.0/24` (pre-existing control).
 
 ## ⛔ NOT patched — needs a dedicated pass
