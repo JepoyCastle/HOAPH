@@ -19,4 +19,14 @@ $appJsPath = __DIR__ . '/js/app.js';
 $appJsVer  = is_file($appJsPath) ? (string)filemtime($appJsPath) : (string)time();
 $html = str_replace('__APP_JS_VER__', $appJsVer, $html);
 header('Content-Type: text/html; charset=UTF-8');
+
+// Content-Security-Policy (Report-Only) — OBSERVE ONLY on the SPA document.
+// This is the header that actually governs script/style/CDN loading for the
+// app shell; the JSON API controllers carry the same baseline for parity.
+// It only reports (logs to the browser console) — nothing is blocked. Sources
+// reflect real usage: Chart.js/xlsx (cdnjs), TinyMCE/signature_pad/qrcode
+// (jsdelivr), inline styles + inline onclick handlers, data:/blob: images,
+// same-origin XHR. Promote to `Content-Security-Policy` once reports are clean.
+header("Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob: https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; connect-src 'self'; frame-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
+
 echo $html;

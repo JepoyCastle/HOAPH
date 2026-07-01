@@ -1,0 +1,74 @@
+name: Security Scan
+
+# CI-only workflow. No deployment side effects.
+# 1. gitleaks  - scans commit history / PR diffs for committed secrets
+#                using the repo's .gitleaks.toml ruleset.
+# 2. php-lint  - runs `php -l` over all non-vendor PHP sources on PHP 8.2
+#                (matches composer.json: "php": ">=8.2", platform 8.2.12).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Cancel superseded runs on the same ref to save CI minutes.
+concurrency:
+  group: security-scan-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege: both jobs only need to read the repo.
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (full history)
+        uses: actions/checkout@v4
+        with:
+          # gitleaks needs full history to scan every commit, not just HEAD.
+          fetch-depth: 0
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Reference the ruleset already committed at the repo root.
+          GITLEAKS_CONFIG: ${{ github.workspace }}/.gitleaks.toml
+          # NOTE: If this repository lives under a GitHub *organization*,
+          # add a GITLEAKS_LICENSE repo/org secret and uncomment the line
+          # below (gitleaks-action requires a free license for org repos).
+          # GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
+  php-lint:
+    name: PHP lint (php -l, 8.2)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+
+      - name: Lint all PHP files
+        run: |
+          set -euo pipefail
+          status=0
+          # Lint the three PHP source roots, skipping any vendor/ dirs.
+          files=$(find app/php admin/php php -type f -name '*.php' -not -path '*/vendor/*' 2>/dev/null || true)
+          if [ -z "$files" ]; then
+            echo 'No PHP files found to lint.'
+            exit 0
+          fi
+          echo "$files" | while IFS= read -r f; do
+            php -l "$f"
+          done
+          # `find | while` runs the loop in a subshell; re-run to capture
+          # a nonzero exit reliably across all files.
+          echo "$files" | xargs -r -n1 php -l >/dev/null || status=1
+          exit $status

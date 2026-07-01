@@ -52,7 +52,22 @@ Note (Phase 2 re-validation): **session fixation was already fixed** in live cod
 
 **Phase 6 (UI/UX) — deployed:** (1) Double-submit guard — a global submit listener now disables the submit control on any form submission (failsafe re-enable), preventing rapid double-clicks from firing duplicate actions (e.g. a double payment/refund) across the tenant app. (2) H17 — added a mobile hamburger toggle for the platform-admin sidebar (`admin_app.js`); the `.sidebar.show` CSS existed but had no trigger. Deploy gate: both files md5 == locally `node --check`-validated; tenant app.js + index serve 200 (admin is IP-locked, md5-gated). Browser-verify the admin nav on a phone + a double-click on a payment form.
 
-⚠️ **Phase 6 remaining (lower priority):** replace native `prompt()/confirm()` for destructive admin ops with modals; broader a11y (aria-labels on icon-only buttons); inline field validation. Phase 7 (deployment hardening: least-priv DB user, env secrets, CSP rollout, CI secret-scanning) still open.
+**Phase 7 (partial) — deployed/committed:**
+- **CSP report-only — deployed:** `Content-Security-Policy-Report-Only` added to `app/index.php` (the SPA HTML shell — where it actually observes), `security_headers.php`, `portal_api.php`, `guard_api.php`. Observe-only (blocks nothing); policy reflects real runtime (cdnjs/jsdelivr CDNs, inline scripts/styles). Verified live: header present, app 200. **Next:** watch the browser console for `[Report Only]` violations across app/portal/guard, fold any into the policy, then rename to enforcing `Content-Security-Policy`.
+- **CI secret-scanning — committed:** `.github/workflows/security-scan.yml` (gitleaks on push/PR using `.gitleaks.toml`, + PHP 8.2 lint). Prevents secret recurrence.
+
+## 📦 Prepared but NOT deployed (handoff — need validation/coordination/your access)
+Ready-to-apply specs saved to `c:\xampp\hoaph_secrets_quarantine\PENDING_handoff_specs.md`; N+1 rewrite saved as `PENDING_phase5b_nplus1.patch`.
+- **N+1 report rewrites (H13/H14)** — set-based rewrites of delinquency standing-history + A/R aging/P&L/Balance-Sheet were prepared (patch saved) but **reverted from deploy**: they change financial calculations and need before/after numeric-equivalence validation on a real tenant DB copy first.
+- **DOMPurify (Phase 4 tail)** — sanitize announcement rich-HTML via a pinned+SRI DOMPurify CDN tag; medium risk (new runtime dependency) — verify render in browser before deploy.
+- **UX/a11y tail** — convert remaining native `prompt()/confirm()` to the app's existing `App.notify` modal helper + add `aria-label`s to icon-only buttons (exact anchors in the spec doc).
+- **Least-privilege DB user (Phase 7)** — HIGH risk / **blocked**: 4 runtime-DDL hot paths (guard-rate-limit table, letter templates, remember-me, etc.) must be migrated to pre-created tables first; grant must ship atomically with those code changes.
+- **Env-based secrets** — pair with the credential rotation.
+
+## 🔴 Still yours (external access required)
+1. **Rotate** the leaked PayMongo/DB/Gmail credentials (values in `hoaph_secrets_quarantine\`). → then I run `git filter-repo` history purge.
+2. **Browser-verify** the deployed SPA changes (Phase 4/6) + watch CSP console reports.
+3. **Fix `hoaph_verify_hoa`** DB credential.
 
 **Verify yourself:** at a **tenant** subdomain (e.g. `demo.hoaph.site`), log in as non-admin (POS still works, user-mgmt/delete denied) and as admin (cannot promote to superadmin). `admin.hoaph.site` is IP-locked to `136.158.78.0/24` (pre-existing control).
 
