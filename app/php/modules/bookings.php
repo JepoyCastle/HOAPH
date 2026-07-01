@@ -175,26 +175,34 @@ function handle_save_booking(PDO $pdo, array $data, int $user_id, string $role, 
         $pdo, $propertyId, $user_id, $amenity, $title, $remarks,
         $paymentAmount, $bookingStatus, &$conflictsSkipped, &$bookingsCreated
     ): ?int {
-        $check = $pdo->prepare(
-            "SELECT id FROM bookings WHERE amenity = ? AND status = 'confirmed'
-             AND (? < end_time AND ? > start_time)"
-        );
-        $check->execute([$amenity, $start, $end]);
-        if ($check->fetch()) {
-            $conflictsSkipped++;
-            return null;
-        }
+        // H9: a named lock serializes check+insert per amenity, closing the
+        // TOCTOU race that let two concurrent requests double-book one slot.
+        $lockName = 'hoa_booking_' . substr(md5((string)$amenity), 0, 24);
+        $pdo->prepare("SELECT GET_LOCK(?, 5)")->execute([$lockName]);
+        try {
+            $check = $pdo->prepare(
+                "SELECT id FROM bookings WHERE amenity = ? AND status = 'confirmed'
+                 AND (? < end_time AND ? > start_time)"
+            );
+            $check->execute([$amenity, $start, $end]);
+            if ($check->fetch()) {
+                $conflictsSkipped++;
+                return null;
+            }
 
-        $pdo->prepare(
-            "INSERT INTO bookings (property_id, user_id, amenity, title, remarks, payment_amount,
-             start_time, end_time, parent_booking_id, is_recurring, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-        )->execute([
-            $propertyId, $user_id, $amenity, $title, $remarks, $paymentAmount,
-            $start, $end, $parentId, $parentId !== null ? 1 : 0, $bookingStatus,
-        ]);
-        $bookingsCreated++;
-        return (int)$pdo->lastInsertId();
+            $pdo->prepare(
+                "INSERT INTO bookings (property_id, user_id, amenity, title, remarks, payment_amount,
+                 start_time, end_time, parent_booking_id, is_recurring, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            )->execute([
+                $propertyId, $user_id, $amenity, $title, $remarks, $paymentAmount,
+                $start, $end, $parentId, $parentId !== null ? 1 : 0, $bookingStatus,
+            ]);
+            $bookingsCreated++;
+            return (int)$pdo->lastInsertId();
+        } finally {
+            $pdo->prepare("SELECT RELEASE_LOCK(?)")->execute([$lockName]);
+        }
     };
 
     // Recurring booking logic

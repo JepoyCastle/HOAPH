@@ -1350,6 +1350,11 @@ default:
             resp(['status' => 'error', 'message' => 'Cannot book a time in the past.'], 400);
         }
 
+        // H9: serialize check+insert per amenity to prevent the TOCTOU race
+        // that let two residents book the same slot concurrently.
+        $bookingLock = 'hoa_booking_' . substr(md5($amenity), 0, 24);
+        $pdo->prepare("SELECT GET_LOCK(?, 5)")->execute([$bookingLock]);
+
         // Check for conflicts
         $conflict = $pdo->prepare("
             SELECT id FROM bookings
@@ -1359,6 +1364,7 @@ default:
         ");
         $conflict->execute([$amenity, $endTime, $startTime]);
         if ($conflict->fetch()) {
+            $pdo->prepare("SELECT RELEASE_LOCK(?)")->execute([$bookingLock]);
             resp(['status' => 'error', 'message' => 'This time slot is already booked. Please choose another time.'], 409);
         }
 
@@ -1366,6 +1372,7 @@ default:
         $pdo->prepare("INSERT INTO bookings (property_id, user_id, amenity, title, remarks, start_time, end_time, status, payment_amount) VALUES (?,?,?,?,?,?,?,'confirmed',0)")
             ->execute([$propertyId, $adminId, $amenity, $title ?: $amenity . ' booking', $remarks, str_replace('T', ' ', $startTime), str_replace('T', ' ', $endTime)]);
 
+        $pdo->prepare("SELECT RELEASE_LOCK(?)")->execute([$bookingLock]);
         resp(['status' => 'success', 'message' => 'Booking confirmed.']);
 
     case 'cancel_booking':
