@@ -762,8 +762,9 @@ function handle_saas_get_payments(PDO $pdo, int $tenant_id, array $data): array 
 
     $stmt = $pdo->prepare(
         'SELECT p.id, p.amount, p.currency, p.payment_method, p.status, p.receipt_url,
-                p.paid_at, p.created_at,
-                i.invoice_number
+                p.gateway_payment_id, p.paid_at, p.created_at,
+                i.id AS invoice_id, i.invoice_number, i.description AS invoice_description,
+                i.property_count, i.billing_period_start, i.billing_period_end
          FROM saas_payments p
          LEFT JOIN saas_invoices i ON i.id = p.invoice_id
          WHERE p.tenant_id = ?
@@ -772,6 +773,13 @@ function handle_saas_get_payments(PDO $pdo, int $tenant_id, array $data): array 
     );
     $stmt->execute([$tenant_id, $per_page, $offset]);
     $payments = $stmt->fetchAll();
+
+    // Expose a short, tenant-friendly reference number derived from the gateway id.
+    foreach ($payments as &$p) {
+        $ref = $p['gateway_payment_id'] ?? '';
+        $p['reference_no'] = $ref !== '' ? $ref : ('PAY-' . str_pad((string) $p['id'], 6, '0', STR_PAD_LEFT));
+    }
+    unset($p);
 
     return [
         'status' => 'success',
@@ -1574,13 +1582,14 @@ function handle_saas_create_checkout(PDO $pdo, int $tenant_id, array $data): arr
             $pdo->prepare(
                 'INSERT INTO saas_invoices
                  (tenant_id, subscription_id, invoice_number, amount, currency, status,
-                  description, billing_period_start, billing_period_end, due_date, paid_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                  description, billing_period_start, billing_period_end, due_date, paid_at, property_count)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )->execute([
                 $tenant_id, $sub['id'], $inv_number, $amount, 'PHP', $invoice_status,
                 $description_label,
                 date('Y-m-d', strtotime($period_start)), $period_end, $due_date,
                 $invoice_status === 'paid' ? $now : null,
+                $property_count,
             ]);
             $invoice_id = (int) $pdo->lastInsertId();
             $description = 'HOA PH — Invoice ' . $inv_number;

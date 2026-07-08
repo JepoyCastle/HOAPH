@@ -48,6 +48,7 @@ require_once __DIR__ . '/modules/saas_auth.php';
 require_once __DIR__ . '/modules/saas_dashboard.php';
 require_once __DIR__ . '/modules/saas_billing.php';
 require_once __DIR__ . '/modules/saas_account.php';
+require_once __DIR__ . '/modules/saas_invoice_pdf.php';
 require_once __DIR__ . '/modules/saas_wizard.php';
 
 // ── Request parsing ──────────────────────────────────────────────────────────
@@ -64,7 +65,7 @@ if ($method === 'POST') {
 }
 
 // ── Public actions (no session required) ────────────────────────────────────
-$public_actions = ['register', 'login', 'verify_email', 'resend_verification', 'forgot_password', 'validate_reset_token', 'reset_password', 'webhook'];
+$public_actions = ['register', 'login', 'verify_email', 'resend_verification', 'forgot_password', 'validate_reset_token', 'reset_password', 'webhook', 'confirm_email_change'];
 
 // -- Auth guard for protected actions ----------------------------------------
 $user_id   = 0;
@@ -88,7 +89,7 @@ $csrf_exempt = ['login', 'register', 'verify_email', 'resend_verification', 'for
                 'validate_reset_token', 'reset_password', 'get_dashboard',
                 'get_subscription', 'get_invoices', 'get_payments', 'get_payment_methods',
                 'get_portal_status', 'get_wizard', 'get_wizard_officers',
-                'get_wizard_team', 'webhook'];
+                'get_wizard_team', 'get_wizard_properties_summary', 'webhook'];
 if ($method === 'POST' && !in_array($action, $csrf_exempt, true)) {
     $token = $input['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
     if (empty($_SESSION['csrf_token']) || !hash_equals($_SESSION['csrf_token'], (string) $token)) {
@@ -107,7 +108,8 @@ $post_only_actions = ['delete_account', 'toggle_portal', 'cancel_subscription',
                       'save_wizard_officer', 'delete_wizard_officer',
                       'save_wizard_team', 'delete_wizard_team',
                       'save_wizard_properties', 'launch_hoa',
-                      'request_linked_hoa', 'apply_migration_credit'];
+                      'request_linked_hoa', 'apply_migration_credit',
+                      'change_password', 'update_profile', 'request_email_change'];
 if (in_array($action, $post_only_actions, true) && $method !== 'POST') {
     http_response_code(405);
     echo json_encode(['status' => 'error', 'message' => 'Method not allowed.']);
@@ -273,6 +275,10 @@ try {
         case 'save_wizard_properties':
             $response = handle_saas_save_wizard_properties($pdo, $tenant_id, $input);
             break;
+
+        case 'get_wizard_properties_summary':
+            $response = handle_saas_get_wizard_properties_summary($pdo, $tenant_id);
+            break;
         // ── Setup Wizard — Team & Permissions (Step 8 in 10-step layout) ────
         case 'get_wizard_team':
             $response = handle_saas_get_wizard_team($pdo, $tenant_id);
@@ -301,6 +307,31 @@ try {
 
         case 'toggle_portal':
             $response = handle_saas_toggle_portal($pdo, $tenant_id, $input);
+            break;
+
+        case 'change_password':
+            $response = handle_saas_change_password($pdo, $user_id, $input);
+            break;
+
+        case 'update_profile':
+            $response = handle_saas_update_profile($pdo, $user_id, $tenant_id, $input);
+            break;
+
+        case 'request_email_change':
+            $response = handle_saas_request_email_change($pdo, $user_id, $tenant_id, $input);
+            break;
+
+        case 'confirm_email_change':
+            $response = handle_saas_confirm_email_change($pdo, $input);
+            break;
+
+        // ── Billing downloads (stream + exit on success; JSON error otherwise) ──
+        case 'download_invoice':
+            $response = handle_saas_download_invoice($pdo, $tenant_id, $input);
+            break;
+
+        case 'export_payments':
+            $response = handle_saas_export_payments($pdo, $tenant_id);
             break;
 
         default:

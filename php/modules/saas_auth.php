@@ -124,6 +124,73 @@ function send_verification_email(string $to_email, string $to_name, string $toke
 }
 
 /**
+ * Send the confirmation link for an email-change request to the NEW address.
+ * The login email only changes once this link is confirmed.
+ *
+ * @param string $to_email New email address to confirm
+ * @param string $to_name  User's display name
+ * @param string $token    64-hex confirmation token
+ * @return bool
+ */
+function send_email_change_confirmation(string $to_email, string $to_name, string $token): bool
+{
+    $cfg         = require '/etc/hoaph-saas/config.php';
+    $confirm_url = rtrim($cfg['app_url'], '/') . '/#confirm-email?token=' . urlencode($token);
+
+    $safe_name = htmlspecialchars($to_name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $safe_url  = htmlspecialchars($confirm_url, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+
+    $html_body = <<<HTML
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
+        <h2 style="color:#0d6efd">Confirm your new email</h2>
+        <p>Hi {$safe_name},</p>
+        <p>We received a request to change the email on your HOA PH account to this address.
+           Click below to confirm — your sign-in email will only change after you do.</p>
+        <p style="text-align:center;margin:30px 0">
+            <a href="{$safe_url}"
+               style="background:#0d6efd;color:#fff;padding:12px 28px;border-radius:6px;
+                      text-decoration:none;font-size:16px">
+                Confirm New Email
+            </a>
+        </p>
+        <p style="color:#666;font-size:13px">
+            This link expires in 24 hours. If you did not request this, you can ignore this email.
+        </p>
+        <p style="color:#666;font-size:12px">Or copy: {$safe_url}</p>
+    </div>
+    HTML;
+
+    $mail = new PHPMailer(true);
+    try {
+        $mail->isSMTP();
+        $mail->Host       = $cfg['smtp_host']   ?? 'smtp.gmail.com';
+        $mail->SMTPAuth   = true;
+        $mail->Username   = $cfg['smtp_user']   ?? '';
+        $mail->Password   = $cfg['smtp_pass']   ?? '';
+        $mail->SMTPSecure = $cfg['smtp_secure'] ?? 'tls';
+        $mail->Port       = (int) ($cfg['smtp_port'] ?? 587);
+        $mail->SMTPOptions = [
+            'ssl' => [
+                'verify_peer'       => true,
+                'verify_peer_name'  => true,
+                'allow_self_signed' => false,
+            ],
+        ];
+        $mail->setFrom($cfg['mail_from'] ?? '', $cfg['mail_from_name'] ?? 'HOA PH');
+        $mail->addAddress($to_email, $to_name);
+        $mail->Subject  = 'Confirm your new HOA PH email';
+        $mail->isHTML(true);
+        $mail->Body     = $html_body;
+        $mail->AltBody  = "Confirm your new email: $confirm_url\n\nThis link expires in 24 hours.";
+        $mail->send();
+        return true;
+    } catch (PHPMailerException $e) {
+        error_log('SaaS email-change confirmation failed for ' . $to_email . ': ' . $e->getMessage());
+        return false;
+    }
+}
+
+/**
  * Provision a dedicated HOA database plus tenant-scoped config and uploads.
  * Called after email verification succeeds.
  *

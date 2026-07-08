@@ -129,7 +129,7 @@ const SaasApp = (() => {
 
     // ─── Router ──────────────────────────────────────────────────────────────
 
-    const SPA_ROUTES = new Set(['register', 'login', 'dashboard', 'billing', 'account', 'verify', 'resend', 'forgot-password', 'reset-password', 'wizard']);
+    const SPA_ROUTES = new Set(['register', 'login', 'dashboard', 'billing', 'account', 'verify', 'resend', 'forgot-password', 'reset-password', 'confirm-email', 'wizard']);
     const appEl = () => document.getElementById('saas-app');
     const marketingEl = () => document.getElementById('marketing-content');
 
@@ -188,6 +188,7 @@ const SaasApp = (() => {
             case 'login':            renderLoginPage(container);    break;
             case 'forgot-password':  renderForgotPasswordPage(container); break;
             case 'reset-password':   renderResetPasswordPage(container, query.token || ''); break;
+            case 'confirm-email':    renderConfirmEmailPage(container, query.token || ''); break;
             case 'dashboard':        renderDashboardPage(container); break;
             case 'billing':          renderBillingPage(container, query); break;
             case 'account':          renderAccountPage(container); break;
@@ -1005,7 +1006,6 @@ const SaasApp = (() => {
         const dd     = state.dashboardData || {};
         const sub    = dd.subscription_summary;
         const stats  = dd.stats || {};
-        const recentInv = dd.recent_invoices || [];
         const status   = tenant?.status || 'pending_verification';
         const cfg      = STATUS_CONFIG[status] || STATUS_CONFIG['pending_verification'];
         const safeName = sanitizeHTML(user.full_name);
@@ -1157,20 +1157,24 @@ const SaasApp = (() => {
             });
         }
 
-        // ── Recent invoices mini-table ──
-        const invStatusBadge = (s) => {
-            const map = { draft:'secondary', pending:'warning', paid:'success', overdue:'danger', cancelled:'secondary', refunded:'info', void:'secondary' };
+        // ── Recent payments mini-table ──
+        const recentPay = dd.recent_payments || [];
+        const payStatusBadge = (s) => {
+            const map = { pending:'warning', processing:'info', paid:'success', failed:'danger', refunded:'secondary' };
             return `<span class="badge bg-${map[s] || 'secondary'} bg-opacity-75">${sanitizeHTML(s)}</span>`;
         };
-        const invRows = recentInv.length > 0
-            ? recentInv.map(inv => `
+        const payPropCount = (p) => (p.property_count !== null && p.property_count !== undefined && p.property_count !== '')
+            ? Number(p.property_count).toLocaleString() : '—';
+        const payRows = recentPay.length > 0
+            ? recentPay.map(p => `
                 <tr>
-                    <td class="fw-medium">${sanitizeHTML(inv.invoice_number)}</td>
-                    <td>${formatCurrency(inv.amount)}</td>
-                    <td>${invStatusBadge(inv.status)}</td>
-                    <td class="text-muted">${formatDate(inv.paid_at || inv.due_date)}</td>
+                    <td class="text-muted">${formatDate(p.paid_at || p.created_at)}</td>
+                    <td class="fw-medium">${formatCurrency(p.amount)}</td>
+                    <td class="text-center">${payPropCount(p)}</td>
+                    <td>${payStatusBadge(p.status)}</td>
+                    <td>${p.invoice_id ? `<a href="${API_BASE}?action=download_invoice&payment_id=${encodeURIComponent(p.id)}" class="btn btn-sm btn-outline-primary py-0 px-1" title="Download invoice"><i class="bi bi-file-earmark-pdf"></i></a>` : ''}</td>
                 </tr>`).join('')
-            : `<tr><td colspan="4" class="text-center text-muted py-3">No invoices yet</td></tr>`;
+            : `<tr><td colspan="5" class="text-center text-muted py-3">No payments yet</td></tr>`;
 
         // ── Account info ──
         const memberSince = tenant?.created_at
@@ -1296,10 +1300,10 @@ const SaasApp = (() => {
                     <div class="col-12 col-lg-8">
                         ${credentialsCard ? `<div class="mb-4">${credentialsCard}</div>` : ''}
 
-                        <!-- Recent Invoices -->
+                        <!-- Recent Payments -->
                         <div class="dash-card mb-4">
                             <div class="dash-card-header">
-                                <h6><i class="bi bi-receipt me-2 text-primary"></i>Recent Invoices</h6>
+                                <h6><i class="bi bi-cash-stack me-2 text-primary"></i>Recent Payments</h6>
                                 <a href="#billing" class="btn btn-sm btn-outline-primary">View All</a>
                             </div>
                             <div class="dash-card-body p-0">
@@ -1307,13 +1311,14 @@ const SaasApp = (() => {
                                     <table class="table table-sm table-hover align-middle mb-0">
                                         <thead class="table-light">
                                             <tr>
-                                                <th scope="col">Invoice</th>
-                                                <th scope="col">Amount</th>
-                                                <th scope="col">Status</th>
                                                 <th scope="col">Date</th>
+                                                <th scope="col">Amount</th>
+                                                <th scope="col" class="text-center">Properties</th>
+                                                <th scope="col">Status</th>
+                                                <th scope="col">Invoice</th>
                                             </tr>
                                         </thead>
-                                        <tbody>${invRows}</tbody>
+                                        <tbody>${payRows}</tbody>
                                     </table>
                                 </div>
                             </div>
@@ -2460,7 +2465,7 @@ const SaasApp = (() => {
             <div class="card border-0 shadow-sm">
                 <div class="card-body p-4">
                     <h5 class="fw-semibold mb-2"><i class="bi bi-cash-stack me-2"></i>Payment History</h5>
-                    <p class="text-muted mb-0">No payments recorded yet.</p>
+                    <p class="text-muted mb-0">No payments recorded yet. Once you pay via QR Ph, every transaction will appear here.</p>
                 </div>
             </div>`;
             return;
@@ -2468,44 +2473,74 @@ const SaasApp = (() => {
 
         const methodIcons = {
             card: 'bi-credit-card', gcash: 'bi-phone', maya: 'bi-phone',
-            grab_pay: 'bi-phone', bank_transfer: 'bi-bank', over_the_counter: 'bi-shop',
-            manual: 'bi-pencil-square'
+            grab_pay: 'bi-phone', qrph: 'bi-qr-code', bank_transfer: 'bi-bank',
+            over_the_counter: 'bi-shop', manual: 'bi-pencil-square', migration_credit: 'bi-gift'
+        };
+        const methodLabels = {
+            card: 'Card', gcash: 'GCash', maya: 'Maya', grab_pay: 'GrabPay', qrph: 'QR Ph',
+            bank_transfer: 'Bank transfer', over_the_counter: 'Over the counter',
+            manual: 'Manual', migration_credit: 'Migration credit'
         };
         const statusBadge = (s) => {
             const map = { pending: 'warning', processing: 'info', paid: 'success',
                           failed: 'danger', refunded: 'secondary' };
             return `<span class="badge bg-${map[s] || 'secondary'}">${sanitizeHTML(s)}</span>`;
         };
+        const period = (p) => (p.billing_period_start && p.billing_period_end)
+            ? `${formatDate(p.billing_period_start)} – ${formatDate(p.billing_period_end)}` : '—';
+        const props = (p) => (p.property_count !== null && p.property_count !== undefined && p.property_count !== '')
+            ? `${Number(p.property_count).toLocaleString()}` : '—';
+        const refCell = (p) => {
+            const ref = p.reference_no || '—';
+            return `<code class="small text-muted" title="${sanitizeHTML(ref)}">${sanitizeHTML(ref.length > 18 ? ref.slice(0, 18) + '…' : ref)}</code>`;
+        };
+        const actions = (p) => {
+            const inv = p.invoice_id
+                ? `<a href="${API_BASE}?action=download_invoice&payment_id=${encodeURIComponent(p.id)}" class="btn btn-sm btn-outline-primary" title="Download invoice (PDF)"><i class="bi bi-file-earmark-pdf"></i></a>`
+                : '';
+            const rcpt = p.receipt_url
+                ? `<a href="${sanitizeHTML(p.receipt_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary" title="View gateway receipt"><i class="bi bi-receipt"></i></a>`
+                : '';
+            return `<div class="d-flex gap-1 justify-content-end">${inv}${rcpt}</div>`;
+        };
 
         const rows = payments.map(p => `
             <tr>
                 <td class="small">${formatDate(p.paid_at || p.created_at)}</td>
-                <td>${formatCurrency(p.amount)}</td>
-                <td><i class="bi ${methodIcons[p.payment_method] || 'bi-cash'} me-1"></i>${sanitizeHTML(p.payment_method)}</td>
+                <td class="fw-semibold">${formatCurrency(p.amount)}</td>
+                <td class="text-center">${props(p)}</td>
+                <td class="small text-muted">${period(p)}</td>
+                <td class="small"><i class="bi ${methodIcons[p.payment_method] || 'bi-cash'} me-1"></i>${sanitizeHTML(methodLabels[p.payment_method] || p.payment_method || '—')}</td>
+                <td>${refCell(p)}</td>
                 <td>${statusBadge(p.status)}</td>
-                <td class="small">${p.invoice_number ? sanitizeHTML(p.invoice_number) : '—'}</td>
-                <td>${p.receipt_url ? `<a href="${sanitizeHTML(p.receipt_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary"><i class="bi bi-receipt"></i></a>` : ''}</td>
+                <td>${actions(p)}</td>
             </tr>`).join('');
 
         el.innerHTML = `
         <div class="card border-0 shadow-sm">
             <div class="card-body p-4">
-                <h5 class="fw-semibold mb-3"><i class="bi bi-cash-stack me-2"></i>Payment History</h5>
+                <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+                    <h5 class="fw-semibold mb-0"><i class="bi bi-cash-stack me-2"></i>Payment History</h5>
+                    <a href="${API_BASE}?action=export_payments" class="btn btn-sm btn-outline-secondary"><i class="bi bi-download me-1"></i>Export CSV</a>
+                </div>
                 <div class="table-responsive">
                     <table class="table table-sm table-hover align-middle mb-0">
                         <thead class="table-light">
                             <tr>
-                                <th scope="col">Date</th>
+                                <th scope="col">Date paid</th>
                                 <th scope="col">Amount</th>
+                                <th scope="col" class="text-center">Properties</th>
+                                <th scope="col">Billing period</th>
                                 <th scope="col">Method</th>
+                                <th scope="col">Reference #</th>
                                 <th scope="col">Status</th>
-                                <th scope="col">Invoice</th>
-                                <th scope="col"></th>
+                                <th scope="col" class="text-end">Invoice</th>
                             </tr>
                         </thead>
                         <tbody>${rows}</tbody>
                     </table>
                 </div>
+                <p class="text-muted small mb-0 mt-2">Each transaction has a downloadable PDF invoice showing the properties it covered.</p>
             </div>
         </div>`;
     }
@@ -2580,6 +2615,51 @@ const SaasApp = (() => {
     // Account APIs
     async function apiTogglePortal(enabled)    { return apiCall('toggle_portal', { enabled }, 'POST'); }
     async function apiDeleteAccount(password)  { return apiCall('delete_account', { password }, 'POST'); }
+    async function apiChangePassword(current_password, new_password, confirm_password) {
+        return apiCall('change_password', { current_password, new_password, confirm_password }, 'POST');
+    }
+    async function apiUpdateProfile(full_name) { return apiCall('update_profile', { full_name }, 'POST'); }
+    async function apiRequestEmailChange(new_email, current_password) {
+        return apiCall('request_email_change', { new_email, current_password }, 'POST');
+    }
+    async function apiConfirmEmailChange(token) { return apiCall('confirm_email_change', { token }, 'GET'); }
+
+    function renderConfirmEmailPage(container, token) {
+        container.innerHTML = `
+        <div class="container py-5" style="max-width:520px;">
+            <div class="card border-0 shadow-sm">
+                <div class="card-body p-4 p-md-5 text-center" id="confirm-email-body">
+                    <div class="spinner-border text-primary mb-3" role="status"><span class="visually-hidden">Loading…</span></div>
+                    <h4 class="fw-semibold mb-2">Confirming your new email…</h4>
+                    <p class="text-muted mb-0">One moment please.</p>
+                </div>
+            </div>
+        </div>`;
+        const body = container.querySelector('#confirm-email-body');
+        if (!token) {
+            body.innerHTML = `
+                <i class="bi bi-exclamation-triangle text-warning" style="font-size:2.5rem;"></i>
+                <h4 class="fw-semibold mt-3 mb-2">Missing confirmation link</h4>
+                <p class="text-muted mb-3">This link is incomplete. Please use the button from the email we sent.</p>
+                <a href="#login" class="btn btn-primary">Go to Sign In</a>`;
+            return;
+        }
+        apiConfirmEmailChange(token).then(res => {
+            if (res?.status === 'success') {
+                body.innerHTML = `
+                    <i class="bi bi-check-circle-fill text-success" style="font-size:2.5rem;"></i>
+                    <h4 class="fw-semibold mt-3 mb-2">Email updated</h4>
+                    <p class="text-muted mb-3">${sanitizeHTML(res.message || 'Your email has been changed.')}</p>
+                    <a href="#login" class="btn btn-primary">Sign In</a>`;
+            } else {
+                body.innerHTML = `
+                    <i class="bi bi-x-circle-fill text-danger" style="font-size:2.5rem;"></i>
+                    <h4 class="fw-semibold mt-3 mb-2">Could not confirm</h4>
+                    <p class="text-muted mb-3">${sanitizeHTML(res?.message || 'This link is invalid or has expired.')}</p>
+                    <a href="#account" class="btn btn-outline-secondary">Back to Account</a>`;
+            }
+        });
+    }
 
     // ─── Account page ────────────────────────────────────────────────────────
 
@@ -2674,6 +2754,64 @@ const SaasApp = (() => {
                                 </div>
                             </div>
                         </div>
+                    </div>
+                </div>
+
+                <!-- Profile & Security -->
+                <div class="dash-card mb-4">
+                    <div class="dash-card-header">
+                        <h6><i class="bi bi-shield-lock me-2 text-primary"></i>Profile &amp; Security</h6>
+                    </div>
+                    <div class="dash-card-body">
+                        <!-- Update name -->
+                        <form id="acct-profile-form" class="row g-2 align-items-end mb-4" autocomplete="off">
+                            <div class="col-sm-8">
+                                <label class="form-label small fw-semibold mb-1">Full name</label>
+                                <input type="text" class="form-control" id="acct-fullname" value="${safeName}" maxlength="200" required>
+                            </div>
+                            <div class="col-sm-4 d-grid">
+                                <button type="submit" class="btn btn-outline-primary" id="acct-profile-save">Save name</button>
+                            </div>
+                            <div class="col-12"><div id="acct-profile-msg" class="small mt-1"></div></div>
+                        </form>
+
+                        <hr class="my-3">
+
+                        <!-- Change email -->
+                        <form id="acct-email-form" class="row g-2 align-items-end mb-4" autocomplete="off">
+                            <div class="col-12"><label class="form-label small fw-semibold mb-1">Account &amp; billing email</label></div>
+                            <div class="col-sm-6">
+                                <input type="email" class="form-control" id="acct-newemail" placeholder="new@email.com" value="${safeEmail}" required>
+                            </div>
+                            <div class="col-sm-4">
+                                <input type="password" class="form-control" id="acct-email-pass" placeholder="Current password" autocomplete="current-password" required>
+                            </div>
+                            <div class="col-sm-2 d-grid">
+                                <button type="submit" class="btn btn-outline-primary" id="acct-email-save">Update</button>
+                            </div>
+                            <div class="col-12"><div class="text-muted small mt-1">We'll send a confirmation link to the new address. Your sign-in email changes only after you confirm it.</div></div>
+                            <div class="col-12"><div id="acct-email-msg" class="small"></div></div>
+                        </form>
+
+                        <hr class="my-3">
+
+                        <!-- Change password -->
+                        <form id="acct-password-form" class="row g-2 align-items-end" autocomplete="off">
+                            <div class="col-12"><label class="form-label small fw-semibold mb-1">Change password</label></div>
+                            <div class="col-sm-4">
+                                <input type="password" class="form-control" id="acct-curpass" placeholder="Current password" autocomplete="current-password" required>
+                            </div>
+                            <div class="col-sm-4">
+                                <input type="password" class="form-control" id="acct-newpass" placeholder="New password" autocomplete="new-password" minlength="8" required>
+                            </div>
+                            <div class="col-sm-4">
+                                <input type="password" class="form-control" id="acct-confpass" placeholder="Confirm new" autocomplete="new-password" minlength="8" required>
+                            </div>
+                            <div class="col-12 d-grid d-sm-block mt-2">
+                                <button type="submit" class="btn btn-outline-primary" id="acct-pass-save">Update password</button>
+                            </div>
+                            <div class="col-12"><div id="acct-pass-msg" class="small mt-1"></div></div>
+                        </form>
                     </div>
                 </div>
 
@@ -2791,6 +2929,83 @@ const SaasApp = (() => {
     }
 
     function bindAccountEvents() {
+        const setMsg = (id, text, ok) => {
+            const m = document.getElementById(id);
+            if (m) { m.textContent = text; m.className = 'small mt-1 ' + (ok ? 'text-success' : 'text-danger'); }
+        };
+        const busy = (btn, on, label) => {
+            if (!btn) return;
+            btn.disabled = on;
+            if (on) { btn.dataset.label = btn.textContent; btn.textContent = 'Please wait…'; }
+            else { btn.textContent = label || btn.dataset.label || 'Save'; }
+        };
+
+        // Update profile (name)
+        const profileForm = document.getElementById('acct-profile-form');
+        if (profileForm) {
+            profileForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const name = /** @type {HTMLInputElement} */ (document.getElementById('acct-fullname')).value.trim();
+                const btn = document.getElementById('acct-profile-save');
+                setMsg('acct-profile-msg', '', true);
+                busy(btn, true);
+                const res = await apiUpdateProfile(name);
+                busy(btn, false, 'Save name');
+                if (res?.status === 'success') {
+                    state.user.full_name = res.data?.full_name || name;
+                    setMsg('acct-profile-msg', 'Name updated.', true);
+                    const navName = document.querySelector('.dash-nav-user');
+                    if (navName) navName.textContent = state.user.full_name;
+                } else {
+                    setMsg('acct-profile-msg', res?.message || 'Could not update your name.', false);
+                }
+            });
+        }
+
+        // Change email (request confirmation)
+        const emailForm = document.getElementById('acct-email-form');
+        if (emailForm) {
+            emailForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const email = /** @type {HTMLInputElement} */ (document.getElementById('acct-newemail')).value.trim();
+                const pass = /** @type {HTMLInputElement} */ (document.getElementById('acct-email-pass')).value;
+                const btn = document.getElementById('acct-email-save');
+                setMsg('acct-email-msg', '', true);
+                busy(btn, true);
+                const res = await apiRequestEmailChange(email, pass);
+                busy(btn, false, 'Update');
+                if (res?.status === 'success') {
+                    setMsg('acct-email-msg', res.message || 'Confirmation link sent to the new address.', true);
+                    /** @type {HTMLInputElement} */ (document.getElementById('acct-email-pass')).value = '';
+                } else {
+                    setMsg('acct-email-msg', res?.message || 'Could not start the email change.', false);
+                }
+            });
+        }
+
+        // Change password
+        const passwordForm = document.getElementById('acct-password-form');
+        if (passwordForm) {
+            passwordForm.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const cur = /** @type {HTMLInputElement} */ (document.getElementById('acct-curpass')).value;
+                const nw = /** @type {HTMLInputElement} */ (document.getElementById('acct-newpass')).value;
+                const cf = /** @type {HTMLInputElement} */ (document.getElementById('acct-confpass')).value;
+                const btn = document.getElementById('acct-pass-save');
+                setMsg('acct-pass-msg', '', true);
+                if (nw !== cf) { setMsg('acct-pass-msg', 'New password and confirmation do not match.', false); return; }
+                busy(btn, true);
+                const res = await apiChangePassword(cur, nw, cf);
+                busy(btn, false, 'Update password');
+                if (res?.status === 'success') {
+                    setMsg('acct-pass-msg', 'Password updated.', true);
+                    passwordForm.reset();
+                } else {
+                    setMsg('acct-pass-msg', res?.message || 'Could not update your password.', false);
+                }
+            });
+        }
+
         // Portal toggle
         const portalToggle = /** @type {HTMLInputElement} */ (document.getElementById('portal-toggle'));
         if (portalToggle) {

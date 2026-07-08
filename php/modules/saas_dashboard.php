@@ -90,6 +90,25 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
     $inv_stmt->execute([$tenant_id]);
     $recent_invoices = $inv_stmt->fetchAll();
 
+    // ── Recent payments (last 5) — primary billing record for the tenant ──
+    $rp_stmt = $pdo->prepare(
+        'SELECT p.id, p.amount, p.currency, p.payment_method, p.status,
+                p.gateway_payment_id, p.paid_at, p.created_at,
+                i.invoice_number, i.property_count
+         FROM saas_payments p
+         LEFT JOIN saas_invoices i ON i.id = p.invoice_id
+         WHERE p.tenant_id = ?
+         ORDER BY p.created_at DESC
+         LIMIT 5'
+    );
+    $rp_stmt->execute([$tenant_id]);
+    $recent_payments = $rp_stmt->fetchAll();
+    foreach ($recent_payments as &$rp) {
+        $ref = $rp['gateway_payment_id'] ?? '';
+        $rp['reference_no'] = $ref !== '' ? $ref : ('PAY-' . str_pad((string) $rp['id'], 6, '0', STR_PAD_LEFT));
+    }
+    unset($rp);
+
     // ── Payment totals ─────────────────────────────────────────────
     $pay_stmt = $pdo->prepare(
         'SELECT COALESCE(SUM(amount), 0) AS total_paid,
@@ -178,6 +197,7 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
             ],
             'subscription_summary' => $sub_summary,
             'recent_invoices'      => $recent_invoices ?: [],
+            'recent_payments'      => $recent_payments ?: [],
             'stats'                => [
                 'property_count'  => $property_count,
                 'max_properties'  => $max_properties,

@@ -400,3 +400,220 @@ function handle_saas_toggle_portal(PDO $pdo, int $tenant_id, array $data): array
         'message' => "Your HOA portal has been {$label}.",
     ];
 }
+
+/**
+ * Change the logged-in user's password (requires the current password).
+ *
+ * @param array $data {current_password: string, new_password: string, confirm_password: string}
+ */
+function handle_saas_change_password(PDO $pdo, int $user_id, array $data): array
+{
+    $current = (string) ($data['current_password'] ?? '');
+    $new     = (string) ($data['new_password'] ?? '');
+    $confirm = (string) ($data['confirm_password'] ?? '');
+
+    if ($current === '' || $new === '') {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Current and new password are required.'];
+    }
+    if (strlen($new) < 8) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Your new password must be at least 8 characters.'];
+    }
+    if ($new !== $confirm) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'New password and confirmation do not match.'];
+    }
+
+    $stmt = $pdo->prepare('SELECT password_hash FROM saas_users WHERE id = ? LIMIT 1');
+    $stmt->execute([$user_id]);
+    $row = $stmt->fetch();
+    if (!$row || !password_verify($current, $row['password_hash'])) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Your current password is incorrect.'];
+    }
+    if (password_verify($new, $row['password_hash'])) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Your new password must be different from the current one.'];
+    }
+
+    $hash = password_hash($new, PASSWORD_BCRYPT);
+    $pdo->prepare('UPDATE saas_users SET password_hash = ?, updated_at = NOW() WHERE id = ?')
+        ->execute([$hash, $user_id]);
+
+    return ['status' => 'success', 'message' => 'Your password has been updated.'];
+}
+
+/**
+ * Update the logged-in user's display name.
+ *
+ * @param array $data {full_name: string}
+ */
+function handle_saas_update_profile(PDO $pdo, int $user_id, int $tenant_id, array $data): array
+{
+    $full_name = trim((string) ($data['full_name'] ?? ''));
+    if ($full_name === '' || strlen($full_name) < 2 || strlen($full_name) > 200) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Please enter a name between 2 and 200 characters.'];
+    }
+
+    $pdo->prepare('UPDATE saas_users SET full_name = ?, updated_at = NOW() WHERE id = ? AND tenant_id = ?')
+        ->execute([$full_name, $user_id, $tenant_id]);
+
+    return ['status' => 'success', 'message' => 'Your profile has been updated.', 'data' => ['full_name' => $full_name]];
+}
+
+/**
+ * Request a change of the account (login/billing) email. Sends a confirmation
+ * link to the NEW address; the switch only happens once that link is confirmed,
+ * so a typo can never lock the user out.
+ *
+ * @param array $data {new_email: string, current_password: string}
+ */
+function handle_saas_request_email_change(PDO $pdo, int $user_id, int $tenant_id, array $data): array
+{
+    $new_email = strtolower(trim((string) ($data['new_email'] ?? '')));
+    $password  = (string) ($data['current_password'] ?? '');
+
+    if (!filter_var($new_email, FILTER_VALIDATE_EMAIL)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Please enter a valid email address.'];
+    }
+
+    $stmt = $pdo->prepare('SELECT full_name, email, password_hash FROM saas_users WHERE id = ? LIMIT 1');
+    $stmt->execute([$user_id]);
+    $user = $stmt->fetch();
+    if (!$user) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'User not found.'];
+    }
+    if (!password_verify($password, $user['password_hash'])) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Your password is incorrect.'];
+    }
+    if (strtolower($user['email']) === $new_email) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'That is already your current email.'];
+    }
+
+    // Email is globally unique — reject if taken by anyone else.
+    $dupe = $pdo->prepare('SELECT id FROM saas_users WHERE email = ? AND id <> ? LIMIT 1');
+    $dupe->execute([$new_email, $user_id]);
+    if ($dupe->fetch()) {
+        http_response_code(409);
+        return ['status' => 'error', 'message' => 'That email is already in use by another account.'];
+    }
+
+    $token   = bin2hex(random_bytes(32));
+    $expires = date('Y-m-d H:i:s', strtotime('+24 hours'));
+    $pdo->prepare(
+        'UPDATE saas_users SET pending_email = ?, pending_email_token = ?, pending_email_expires = ?, updated_at = NOW() WHERE id = ?'
+    )->execute([$new_email, $token, $expires, $user_id]);
+
+    $sent = false;
+    if (function_exists('send_email_change_confirmation')) {
+        $sent = send_email_change_confirmation($new_email, (string) $user['full_name'], $token);
+    }
+
+    return [
+        'status'  => 'success',
+        'message' => $sent
+            ? 'We sent a confirmation link to ' . $new_email . '. Click it to finish changing your email.'
+            : 'We saved your request, but the confirmation email could not be sent. Please try again later.',
+    ];
+}
+
+/**
+ * Confirm an email change via the token from the confirmation link (public).
+ *
+ * @param array $data {token: string}
+ */
+function handle_saas_confirm_email_change(PDO $pdo, array $data): array
+{
+    $token = trim((string) ($data['token'] ?? ''));
+    if ($token === '' || !preg_match('/^[a-f0-9]{64}$/', $token)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid or missing confirmation token.'];
+    }
+
+    $stmt = $pdo->prepare(
+        'SELECT id, pending_email, pending_email_expires FROM saas_users WHERE pending_email_token = ? LIMIT 1'
+    );
+    $stmt->execute([$token]);
+    $user = $stmt->fetch();
+
+    if (!$user || empty($user['pending_email'])) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'This confirmation link is invalid or has already been used.'];
+    }
+    if (strtotime($user['pending_email_expires']) < time()) {
+        http_response_code(410);
+        return ['status' => 'error', 'message' => 'This confirmation link has expired. Please request the change again.'];
+    }
+
+    // Final uniqueness check (someone may have taken it since the request).
+    $dupe = $pdo->prepare('SELECT id FROM saas_users WHERE email = ? AND id <> ? LIMIT 1');
+    $dupe->execute([$user['pending_email'], (int) $user['id']]);
+    if ($dupe->fetch()) {
+        http_response_code(409);
+        return ['status' => 'error', 'message' => 'That email is now in use by another account.'];
+    }
+
+    $pdo->prepare(
+        'UPDATE saas_users
+            SET email = ?, is_email_verified = 1, email_verified_at = NOW(),
+                pending_email = NULL, pending_email_token = NULL, pending_email_expires = NULL,
+                updated_at = NOW()
+          WHERE id = ?'
+    )->execute([$user['pending_email'], (int) $user['id']]);
+
+    return ['status' => 'success', 'message' => 'Your email has been updated. Please use it the next time you sign in.'];
+}
+
+/**
+ * Stream the tenant's full payment history as a CSV download, then exit.
+ * On error, returns a normal JSON error array.
+ */
+function handle_saas_export_payments(PDO $pdo, int $tenant_id): array
+{
+    $stmt = $pdo->prepare(
+        'SELECT p.id, p.amount, p.currency, p.payment_method, p.status, p.gateway_payment_id,
+                p.paid_at, p.created_at,
+                i.invoice_number, i.property_count, i.billing_period_start, i.billing_period_end
+         FROM saas_payments p
+         LEFT JOIN saas_invoices i ON i.id = p.invoice_id
+         WHERE p.tenant_id = ?
+         ORDER BY p.created_at DESC'
+    );
+    $stmt->execute([$tenant_id]);
+    $rows = $stmt->fetchAll();
+
+    $out = fopen('php://temp', 'r+');
+    fputcsv($out, ['Date', 'Reference No', 'Invoice No', 'Amount', 'Currency', 'Properties Covered', 'Billing Period', 'Method', 'Status']);
+    foreach ($rows as $r) {
+        $ref = $r['gateway_payment_id'] ?: ('PAY-' . str_pad((string) $r['id'], 6, '0', STR_PAD_LEFT));
+        $period = ($r['billing_period_start'] && $r['billing_period_end'])
+            ? $r['billing_period_start'] . ' to ' . $r['billing_period_end'] : '';
+        fputcsv($out, [
+            $r['paid_at'] ?: $r['created_at'],
+            $ref,
+            $r['invoice_number'] ?? '',
+            number_format((float) $r['amount'], 2, '.', ''),
+            $r['currency'] ?: 'PHP',
+            $r['property_count'] !== null ? (int) $r['property_count'] : '',
+            $period,
+            $r['payment_method'] ?? '',
+            $r['status'] ?? '',
+        ]);
+    }
+    rewind($out);
+    $csv = stream_get_contents($out);
+    fclose($out);
+
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="hoaph-payment-history.csv"');
+    header('Content-Length: ' . strlen($csv));
+    header('Cache-Control: private, no-store');
+    echo $csv;
+    exit;
+}
