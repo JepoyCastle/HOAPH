@@ -7,7 +7,7 @@ declare(strict_types=1);
  * Emits all required HTTP security response headers.
  * Must be called before any output is sent.
  *
- * Used by: app/php/api.php, saas/php/api.php, admin/php/api.php
+ * Used by: app/php/api.php, php/api.php, admin/php/api.php
  */
 function apply_security_headers(): void
 {

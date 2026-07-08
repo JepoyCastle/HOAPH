@@ -2281,7 +2281,7 @@ const SaasApp = (() => {
                 ${isFullRefund
                     ? `<div class="alert alert-success border-0 mb-3">
                            <i class="bi bi-check-circle me-1"></i>
-                           Payment was made less than 48 hours ago — <strong>full refund</strong> applies.
+                           Payment was made within the 30-day money-back guarantee window — <strong>full refund</strong> applies.
                        </div>`
                     : `<div class="alert alert-warning border-0 mb-3">
                            <i class="bi bi-info-circle me-1"></i>

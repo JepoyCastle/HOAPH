@@ -110,7 +110,7 @@
             <i class="bi bi-info-circle-fill" style="font-size:1.5rem;color:var(--accent);flex-shrink:0;margin-top:0.2rem;"></i>
             <div>
                 <p style="font-weight:700;color:var(--accent);margin-bottom:0.25rem;">API in Active Development</p>
-                <p style="color:#78350f;font-size:0.92rem;margin:0;">The HOA PH public API is currently in limited access. Core read endpoints are stable. Write endpoints and webhooks are on the roadmap. <a href="/contact.html" style="color:var(--accent);font-weight:700;">Contact us</a> to join the early access program or discuss custom integration needs.</p>
+                <p style="color:#78350f;font-size:0.92rem;margin:0;">The HOA PH public API is currently in early access. The endpoints below are in preview for onboarded partners and may change; webhooks are on the roadmap. <a href="/contact.html" style="color:var(--accent);font-weight:700;">Contact us</a> to join the early access program or discuss custom integration needs.</p>
             </div>
         </div>
     </div>
@@ -122,7 +122,7 @@
         <div class="text-center mb-5">
             <div class="section-label">What's Available</div>
             <h2 class="section-title">API Capabilities</h2>
-            <p class="section-subtitle mx-auto">The HOA PH API exposes core platform data so you can integrate, automate, and extend.</p>
+            <p class="section-subtitle mx-auto">The HOA PH API is designed to expose core platform data so you can integrate, automate, and extend.</p>
         </div>
         <div class="row g-3">
             <div class="col-sm-6 col-lg-4">
@@ -177,7 +177,7 @@
         <div class="text-center mb-5">
             <div class="section-label">API Reference</div>
             <h2 class="section-title">Available Endpoints</h2>
-            <p class="section-subtitle mx-auto">All endpoints are authenticated via API key passed in the <code>X-API-Key</code> header. Base URL: <code>https://hoaph.site/app/php/api.php</code></p>
+            <p class="section-subtitle mx-auto">In early access, endpoints will be authenticated via an API key passed in the <code>X-API-Key</code> header. Base URL: <code>https://hoaph.site/app/php/api.php</code></p>
         </div>
         <div style="overflow-x:auto;border-radius:14px;border:1px solid var(--border);">
             <table class="endpoint-table">
@@ -194,43 +194,43 @@
                         <td><span class="method get">GET</span></td>
                         <td><span class="endpoint-path">?action=get_properties</span></td>
                         <td class="endpoint-desc">List all properties with homeowner assignments</td>
-                        <td><span style="color:#16a34a;font-weight:600;font-size:0.82rem;">● Stable</span></td>
+                        <td><span style="color:var(--accent);font-weight:600;font-size:0.82rem;">◌ Preview</span></td>
                     </tr>
                     <tr>
                         <td><span class="method get">GET</span></td>
                         <td><span class="endpoint-path">?action=get_billing_records</span></td>
                         <td class="endpoint-desc">Retrieve billing records with balance and payment status</td>
-                        <td><span style="color:#16a34a;font-weight:600;font-size:0.82rem;">● Stable</span></td>
+                        <td><span style="color:var(--accent);font-weight:600;font-size:0.82rem;">◌ Preview</span></td>
                     </tr>
                     <tr>
                         <td><span class="method get">GET</span></td>
                         <td><span class="endpoint-path">?action=get_payments</span></td>
                         <td class="endpoint-desc">Full payment history with timestamps and references</td>
-                        <td><span style="color:#16a34a;font-weight:600;font-size:0.82rem;">● Stable</span></td>
+                        <td><span style="color:var(--accent);font-weight:600;font-size:0.82rem;">◌ Preview</span></td>
                     </tr>
                     <tr>
                         <td><span class="method post">POST</span></td>
                         <td><span class="endpoint-path">?action=record_payment</span></td>
                         <td class="endpoint-desc">Post a payment record from an external gateway</td>
-                        <td><span style="color:#16a34a;font-weight:600;font-size:0.82rem;">● Stable</span></td>
+                        <td><span style="color:var(--accent);font-weight:600;font-size:0.82rem;">◌ Preview</span></td>
                     </tr>
                     <tr>
                         <td><span class="method get">GET</span></td>
                         <td><span class="endpoint-path">?action=get_gate_passes</span></td>
                         <td class="endpoint-desc">Retrieve active gate passes for validation</td>
-                        <td><span style="color:#16a34a;font-weight:600;font-size:0.82rem;">● Stable</span></td>
+                        <td><span style="color:var(--accent);font-weight:600;font-size:0.82rem;">◌ Preview</span></td>
                     </tr>
                     <tr>
                         <td><span class="method post">POST</span></td>
                         <td><span class="endpoint-path">?action=validate_qr</span></td>
                         <td class="endpoint-desc">Validate a QR token from guard post hardware</td>
-                        <td><span style="color:#16a34a;font-weight:600;font-size:0.82rem;">● Stable</span></td>
+                        <td><span style="color:var(--accent);font-weight:600;font-size:0.82rem;">◌ Preview</span></td>
                     </tr>
                     <tr>
                         <td><span class="method get">GET</span></td>
                         <td><span class="endpoint-path">?action=get_dhsud_report</span></td>
                         <td class="endpoint-desc">Export DHSUD-formatted financial report for a quarter</td>
-                        <td><span style="color:#16a34a;font-weight:600;font-size:0.82rem;">● Stable</span></td>
+                        <td><span style="color:var(--accent);font-weight:600;font-size:0.82rem;">◌ Preview</span></td>
                     </tr>
                     <tr>
                         <td><span class="method post">POST</span></td>

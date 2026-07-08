@@ -2293,17 +2293,19 @@ function process_card_validation(PDO $pdo, array $resource, array $metadata): ar
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Full-refund grace period in hours after payment.
- * Payments within this window get 100% refund; after, prorated.
+ * Money-back guarantee window in days after payment.
+ * Payments within this window get a 100% refund (our advertised 30-day
+ * money-back guarantee); after it, refunds are prorated for the unused
+ * portion of the billing period.
  */
-define('SAAS_REFUND_GRACE_HOURS', 48);
+define('SAAS_MONEY_BACK_GUARANTEE_DAYS', 30);
 
 /**
  * Calculate the prorated refund amount for a paid invoice.
  *
  * Rules:
- *   - < 48 hours since payment → full refund (100%)
- *   - >= 48 hours → prorated: original - (daily_rate * days_used)
+ *   - <= 30 days since payment → full refund (100%, money-back guarantee)
+ *   - > 30 days → prorated: original - (daily_rate * days_used)
  *   - Minimum refund ₱1.00 (PayMongo minimum is 100 centavos)
  *   - Cannot refund already-refunded or non-paid invoices
  *
@@ -2378,8 +2380,9 @@ function handle_saas_get_refund_estimate(PDO $pdo, int $tenant_id, array $data):
     $total_days   = max(1, (int) $period_start->diff($period_end)->days);
     $days_used    = max(0, min($total_days, (int) $period_start->diff($now)->days));
 
-    if ($hours_since < SAAS_REFUND_GRACE_HOURS) {
-        // Full refund within grace period
+    $guarantee_hours = SAAS_MONEY_BACK_GUARANTEE_DAYS * 24;
+    if ($hours_since < $guarantee_hours) {
+        // Full refund within the 30-day money-back guarantee window
         $refund_amount = $original_amount;
         $days_used     = 0;
         $refund_type   = 'full';
