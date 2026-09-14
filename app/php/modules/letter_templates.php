@@ -8,21 +8,20 @@ declare(strict_types=1);
  * for letters, announcements, and portal migration emails.
  */
 
-// Auto-creates the letter_templates table if it does not exist yet.
+// Letter templates table is provisioned by migration 042 (no runtime DDL).
 function _ensure_letter_templates_table(PDO $pdo): void
 {
-    $pdo->exec("CREATE TABLE IF NOT EXISTS `letter_templates` (
-        `id` int(11) NOT NULL AUTO_INCREMENT,
-        `name` varchar(255) NOT NULL,
-        `subject` varchar(255) NOT NULL DEFAULT '',
-        `body` text NOT NULL,
-        `sign_name` varchar(255) DEFAULT '',
-        `sign_title` varchar(255) DEFAULT '',
-        `created_by` int(11) DEFAULT NULL,
-        `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
-        `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        PRIMARY KEY (`id`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    static $ok = null;
+    if ($ok === true) {
+        return;
+    }
+    try {
+        $pdo->query('SELECT 1 FROM letter_templates LIMIT 1');
+        $ok = true;
+    } catch (\PDOException $e) {
+        $ok = false;
+        error_log('_ensure_letter_templates_table: missing table — apply migrations/042_runtime_ddl_tables.sql');
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -114,6 +113,7 @@ function handle_send_single_letter_email(PDO $pdo, array $data, int $user_id, st
         return ['status' => 'error', 'message' => 'Invalid recipient email.'];
     }
     $settings = get_all_settings($pdo);
+    $settings = array_merge($settings, get_effective_smtp_settings($pdo));
     if (empty($settings['smtp_host'])) {
         return ['status' => 'error', 'message' => 'SMTP not configured.'];
     }
@@ -187,6 +187,7 @@ function handle_send_single_announcement_email(PDO $pdo, array $data, int $user_
         return ['status' => 'error', 'message' => 'Invalid recipient email.'];
     }
     $settings = get_all_settings($pdo);
+    $settings = array_merge($settings, get_effective_smtp_settings($pdo));
     if (empty($settings['smtp_host'])) {
         return ['status' => 'error', 'message' => 'SMTP not configured.'];
     }
@@ -250,6 +251,7 @@ function handle_send_single_portal_migration_email(PDO $pdo, array $data, int $u
         return ['status' => 'error', 'message' => 'Superadmin only.'];
     }
     $settings = get_all_settings($pdo);
+    $settings = array_merge($settings, get_effective_smtp_settings($pdo));
     if (empty($settings['smtp_host'])) {
         return ['status' => 'error', 'message' => 'SMTP not configured.'];
     }
@@ -262,7 +264,7 @@ function handle_send_single_portal_migration_email(PDO $pdo, array $data, int $u
 
     $company_name = htmlspecialchars($settings['company_name'] ?? 'HOA Management');
     $logo_url     = $settings['logo_url'] ?? '';
-    $portal_url   = 'https://nllbhoainc.site/portal/';
+    $portal_url   = tenant_portal_url($pdo);
     $qr_path      = __DIR__ . '/../../resources/portal_qr.png';
     $has_qr       = file_exists($qr_path);
     $logo_html    = !empty($logo_url) ? '<img src="' . htmlspecialchars($logo_url) . '" alt="' . $company_name . '" style="max-width:180px;height:auto;margin-bottom:10px;" />' : '';

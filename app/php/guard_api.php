@@ -74,24 +74,18 @@ function guard_rate_check(PDO $pdo, string $action): void {
     $limits = ['login' => ['max' => 8, 'window' => 900]]; // 8 attempts per 15 min
     if (!isset($limits[$action])) return;
     $l = $limits[$action];
+    // Table is provisioned by migration 042 — no runtime DDL (least-privilege DB user).
     try {
-        $pdo->exec("CREATE TABLE IF NOT EXISTS guard_rate_limits (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            ip VARCHAR(45) NOT NULL,
-            action VARCHAR(30) NOT NULL,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            INDEX idx_ip_action (ip, action, created_at)
-        )");
+        $pdo->prepare("DELETE FROM guard_rate_limits WHERE created_at < DATE_SUB(NOW(), INTERVAL ? SECOND)")->execute([$l['window']]);
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM guard_rate_limits WHERE ip=? AND action=?");
+        $stmt->execute([$ip, $action]);
+        if ((int)$stmt->fetchColumn() >= $l['max']) {
+            resp(['status' => 'error', 'message' => 'Too many attempts. Please wait 15 minutes.'], 429);
+        }
+        $pdo->prepare("INSERT INTO guard_rate_limits (ip, action) VALUES (?, ?)")->execute([$ip, $action]);
     } catch (\PDOException $e) {
-        error_log('guard_rate_check: ' . $e->getMessage());
+        error_log('guard_rate_check: ' . $e->getMessage() . ' (apply migrations/042_runtime_ddl_tables.sql)');
     }
-    $pdo->prepare("DELETE FROM guard_rate_limits WHERE created_at < DATE_SUB(NOW(), INTERVAL ? SECOND)")->execute([$l['window']]);
-    $stmt = $pdo->prepare("SELECT COUNT(*) FROM guard_rate_limits WHERE ip=? AND action=?");
-    $stmt->execute([$ip, $action]);
-    if ((int)$stmt->fetchColumn() >= $l['max']) {
-        resp(['status' => 'error', 'message' => 'Too many attempts. Please wait 15 minutes.'], 429);
-    }
-    $pdo->prepare("INSERT INTO guard_rate_limits (ip, action) VALUES (?, ?)")->execute([$ip, $action]);
 }
 
 // ── Routing ────────────────────────────────────────────────────────────────

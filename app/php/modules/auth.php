@@ -10,6 +10,62 @@ declare(strict_types=1);
 
 use PHPMailer\PHPMailer\PHPMailer;
 
+function staff_client_ip(): string {
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+    return is_string($ip) && $ip !== '' ? $ip : '0.0.0.0';
+}
+
+function staff_login_throttle_file(string $ip): string {
+    return sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'hoaph_staff_login_' . hash('sha256', $ip) . '.json';
+}
+
+/** @return string|null Block message when the IP is over the limit. */
+function staff_login_throttle_blocked(string $ip): ?string {
+    $window = 900;
+    $max    = 20;
+    $file   = staff_login_throttle_file($ip);
+    if (!is_file($file)) {
+        return null;
+    }
+    $raw = @file_get_contents($file);
+    $data = is_string($raw) ? json_decode($raw, true) : null;
+    if (!is_array($data) || !isset($data['start'], $data['n'])) {
+        return null;
+    }
+    $elapsed = time() - (int)$data['start'];
+    if ($elapsed >= $window) {
+        @unlink($file);
+        return null;
+    }
+    if ((int)$data['n'] >= $max) {
+        $mins = (int)ceil(($window - $elapsed) / 60);
+        return "Too many login attempts. Try again in {$mins} minute(s).";
+    }
+    return null;
+}
+
+function staff_login_throttle_hit(string $ip): void {
+    $file = staff_login_throttle_file($ip);
+    $now  = time();
+    $data = ['start' => $now, 'n' => 0];
+    if (is_file($file)) {
+        $raw = @file_get_contents($file);
+        $decoded = is_string($raw) ? json_decode($raw, true) : null;
+        if (is_array($decoded) && isset($decoded['start'], $decoded['n']) && ($now - (int)$decoded['start']) < 900) {
+            $data = ['start' => (int)$decoded['start'], 'n' => (int)$decoded['n']];
+        }
+    }
+    $data['n']++;
+    @file_put_contents($file, json_encode($data), LOCK_EX);
+}
+
+function staff_login_throttle_clear(string $ip): void {
+    $file = staff_login_throttle_file($ip);
+    if (is_file($file)) {
+        @unlink($file);
+    }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // LOGIN
 // ═══════════════════════════════════════════════════════════════════════════
@@ -21,6 +77,14 @@ function handle_login(PDO $pdo, array $data): void {
     $username    = $data['username'] ?? '';
     $password    = $data['password'] ?? '';
     $remember_me = !empty($data['remember_me']);
+    $client_ip   = staff_client_ip();
+
+    $blocked = staff_login_throttle_blocked($client_ip);
+    if ($blocked !== null) {
+        http_response_code(429);
+        echo json_encode(['status' => 'error', 'message' => $blocked]);
+        return;
+    }
 
     $stmt = $pdo->prepare(
         "SELECT id, username, first_name, last_name, email, role, password, avatar,
@@ -32,15 +96,10 @@ function handle_login(PDO $pdo, array $data): void {
     $stmt->execute([$username]);
     $user = $stmt->fetch();
 
-    if (!$user) {
+    if (!$user || $user['status'] !== 'active') {
+        staff_login_throttle_hit($client_ip);
         http_response_code(401);
         echo json_encode(['status' => 'error', 'message' => 'Invalid credentials.']);
-        return;
-    }
-
-    if ($user['status'] !== 'active') {
-        http_response_code(401);
-        echo json_encode(['status' => 'error', 'message' => 'Your account has been deactivated. Contact your administrator.']);
         return;
     }
 
@@ -55,9 +114,11 @@ function handle_login(PDO $pdo, array $data): void {
 
     // Verify password
     if (!password_verify($password, $user['password'])) {
+        staff_login_throttle_hit($client_ip);
         handle_failed_login($pdo, $user);
         return;
     }
+    staff_login_throttle_clear($client_ip);
 
     // OTP flow
     if ($user['otp_enabled'] && !empty($user['email'])) {
@@ -296,6 +357,11 @@ function handle_restore_officer_remember(PDO $pdo, array $data): void {
     $_SESSION['tenant_slug']        = defined('TENANT_SLUG') ? TENANT_SLUG : '';
     $_SESSION['custom_permissions'] = $row['custom_permissions']
         ? json_decode($row['custom_permissions'], true) : null;
+
+    // Stamp the current force-logout epoch (see stamp_session_epoch()).
+    if (function_exists('stamp_session_epoch')) {
+        stamp_session_epoch($pdo, (int)$row['id']);
+    }
 
     $settings        = get_all_settings($pdo);
     $password_age    = $row['password_changed_at']
@@ -545,6 +611,12 @@ function complete_login(PDO $pdo, array $user, bool $remember_me): void {
         ? json_decode($user['custom_permissions'], true) : null;
     $_SESSION['custom_permissions'] = $parsed_perms;
 
+    // Stamp the current force-logout epoch so a later admin force-logout ends
+    // this session on its next request.
+    if (function_exists('stamp_session_epoch')) {
+        stamp_session_epoch($pdo, (int)$user['id']);
+    }
+
     $settings = get_all_settings($pdo);
 
     // Password age
@@ -671,11 +743,12 @@ function generate_remember_token(PDO $pdo, int $user_id): string {
  * Send OTP email to user (best-effort).
  */
 function send_otp_email(PDO $pdo, array $user, string $otp): void {
-    if (empty($user['email']) || !class_exists('PHPMailer\PHPMailer\PHPMailer')) {
+    if (empty($user['email']) || !ensure_phpmailer()) {
         return;
     }
 
     $settings = get_all_settings($pdo);
+    $settings = array_merge($settings, get_effective_smtp_settings($pdo));
     try {
         $mail = new PHPMailer(true);
         $mail->setFrom($settings['smtp_user'] ?? '', $settings['company_name'] ?? 'HOA System');
@@ -704,10 +777,14 @@ function send_otp_email(PDO $pdo, array $user, string $otp): void {
  * Send login notification email with IP geolocation (best-effort, non-blocking).
  */
 function send_login_notification(PDO $pdo, array $user, array $settings): void {
-    if (empty($user['email']) || empty($settings['smtp_host'])) {
+    if (empty($user['email'])) {
         return;
     }
-    if (!class_exists('PHPMailer\PHPMailer\PHPMailer')) {
+    $settings = array_merge($settings, get_effective_smtp_settings($pdo));
+    if (empty($settings['smtp_host'])) {
+        return;
+    }
+    if (!ensure_phpmailer()) {
         return;
     }
 
@@ -727,29 +804,9 @@ function send_login_notification(PDO $pdo, array $user, array $settings): void {
             $os = str_replace(['_', 'NT '], ['.', ''], $om[1]);
         }
 
-        // IP geolocation (2s timeout, public IPs only)
+        // IP is included in the email; skip third-party geo lookup (cleartext
+        // HTTP, extra latency on the login path).
         $location_rows = '';
-        if (!in_array($ip, ['127.0.0.1', '::1'], true)
-            && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)
-        ) {
-            $ctx = stream_context_create(['http' => ['timeout' => 2, 'ignore_errors' => true]]);
-            $geo_raw = @file_get_contents("http://ip-api.com/json/{$ip}?fields=status,city,regionName,country,isp", false, $ctx);
-            if ($geo_raw) {
-                $geo = json_decode($geo_raw, true);
-                if ($geo && ($geo['status'] ?? '') === 'success') {
-                    $c = htmlspecialchars($geo['city'] ?? '', ENT_QUOTES);
-                    $r = htmlspecialchars($geo['regionName'] ?? '', ENT_QUOTES);
-                    $co = htmlspecialchars($geo['country'] ?? '', ENT_QUOTES);
-                    $isp = htmlspecialchars($geo['isp'] ?? '', ENT_QUOTES);
-                    $td = "padding:9px 12px;border-bottom:1px solid #f1f5f9;";
-                    $th = $td . "font-weight:600;color:#374151;width:120px;";
-                    $location_rows = "<tr><td style='{$th}'>City</td><td style='{$td}color:#1f2937;'>{$c}</td></tr>"
-                        . "<tr><td style='{$th}'>Region</td><td style='{$td}color:#1f2937;'>{$r}</td></tr>"
-                        . "<tr><td style='{$th}'>Country</td><td style='{$td}color:#1f2937;'>{$co}</td></tr>"
-                        . "<tr><td style='{$th}'>ISP</td><td style='{$td}color:#1f2937;'>{$isp}</td></tr>";
-                }
-            }
-        }
 
         $mail = new PHPMailer(true);
         $mail->setFrom($settings['smtp_user'] ?? '', $company);
@@ -819,34 +876,35 @@ HTML;
 }
 
 /**
- * Ensure the user_remember_tokens table exists.
+ * Ensure the user_remember_tokens table exists (migration 042 — no runtime DDL).
  */
 function ensure_remember_tokens_table(PDO $pdo): void {
-    $pdo->exec("CREATE TABLE IF NOT EXISTS user_remember_tokens (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        user_id INT NOT NULL,
-        token_hash VARCHAR(64) NOT NULL,
-        ip_address VARCHAR(45) NOT NULL DEFAULT '',
-        user_agent VARCHAR(500) DEFAULT NULL,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        expires_at DATETIME NOT NULL,
-        UNIQUE KEY uk_token_hash (token_hash),
-        KEY idx_urt_user (user_id)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    static $ok = null;
+    if ($ok === true) {
+        return;
+    }
+    try {
+        $pdo->query('SELECT 1 FROM user_remember_tokens LIMIT 1');
+        $ok = true;
+    } catch (\PDOException $e) {
+        $ok = false;
+        error_log('ensure_remember_tokens_table: missing — apply migrations/042_runtime_ddl_tables.sql');
+    }
 }
 
 /**
- * Ensure the user_sessions table exists (Officer Portal).
+ * Ensure the user_sessions table exists (migration 042 — no runtime DDL).
  */
 function ensure_user_sessions_table(PDO $pdo): void {
-    $pdo->exec("CREATE TABLE IF NOT EXISTS user_sessions (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        user_id INT NOT NULL,
-        session_token VARCHAR(128) NOT NULL,
-        ip_address VARCHAR(45) DEFAULT NULL,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        expires_at DATETIME NOT NULL,
-        UNIQUE KEY uk_session_token (session_token),
-        KEY idx_user_sessions_user (user_id)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    static $ok = null;
+    if ($ok === true) {
+        return;
+    }
+    try {
+        $pdo->query('SELECT 1 FROM user_sessions LIMIT 1');
+        $ok = true;
+    } catch (\PDOException $e) {
+        $ok = false;
+        error_log('ensure_user_sessions_table: missing — apply migrations/042_runtime_ddl_tables.sql');
+    }
 }

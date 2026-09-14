@@ -71,44 +71,59 @@ function handle_get_reports(PDO $pdo, array $data, int $user_id, string $role, b
                 ORDER BY p.block, p.lot";
 
     } elseif ($report_type === 'delinquency_aging') {
+        // Set-based totals (no per-row correlated subqueries — Phase 5B / H13–H14).
         $sql = "SELECT
                     p.block, p.lot, o.first_name, o.last_name,
-                    SUM(CASE WHEN DATEDIFF(CURDATE(), CONCAT(a.year, '-', a.month, '-01')) BETWEEN 1 AND 30
+                    SUM(CASE WHEN DATEDIFF(CURDATE(), CONCAT(a.year, '-', LPAD(a.month, 2, '0'), '-01')) BETWEEN 1 AND 30
                              AND a.status = 'unpaid' THEN a.amount ELSE 0 END) AS `1-30 Days`,
-                    SUM(CASE WHEN DATEDIFF(CURDATE(), CONCAT(a.year, '-', a.month, '-01')) BETWEEN 31 AND 60
+                    SUM(CASE WHEN DATEDIFF(CURDATE(), CONCAT(a.year, '-', LPAD(a.month, 2, '0'), '-01')) BETWEEN 31 AND 60
                              AND a.status = 'unpaid' THEN a.amount ELSE 0 END) AS `31-60 Days`,
-                    SUM(CASE WHEN DATEDIFF(CURDATE(), CONCAT(a.year, '-', a.month, '-01')) BETWEEN 61 AND 90
+                    SUM(CASE WHEN DATEDIFF(CURDATE(), CONCAT(a.year, '-', LPAD(a.month, 2, '0'), '-01')) BETWEEN 61 AND 90
                              AND a.status = 'unpaid' THEN a.amount ELSE 0 END) AS `61-90 Days`,
-                    SUM(CASE WHEN DATEDIFF(CURDATE(), CONCAT(a.year, '-', a.month, '-01')) > 90
+                    SUM(CASE WHEN DATEDIFF(CURDATE(), CONCAT(a.year, '-', LPAD(a.month, 2, '0'), '-01')) > 90
                              AND a.status = 'unpaid' THEN a.amount ELSE 0 END) AS `90+ Days`,
-                    (SELECT COALESCE(SUM(amount), 0) FROM arrears WHERE property_id = p.id AND status != 'voided')
-                    - (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE property_id = p.id
-                       AND LOWER(payment_type) IN ('monthly_dues','monthly dues')) AS total_due
+                    (COALESCE(arr_tot.total_arrears, 0) - COALESCE(pay_tot.total_paid, 0)) AS total_due
                 FROM arrears a
                 JOIN properties p ON a.property_id = p.id
                 LEFT JOIN owners o ON p.owner_id = o.id
+                LEFT JOIN (
+                    SELECT property_id, COALESCE(SUM(amount), 0) AS total_arrears
+                    FROM arrears
+                    WHERE status != 'voided'
+                    GROUP BY property_id
+                ) arr_tot ON arr_tot.property_id = p.id
+                LEFT JOIN (
+                    SELECT property_id, COALESCE(SUM(amount), 0) AS total_paid
+                    FROM payments
+                    WHERE LOWER(payment_type) IN ('monthly_dues','monthly dues')
+                    GROUP BY property_id
+                ) pay_tot ON pay_tot.property_id = p.id
                 WHERE (p.model IS NULL OR p.model NOT LIKE '%CONSOLIDATED%')
                   AND p.consolidated_with_id IS NULL
-                GROUP BY p.id, p.block, p.lot, o.first_name, o.last_name
+                GROUP BY p.id, p.block, p.lot, o.first_name, o.last_name,
+                         arr_tot.total_arrears, pay_tot.total_paid
                 HAVING total_due > 0
                 ORDER BY total_due DESC";
 
     } elseif ($report_type === 'budget_vs_actual') {
         $year = $data['year'] ?? date('Y');
-        $params[] = $year;
+        [$yearStart, $yearEnd] = hoa_year_range((int)$year);
+        $params[] = $yearStart;
+        $params[] = $yearEnd;
         $params[] = $year;
         $sql = "SELECT b.category, b.budgeted_amount,
                        COALESCE(e.actual_amount, 0) AS actual_amount
                 FROM budget b
                 LEFT JOIN (
                     SELECT category, SUM(amount) AS actual_amount
-                    FROM expenses WHERE YEAR(expense_date) = ? AND status = 'active'
+                    FROM expenses WHERE expense_date >= ? AND expense_date < ? AND status = 'active'
                     GROUP BY category
                 ) e ON b.category = e.category
                 WHERE b.year = ?";
 
     } elseif ($report_type === 'monthly_income') {
         $year = (int)($data['year'] ?? date('Y'));
+        [$yearStart, $yearEnd] = hoa_year_range($year);
         $stmt = $pdo->prepare(
             "SELECT MONTH(p.payment_date) AS month_num,
                     MONTHNAME(p.payment_date) AS month_name,
@@ -116,11 +131,11 @@ function handle_get_reports(PDO $pdo, array $data, int $user_id, string $role, b
                     COUNT(*) AS transaction_count,
                     SUM(p.amount) AS total_amount
              FROM payments p
-             WHERE YEAR(p.payment_date) = ?
+             WHERE p.payment_date >= ? AND p.payment_date < ?
              GROUP BY MONTH(p.payment_date), MONTHNAME(p.payment_date), p.payment_type
              ORDER BY month_num, p.payment_type"
         );
-        $stmt->execute([$year]);
+        $stmt->execute([$yearStart, $yearEnd]);
         $raw = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
         $months = [];

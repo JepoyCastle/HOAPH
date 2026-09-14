@@ -1,6 +1,6 @@
 # Parked / resume — A1 / hoaph.site
 
-**Last updated:** 14 Sep 2026 (invoice history preference UI live)
+**Last updated:** 14 Sep 2026 (items 1–4 shipped locally; apply 042 on VPS)
 
 Paste this into a new Cursor chat (or `@` this file).
 
@@ -20,28 +20,26 @@ Paste this into a new Cursor chat (or `@` this file).
 
 ---
 
-## Product decisions
+## Git
 
-1. **Ledger:** arrears + FIFO = SoT; invoices = dual-write shadow (no reader flip).
-2. **Historical payments:** tenant chooses on **Invoices** page:
-   - `from_now_on` (default / recommended)
-   - `leave_as_is`
-   - `backfill` (preview + apply best-effort FIFO links)
-3. Setting keys: `invoice_history_mode`, `invoice_history_backfill_at`
+- Branch: `security/phase-0-containment`
+- **Push blocked:** `origin` URL is literally `hoaph`. Fix remote + auth, then push.
+- Apply on VPS: `migrations/042_runtime_ddl_tables.sql` (+ 039/041 if pending).
 
 ---
 
-## Resume here
+## Done this pass
 
-1. Commit invoice-history preference if desired.
-2. Optional: surface same radios in Settings → Billing.
-3. Triage remaining uncommitted marketing/admin dirty tree.
+1. Untracked A1 modules committed
+2. Dirty-tree triage commits
+3. DOMPurify vendor; Phase 5B aging set-based; migration 042 + no runtime DDL
+4. Invoice history radios in Settings → Billing
 
 ---
 
 ## Quick resume prompt
 
 ```
-@NEXT_SESSION_HOAPH.md Commit invoice history preference if asked; otherwise park.
+@NEXT_SESSION_HOAPH.md Fix git remote + push. Confirm migration 042 on ecoverde.
 Deploy tenant-app. Do not touch nllbhoainc.
 ```

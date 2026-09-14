@@ -425,6 +425,49 @@ App.renderSettings = async function (container, tabId = null) {
                                 </div>
                             </div>
 
+                            <!-- Invoice history preference (mirrors Invoices page) -->
+                            <div class="col-12" id="invoice-history-pref-card">
+                                <div class="card border-secondary">
+                                    <div class="card-header"><strong><i class="bi bi-clock-history me-1"></i> Historical payments &amp; invoices</strong></div>
+                                    <div class="card-body">
+                                        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+                                            <p class="text-muted small mb-0">Arrears + FIFO stay the billing source of truth. Choose how this HOA treats invoice records for past payments. Same controls live on the Invoices page.</p>
+                                            <span class="badge text-bg-light border" id="inv-hist-mode-badge">Loading…</span>
+                                        </div>
+                                        <div class="row g-2" id="inv-hist-options">
+                                            <div class="col-md-4">
+                                                <label class="border rounded p-3 h-100 w-100 d-block" style="cursor:pointer">
+                                                    <input type="radio" name="inv-hist-mode" value="from_now_on" class="form-check-input me-2">
+                                                    <strong>Recommended — from now on</strong>
+                                                    <div class="small text-muted mt-1">New charges/payments create invoice links going forward. Leave past payments on the arrears ledger only.</div>
+                                                </label>
+                                            </div>
+                                            <div class="col-md-4">
+                                                <label class="border rounded p-3 h-100 w-100 d-block" style="cursor:pointer">
+                                                    <input type="radio" name="inv-hist-mode" value="leave_as_is" class="form-check-input me-2">
+                                                    <strong>Leave historical as-is</strong>
+                                                    <div class="small text-muted mt-1">Do not map or rewrite past payments onto invoices. Forward dual-write still applies for new activity.</div>
+                                                </label>
+                                            </div>
+                                            <div class="col-md-4">
+                                                <label class="border rounded p-3 h-100 w-100 d-block" style="cursor:pointer">
+                                                    <input type="radio" name="inv-hist-mode" value="backfill" class="form-check-input me-2">
+                                                    <strong>Best-effort backfill</strong>
+                                                    <div class="small text-muted mt-1">Create missing invoice docs and estimate how past monthly dues payments map to them (FIFO). Preview before applying.</div>
+                                                </label>
+                                            </div>
+                                        </div>
+                                        <div class="d-flex flex-wrap gap-2 align-items-center mt-3">
+                                            <button type="button" class="btn btn-sm btn-primary" id="btn-save-inv-hist-mode"><i class="bi bi-check-lg me-1"></i>Save preference</button>
+                                            <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="btn-preview-inv-hist-backfill"><i class="bi bi-eye me-1"></i>Preview backfill</button>
+                                            <button type="button" class="btn btn-sm btn-warning d-none" id="btn-apply-inv-hist-backfill"><i class="bi bi-lightning me-1"></i>Apply backfill</button>
+                                            <span class="small text-muted" id="inv-hist-status"></span>
+                                        </div>
+                                        <pre class="small bg-light border rounded p-2 mt-2 mb-0 d-none" id="inv-hist-preview" style="max-height:180px;overflow:auto"></pre>
+                                    </div>
+                                </div>
+                            </div>
+
                             <!-- Late Penalty Settings -->
                             <div class="col-12">
                                 <div class="card border-danger">
@@ -1019,6 +1062,12 @@ App.renderSettings = async function (container, tabId = null) {
                     container.querySelector('#admin-activity-filter')?.addEventListener('keydown', (e) => {
                         if (e.key === 'Enter') this.loadAdminActivity();
                     });
+                }
+
+                // Invoice history preference (Billing tab) — same API as Invoices page
+                if (typeof this._wireInvoiceHistoryPreference === 'function'
+                    && container.querySelector('#invoice-history-pref-card')) {
+                    this._wireInvoiceHistoryPreference(container);
                 }
 
                 // Import helper wiring (header hints + template download)

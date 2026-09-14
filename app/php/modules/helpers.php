@@ -47,6 +47,66 @@ if (!function_exists('require_role')) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// SESSION EPOCH (force-logout support)
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Each user carries an integer session_epoch. On login the current epoch is
+// stamped into the PHP session; a superadmin "force logout" bumps the DB epoch.
+// api.php compares the two on every request and ends any session whose stamped
+// epoch is stale. All helpers fail open — a missing column or DB error must
+// never lock out a legitimate user.
+
+if (!function_exists('ensure_session_epoch_column')) {
+    /**
+     * Confirm users.session_epoch exists (migration 042). Does not ALTER at runtime
+     * so tenant DB users can drop DDL privileges.
+     */
+    function ensure_session_epoch_column(PDO $pdo): void {
+        static $ok = null;
+        if ($ok === true) {
+            return;
+        }
+        try {
+            $col = $pdo->query("SHOW COLUMNS FROM users LIKE 'session_epoch'")->fetch();
+            if (!$col) {
+                $ok = false;
+                error_log('users.session_epoch missing — apply migrations/042_runtime_ddl_tables.sql');
+                return;
+            }
+            $ok = true;
+        } catch (\Throwable $e) {
+            $ok = false;
+            error_log('ensure_session_epoch_column: ' . $e->getMessage());
+        }
+    }
+}
+
+if (!function_exists('get_user_session_epoch')) {
+    /**
+     * Return a user's current session_epoch (0 if the column does not yet exist).
+     */
+    function get_user_session_epoch(PDO $pdo, int $user_id): int {
+        try {
+            $stmt = $pdo->prepare("SELECT session_epoch FROM users WHERE id = ?");
+            $stmt->execute([$user_id]);
+            $val = $stmt->fetchColumn();
+            return $val === false ? 0 : (int)$val;
+        } catch (\Throwable $e) {
+            return 0; // column not present yet — treat as no forced logout
+        }
+    }
+}
+
+if (!function_exists('stamp_session_epoch')) {
+    /**
+     * Stamp the current user's session_epoch into the PHP session at login.
+     */
+    function stamp_session_epoch(PDO $pdo, int $user_id): void {
+        $_SESSION['session_epoch'] = get_user_session_epoch($pdo, $user_id);
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // PROPERTY LOOKUPS
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -334,4 +394,100 @@ function log_voided_or_number(
         // Table may not exist on older tenants; never block the delete.
         error_log('[log_voided_or_number] ' . $e->getMessage());
     }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LAZY LIBRARY LOADERS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Load TCPDF only when a PDF is actually generated.
+ */
+function ensure_tcpdf(): bool {
+    if (class_exists('TCPDF', false)) {
+        return true;
+    }
+    $root = dirname(__DIR__);
+    $cfg  = $root . '/tcpdf/config/tcpdf_config.php';
+    $lib  = $root . '/tcpdf/tcpdf.php';
+    if (is_file($cfg)) {
+        require_once $cfg;
+    }
+    if (!is_file($lib)) {
+        return false;
+    }
+    require_once $lib;
+    return class_exists('TCPDF', false);
+}
+
+/**
+ * Load PHPMailer only when mail is actually sent.
+ */
+function ensure_phpmailer(): bool {
+    if (class_exists(\PHPMailer\PHPMailer\PHPMailer::class, false)) {
+        return true;
+    }
+    $dir = dirname(__DIR__) . '/PHPMailer';
+    $ex  = $dir . '/Exception.php';
+    $pm  = $dir . '/PHPMailer.php';
+    $sm  = $dir . '/SMTP.php';
+    if (!is_file($ex) || !is_file($pm) || !is_file($sm)) {
+        return false;
+    }
+    require_once $ex;
+    require_once $pm;
+    require_once $sm;
+    return class_exists(\PHPMailer\PHPMailer\PHPMailer::class, false);
+}
+
+/**
+ * Public origin of the current tenant host (officer/portal/guard).
+ */
+function tenant_public_origin(): string {
+    $https  = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+    $scheme = $https ? 'https' : 'http';
+    $host   = strtolower(trim((string)($_SERVER['HTTP_HOST'] ?? $_SERVER['SERVER_NAME'] ?? '')));
+    if ($host === '') {
+        $host = 'localhost';
+    }
+    return $scheme . '://' . $host;
+}
+
+/**
+ * Homeowner portal URL for the current tenant. Never falls back to another HOA.
+ */
+function tenant_portal_url(?PDO $pdo = null): string {
+    if ($pdo instanceof PDO && function_exists('get_setting')) {
+        $stored = get_setting($pdo, 'portal_url');
+        if (is_string($stored) && $stored !== '' && !str_contains(strtolower($stored), 'nllbhoainc.site')) {
+            return rtrim($stored, '/') . '/';
+        }
+    }
+    return rtrim(tenant_public_origin(), '/') . '/portal/';
+}
+
+/**
+ * Allowlist sanitizer for officer-authored rich HTML (announcements, letters).
+ * Strips scripts/event handlers/javascript: URLs. Display path also uses DOMPurify.
+ */
+function hoa_sanitize_rich_html(string $html): string
+{
+    $html = trim($html);
+    if ($html === '') {
+        return '';
+    }
+    if (strlen($html) > 100000) {
+        $html = substr($html, 0, 100000);
+    }
+
+    $allowed = '<p><br><strong><b><em><i><u><s><ul><ol><li><a><img><h1><h2><h3><h4><h5><h6>'
+        . '<table><thead><tbody><tr><td><th><span><div><blockquote><hr><sub><sup>';
+    $html = strip_tags($html, $allowed);
+    $html = preg_replace('/\son[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html) ?? $html;
+    $html = preg_replace(
+        '/\s(href|src|xlink:href)\s*=\s*(["\'])\s*(javascript|vbscript|data):/i',
+        ' $1=$2#blocked:',
+        $html
+    ) ?? $html;
+    return $html;
 }
