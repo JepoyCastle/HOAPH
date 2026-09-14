@@ -7,7 +7,7 @@ declare(strict_types=1);
  * Covers gate_passes.php handlers:
  *   create, list, detail, approve, revoke, scan, log, qr
  *
- * Run: cd /var/www/hoaph-demo && php tests/test_gate_passes.php
+ * Run: cd /var/www/hoaph-app && php tests/test_gate_passes.php
  */
 
 require_once __DIR__ . '/test_bootstrap.php';

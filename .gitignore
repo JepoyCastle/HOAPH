@@ -19,11 +19,15 @@ yarn-error.log*
 .env
 .env.*
 !.env.example
+INFRASTRUCTURE.md
 *.pem
 *.key
 *.crt
 *.p12
 *.pfx
+# Integration secret-box key (auto-generated; never commit)
+app/php/.integration.key
+.integration.key
 
 # Dependencies and build output
 node_modules/

@@ -6,7 +6,7 @@
 #
 # Excludes:
 #   - hoaph_test, hoaph_wizard_*  (transient test DBs)
-#   - hoaph_saas_db                (control plane Ã¢â‚¬â€ uses its own migrations)
+#   - hoaph_saas_db                (control plane — uses its own migrations)
 #
 # Usage on VPS:
 #   bash /var/www/hoaph-app/scripts/apply_pending_migrations.sh
@@ -67,7 +67,7 @@ for db in $TENANT_DBS; do
     done
 
     if [ "${#pending[@]}" -eq 0 ]; then
-        echo "  Up to date Ã¢â‚¬â€ no pending migrations."
+        echo "  Up to date — no pending migrations."
         continue
     fi
 
@@ -83,7 +83,7 @@ for db in $TENANT_DBS; do
             mysql "$db" -e "INSERT IGNORE INTO schema_migrations (migration, checksum) VALUES ('$fname', '$chk')"
             applied_total=$((applied_total + 1))
         else
-            echo "  [FAIL]  $fname Ã¢â‚¬â€ see error above. Aborting $db."
+            echo "  [FAIL]  $fname — see error above. Aborting $db."
             break
         fi
     done

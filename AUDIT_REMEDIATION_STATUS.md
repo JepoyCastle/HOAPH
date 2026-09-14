@@ -40,7 +40,7 @@ Note (Phase 2 re-validation): **session fixation was already fixed** in live cod
 
 ✅ **Phase 3 complete** — all four High financial findings (H6/H7/H8/H9) fixed + deployed.
 
-**Phase 5A (DB indexes, H12) — applied to production:** migration 005 created **zero** indexes — it used `ADD INDEX IF NOT EXISTS` (MariaDB-only; invalid on this MySQL 8.0.46 → errors on statement 1) and referenced non-existent columns. Rewrote as idempotent, MySQL-8-safe `migrations/038_performance_indexes.sql` (procedure + error-tolerant handler, correct columns) and applied via `scripts/apply_perf_indexes.php` (type-aware, multi-tenant): **~91 indexes created across 4 tenant DBs** (demo, elizabeth, nuvista_la_bubu, test), idempotent. `hoaph_verify_hoa` skipped — its config DB credential is invalid (`Access denied`, pre-existing — needs fixing). Added the audit's recommended `arrears(property_id,type,status)` FIFO index and a `bookings(amenity,start_time)` index supporting the H9 conflict check.
+**Phase 5A (DB indexes, H12) — applied to production:** migration 005 created **zero** indexes — it used `ADD INDEX IF NOT EXISTS` (MariaDB-only; invalid on this MySQL 8.0.46 → errors on statement 1) and referenced non-existent columns. Rewrote as idempotent, MySQL-8-safe `migrations/038_performance_indexes.sql` (procedure + error-tolerant handler, correct columns) and applied via `scripts/apply_perf_indexes.php` (type-aware, multi-tenant): **~91 indexes created across 4 tenant DBs** (demo, elizabeth, nuvista_la_bubu, test), idempotent. `hoaph_verify_hoa` skipped — its config DB credential was invalid (`Access denied`). **Decommissioned 14 Sep 2026** (DB/user/config already absent on VPS; one-shot scripts no longer reference it). Added the audit's recommended `arrears(property_id,type,status)` FIFO index and a `bookings(amenity,start_time)` index supporting the H9 conflict check.
 
 ⚠️ **Phase 5B (N+1 reports, H13/H14) — deferred:** delinquency standing-history and A/R-aging run per-row queries. Now substantially mitigated by the new indexes; a set-based rewrite risks altering financial-report output and needs careful before/after validation — recommended as a lower-priority follow-up rather than a rushed live change.
 
@@ -67,7 +67,7 @@ Ready-to-apply specs saved to `c:\xampp\hoaph_secrets_quarantine\PENDING_handoff
 ## 🔴 Still yours (external access required)
 1. **Rotate** the leaked PayMongo/DB/Gmail credentials (values in `hoaph_secrets_quarantine\`). → then I run `git filter-repo` history purge.
 2. **Browser-verify** the deployed SPA changes (Phase 4/6) + watch CSP console reports.
-3. **Fix `hoaph_verify_hoa`** DB credential.
+3. **`hoaph_verify_hoa`** — decommissioned (orphan test tenant; no VPS remnants as of 14 Sep 2026).
 
 **Verify yourself:** at a **tenant** subdomain (e.g. `demo.hoaph.site`), log in as non-admin (POS still works, user-mgmt/delete denied) and as admin (cannot promote to superadmin). `admin.hoaph.site` is IP-locked to `136.158.78.0/24` (pre-existing control).
 

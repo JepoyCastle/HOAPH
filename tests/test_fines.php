@@ -10,18 +10,22 @@ declare(strict_types=1);
 require_once __DIR__ . '/test_bootstrap.php';
 
 // ── Schema Patches ───────────────────────────────────────────────────────────
+// Align the test fines table with the PRODUCTION schema (issued_date / waived_by
+// / waived_date / notes), which is what app/php/modules/fines.php now targets.
+// The obsolete fine_date / waived_reason columns previously patched here never
+// existed in production and masked the schema-drift crashes.
 echo "=== PATCH: Adding fines extra columns ===\n";
-$cols = $pdo->query("SHOW COLUMNS FROM fines LIKE 'fine_date'")->fetchAll();
-if (empty($cols)) {
-    $pdo->exec("ALTER TABLE fines ADD COLUMN fine_date DATE DEFAULT NULL AFTER amount");
-}
-$cols = $pdo->query("SHOW COLUMNS FROM fines LIKE 'description'")->fetchAll();
-if (empty($cols)) {
-    $pdo->exec("ALTER TABLE fines ADD COLUMN description TEXT DEFAULT NULL AFTER fine_type");
-}
-$cols = $pdo->query("SHOW COLUMNS FROM fines LIKE 'waived_reason'")->fetchAll();
-if (empty($cols)) {
-    $pdo->exec("ALTER TABLE fines ADD COLUMN waived_reason TEXT DEFAULT NULL AFTER status");
+foreach ([
+    'description' => "TEXT DEFAULT NULL AFTER fine_type",
+    'issued_date' => "DATE DEFAULT NULL AFTER amount",
+    'waived_by'   => "INT DEFAULT NULL AFTER status",
+    'waived_date' => "DATE DEFAULT NULL AFTER waived_by",
+    'notes'       => "TEXT DEFAULT NULL AFTER waived_date",
+] as $col => $def) {
+    $cols = $pdo->query("SHOW COLUMNS FROM fines LIKE '{$col}'")->fetchAll();
+    if (empty($cols)) {
+        $pdo->exec("ALTER TABLE fines ADD COLUMN {$col} {$def}");
+    }
 }
 echo "  Done.\n\n";
 

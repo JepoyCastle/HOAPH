@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * Test suite: Properties, Owners, Payments, Arrears, Payment Proofs.
  *
- * Run: cd /var/www/hoaph-demo && php tests/test_properties_payments.php
+ * Run: cd /var/www/hoaph-app && php tests/test_properties_payments.php
  */
 
 require_once __DIR__ . '/test_bootstrap.php';

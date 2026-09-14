@@ -204,7 +204,7 @@ try {
 
 // ── Load modules under test ───────────────────────────────────────────────────
 
-$MODULE_DIR = __DIR__ . '/../php/modules/';
+$MODULE_DIR = __DIR__ . '/../app/php/modules/';
 
 // NOTE: calculations.php cannot be required here because the bootstrap already
 // defined a build_arrears_ledger() stub. The L3 tests will test the discount
@@ -335,30 +335,41 @@ echo "\n=== L3: Discount credits in arrears ledger ===\n";
 // Test discount pooling logic directly (build_arrears_ledger can't be tested
 // here because bootstrap defines a stub — we verify the algorithm from
 // calculations.php by reading it and verifying the DB query path).
+//
+// Current (correct) rule: only status='applied' is a real, approved credit.
+// pending_approval (awaiting an approver) and reversed (voided) must NOT
+// reduce arrears — see calculations.php ~100-117/190-196 and dues_matrix.php
+// ~80-97. (An earlier "status != 'reversed'" filter wrongly pooled
+// pending_approval as a live credit too; that bug is what these assertions
+// now guard against — they must NOT pass under the old filter.)
 
 $discounts = [
     ['discount_amount' => '500.00', 'status' => 'applied'],
-    ['discount_amount' => '200.00', 'status' => 'pending_approval'],
-    ['discount_amount' => '999.00', 'status' => 'reversed'], // should NOT count
+    ['discount_amount' => '200.00', 'status' => 'pending_approval'], // should NOT count
+    ['discount_amount' => '999.00', 'status' => 'reversed'],          // should NOT count
 ];
 
-$disc_applied = array_filter($discounts, fn($d) => strtolower($d['status']) !== 'reversed');
+$disc_applied = array_filter($discounts, fn($d) => strtolower($d['status']) === 'applied');
 $disc_sum = array_reduce(array_values($disc_applied), fn($carry, $d) => bcadd($carry, $d['discount_amount'], 2), '0.00');
-assert_eq('700.00', $disc_sum, 'L3-01: Applied + pending_approval discounts sum to 700.00');
+assert_eq('500.00', $disc_sum, 'L3-01: Only applied discounts count as credit (500.00)');
 
 $disc_all = array_reduce($discounts, fn($carry, $d) => bcadd($carry, $d['discount_amount'], 2), '0.00');
-assert_eq('1699.00', $disc_all, 'L3-02: All discounts (including reversed) sum to 1699.00');
-assert_true(bccomp($disc_sum, $disc_all, 2) < 0, 'L3-03: Filtered sum (700) < total sum (1699) — reversed discount excluded');
+assert_eq('1699.00', $disc_all, 'L3-02: All discounts (including pending/reversed) sum to 1699.00');
+assert_true(bccomp($disc_sum, $disc_all, 2) < 0, 'L3-03: Applied-only sum (500) < total sum (1699) — pending + reversed excluded');
 
-// Verify calculations.php has the discount param and pooling code
+// Verify calculations.php pools discounts using the CURRENT ('applied'-only)
+// filter. Anchored to the exact current-code fragments, not the superseded
+// "!= 'reversed'" filter — that substring still legitimately appears inside
+// an explanatory comment describing the old bug, so matching it alone would
+// falsely keep passing even if someone regressed the real filter back to it.
 $calc_src = file_get_contents($MODULE_DIR . 'calculations.php');
 assert_true(
     str_contains($calc_src, 'array $discounts = []') || str_contains($calc_src, '$discounts'),
     'L3-04: calculations.php build_arrears_ledger has discounts parameter'
 );
 assert_true(
-    str_contains($calc_src, "!== 'reversed'") || str_contains($calc_src, "!= 'reversed'"),
-    'L3-05: calculations.php filters out reversed discounts'
+    str_contains($calc_src, "status = 'applied'") && str_contains($calc_src, "\$dStatus === 'applied'"),
+    "L3-05: calculations.php pools ONLY status='applied' discounts (DB fetch + pooling loop both gate on it)"
 );
 assert_true(
     str_contains($calc_src, 'discount_applications'),
@@ -389,25 +400,25 @@ $pdo->exec("INSERT INTO discount_applications (property_id, discount_rule_id, {$
            (1, 1, 200.00, 'pending_approval', 1),
            (1, 1, 999.00, 'reversed', 1)");
 
-// Verify the DB rows are correct
-$stmt = $pdo->prepare("SELECT COALESCE(SUM({$da_amount_col}),0) FROM discount_applications WHERE property_id=? AND status!='reversed'");
+// Verify the DB rows are correct — mirrors the real 'applied'-only filter
+$stmt = $pdo->prepare("SELECT COALESCE(SUM({$da_amount_col}),0) FROM discount_applications WHERE property_id=? AND status='applied'");
 $stmt->execute([1]);
 $db_disc = $stmt->fetchColumn();
-assert_eq('700.00', number_format((float)$db_disc, 2), 'L3-07: DB query for non-reversed discounts sums to 700.00');
+assert_eq('500.00', number_format((float)$db_disc, 2), "L3-07: DB query for status='applied' discounts sums to 500.00");
 
-$stmt2 = $pdo->prepare("SELECT COUNT(*) FROM discount_applications WHERE property_id=? AND status='reversed'");
+$stmt2 = $pdo->prepare("SELECT COUNT(*) FROM discount_applications WHERE property_id=? AND status IN ('reversed','pending_approval')");
 $stmt2->execute([1]);
-assert_eq(1, (int)$stmt2->fetchColumn(), 'L3-08: One reversed discount in DB (excluded from ledger)');
+assert_eq(2, (int)$stmt2->fetchColumn(), 'L3-08: Two non-applied discounts in DB (1 reversed + 1 pending_approval, both excluded from ledger)');
 
-// dues_matrix.php discount bulk-fetch logic
+// dues_matrix.php discount bulk-fetch logic — same 'applied'-only anchor as above
 $dues_src = file_get_contents($MODULE_DIR . 'dues_matrix.php');
 assert_true(
     str_contains($dues_src, 'discount_applications'),
     'L3-09: dues_matrix.php fetches discount_applications'
 );
 assert_true(
-    str_contains($dues_src, "status != 'reversed'") || str_contains($dues_src, "status!='reversed'"),
-    'L3-10: dues_matrix.php excludes reversed discounts'
+    str_contains($dues_src, "status = 'applied'"),
+    "L3-10: dues_matrix.php restricts the bulk-fetch to status='applied' discounts only"
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -614,7 +625,7 @@ echo "\n=== L7: Module-disabled API middleware ===\n";
 // Instead, we'll include only the function definition at end of file
 // Read and eval just the get_action_module_map function
 
-$api_content = file_get_contents(__DIR__ . '/../php/api.php');
+$api_content = file_get_contents(__DIR__ . '/../app/php/api.php');
 
 // Extract get_action_module_map function body
 if (preg_match('/function get_action_module_map\(\): array \{(.+?)\n\}/s', $api_content, $m)) {
@@ -686,3 +697,48 @@ $stmt = $pdo->prepare("SELECT setting_value FROM settings WHERE setting_key = ?"
 $stmt->execute(['module_test_module_enabled']);
 $val = $stmt->fetchColumn();
 assert_eq('0', $val, 'L7-14: Can store and retrieve module_*_enabled=0 in settings table');
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION L7b: Portal API module-disabled parity (found 2026-07-23 — the L7
+// 423 gate in app/php/api.php never applied to app/php/portal_api.php, so a
+// tenant-disabled module like Concerns stayed reachable by homeowners directly
+// through the portal even while staff saw it as off).
+// ─────────────────────────────────────────────────────────────────────────────
+echo "\n=== L7b: Portal API module-disabled parity ===\n";
+
+$portal_content = file_get_contents(__DIR__ . '/../app/php/portal_api.php');
+
+assert_true(
+    str_contains($portal_content, 'function portal_action_module_map()'),
+    'L7b-01: portal_action_module_map() exists in portal_api.php'
+);
+assert_true(
+    str_contains($portal_content, 'function enforce_module_enabled(PDO $pdo, string $action)'),
+    'L7b-02: enforce_module_enabled() exists in portal_api.php'
+);
+assert_true(
+    (bool) preg_match('/enforce_module_enabled\(\$pdo,\s*\$action\);/', $portal_content),
+    'L7b-03: enforce_module_enabled() is actually called from the protected-route dispatch path'
+);
+
+if (preg_match('/function portal_action_module_map\(\): array \{(.+?)\n\}/s', $portal_content, $pm)) {
+    $portal_map_func = "if (!function_exists('portal_action_module_map')) { function portal_action_module_map(): array {{$pm[1]}\n} }";
+    eval($portal_map_func);
+    $portal_map = portal_action_module_map();
+
+    assert_true(isset($portal_map['submit_concern']), "L7b-04: submit_concern is module-gated in the portal (the concrete gap found)");
+    assert_eq('module_concerns_enabled', $portal_map['submit_concern'] ?? null, 'L7b-05: submit_concern → module_concerns_enabled');
+    assert_true(isset($portal_map['submit_booking']), 'L7b-06: submit_booking is module-gated in the portal');
+    assert_eq('module_bookings_enabled', $portal_map['submit_booking'] ?? null, 'L7b-07: submit_booking → module_bookings_enabled');
+
+    // Simulate the block logic (mirrors L7-08/09/10 for the admin-side map)
+    $would_block = ($portal_map['submit_concern'] ?? null) !== null; // flag lookup would occur
+    assert_true($would_block, 'L7b-08: submit_concern resolves to a real module flag (would be checked against settings)');
+
+    // Core/auth actions must remain ungated
+    foreach (['logout', 'change_password', 'get_member_data', 'heartbeat'] as $core_action) {
+        assert_true(!isset($portal_map[$core_action]), "L7b-09: core action '{$core_action}' NOT in portal module map");
+    }
+} else {
+    assert_true(false, 'L7b-04: could not extract portal_action_module_map() body for further checks');
+}

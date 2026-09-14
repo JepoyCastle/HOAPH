@@ -8,11 +8,15 @@
 # quick, portable belt-and-suspenders layer.
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Never auto-list directory contents (belt-and-suspenders; the vhost should
+# also set `Options -Indexes` — see deploy/apache/*.conf).
+Options -Indexes
+
 # Block all dotfiles/dirs (.git, .env, .gitignore, .vscode, .github …) except ACME.
 RedirectMatch 404 /\.(?!well-known)
 
 # Never serve source/config/data files by extension.
-<FilesMatch "\.(sql|gz|tgz|bak|dump|log|sh|py|ini|lock|neon|md|dist|example)$">
+<FilesMatch "\.(sql|gz|tgz|bak|dump|log|sh|py|ini|lock|neon|md|dist|example|key)$">
     Require all denied
 </FilesMatch>
 
@@ -23,5 +27,11 @@ RedirectMatch 404 /\.(?!well-known)
 
 # Block sensitive directories. Unanchored so it also matches subdirectory
 # installs (e.g. /hoaph/temp/… on local XAMPP as well as /temp/… in production).
-# NOTE: demo/ is intentionally left public.
-RedirectMatch 404 /(temp|backups|migrations|scripts|node_modules|vendor|tests)/
+RedirectMatch 404 /(temp|backups|migrations|scripts|node_modules|vendor|tests|demo)/
+
+# Deploy-script backup snapshots (name.bak.<timestamp>, e.g. saas.bak.20260424014652/
+# or config.php.bak.20260424014652) must never be reachable — whether a leftover
+# directory or file, and regardless of extension. deploy_vps.ps1 now writes new
+# snapshots to /root/deploy-backups (outside any docroot); this rule is a safety
+# net for any that still exist on disk or get created by hand.
+RedirectMatch 404 \.bak\.[0-9]+(/|$)

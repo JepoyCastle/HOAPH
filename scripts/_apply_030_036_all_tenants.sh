@@ -9,7 +9,7 @@ MIGRATIONS_DIR=/var/www/hoaph-app/migrations
 BACKUP_DIR=/var/backups/hoaph
 mkdir -p "$BACKUP_DIR"
 
-TENANT_DBS="hoaph_demo_db hoaph_la_aldea hoaph_nuvista_la_bubu hoaph_verify_hoa"
+TENANT_DBS="hoaph_demo_db hoaph_la_aldea hoaph_nuvista_la_bubu"
 MIGS="030_audit_log_hash_chain.sql 031_audit_chain_utc_rebackfill.sql 032_event_log_actor_user_id_signed.sql 033_homeowner_impersonation.sql 034_bank_imports.sql 035_dashboard_widgets.sql 036_workflows.sql"
 
 ts=$(date +%Y%m%d_%H%M%S)

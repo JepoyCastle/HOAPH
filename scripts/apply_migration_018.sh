@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-DBS=(hoaph_demo_db hoaph_nuvista_la_bubu hoaph_nuvista_lipa_la_belle hoaph_verify_hoa)
+DBS=(hoaph_demo_db hoaph_nuvista_la_bubu hoaph_nuvista_lipa_la_belle)
 for db in "${DBS[@]}"; do
     echo "── Applying migration 018 to ${db} ──"
     mysql "${db}" < /tmp/018_module_settings_defaults.sql

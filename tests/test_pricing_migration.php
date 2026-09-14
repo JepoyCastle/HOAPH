@@ -14,7 +14,7 @@ declare(strict_types=1);
  *   - Edge cases: SQL injection, XSS, negative numbers, zero amounts, NaN
  *
  * Run:  cd c:\xampp\htdocs\hoaph && php tests\test_pricing_migration.php
- * Prod: cd /var/www/hoaph-demo && php tests/test_pricing_migration.php
+ * Prod: cd /var/www/hoaph-app && php tests/test_pricing_migration.php
  */
 
 // Load real modules BEFORE bootstrap so their function definitions take
@@ -60,6 +60,8 @@ $pdo->exec("
         gl_account VARCHAR(50) DEFAULT NULL,
         status ENUM('active','inactive') NOT NULL DEFAULT 'active',
         sort_order INT NOT NULL DEFAULT 0,
+        has_variants TINYINT(1) NOT NULL DEFAULT 0,
+        is_system TINYINT(1) NOT NULL DEFAULT 0,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         UNIQUE KEY code (code),
@@ -690,102 +692,11 @@ assertDecimalEq(AMT_960_00, $new_amt, '7.5 New calculation uses new 12.00 rate: 
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 echo "\nâ•â•â• GROUP 8: Wizard â†’ Catalog Sync â•â•â•\n";
 
-// Load wizard module
-require_once __DIR__ . '/../app/php/modules/setup_wizard.php';
-
-// 8.1 HAPPY: Wizard Step 2 save creates/updates MONTHLY_DUES in catalog
-clearPs($pdo);
-setSettingVal($pdo, 'setup_wizard_completed', '0');
-
-$r = handle_save_setup_wizard($pdo, [
-    'step' => 2,
-    'settings' => [
-        'dues_billing_mode' => 'per_sqm',
-        'pesos_per_sqm' => '7.50',
-    ],
-], $uid, $role, true);
-assert_eq('success', $r['status'], '8.1 Wizard Step 2 save succeeds');
-
-// Verify MONTHLY_DUES was created in catalog
-$cat_row = $pdo->query(SQL_DUES_PRICING)->fetch(PDO::FETCH_ASSOC);
-assert_true($cat_row !== false, '8.1 MONTHLY_DUES created in catalog');
-assert_eq('per_sqm', $cat_row['pricing_type'], '8.1 Pricing type is per_sqm');
-assertDecimalEq('7.50', $cat_row['unit_amount'], '8.1 Amount is 7.50');
-
-// 8.2 HAPPY: Wizard Step 2 with flat_rate
-$r = handle_save_setup_wizard($pdo, [
-    'step' => 2,
-    'settings' => [
-        'dues_billing_mode' => 'flat_rate',
-        'flat_rate_amount' => '2000.00',
-    ],
-], $uid, $role, true);
-assert_eq('success', $r['status'], '8.2 Wizard Step 2 flat_rate save');
-$cat_row = $pdo->query(SQL_DUES_PRICING)->fetch(PDO::FETCH_ASSOC);
-assert_eq('fixed', $cat_row['pricing_type'], '8.2 Pricing type changed to fixed');
-assertDecimalEq('2000.00', $cat_row['unit_amount'], '8.2 Amount is 2000.00');
-
-// 8.3 HAPPY: Non-step-2 save does NOT touch catalog
-clearPs($pdo);
-$r = handle_save_setup_wizard($pdo, [
-    'step' => 1,
-    'settings' => [
-        'company_name' => 'Test HOA',
-    ],
-], $uid, $role, true);
-assert_eq('success', $r['status'], '8.3 Step 1 save succeeds');
-$count = (int)$pdo->query("SELECT COUNT(*) FROM products_services WHERE code = 'MONTHLY_DUES'")->fetchColumn();
-assert_eq(0, $count, '8.3 Step 1 does not create MONTHLY_DUES');
-
-// 8.4 HAPPY: Complete wizard seeds all mandatory products
-clearPs($pdo);
-// Set up minimum required settings
-setSettingVal($pdo, 'company_name', 'Test HOA');
-setSettingVal($pdo, 'hoa_contact_email', 'test@hoa.com');
-setSettingVal($pdo, 'dues_billing_mode', 'per_sqm');
-setSettingVal($pdo, 'pesos_per_sqm', AMT_10_00);
-setSettingVal($pdo, 'hoa_billing_start_month', '1');
-setSettingVal($pdo, 'hoa_billing_start_year', '2026');
-setSettingVal($pdo, 'delinquency_unpaid_months_threshold', '4');
-setSettingVal($pdo, 'setup_wizard_completed', '0');
-
-$r = handle_complete_setup_wizard($pdo, [], $uid, $role, true);
-assert_eq('success', $r['status'], '8.4 Complete wizard succeeds');
-
-// Verify all mandatory products created
-foreach (['MONTHLY_DUES', 'MEMBERSHIP_FEE', 'BOND_INTERIOR', 'BOND_EXTERIOR'] as $code) {
-    $exists = (int)$pdo->query("SELECT COUNT(*) FROM products_services WHERE code = '{$code}'")->fetchColumn();
-    assert_eq(1, $exists, "8.4 {$code} created by wizard complete");
-}
-
-// 8.5 Verify MONTHLY_DUES has correct pricing from settings
-$cat_row = $pdo->query(SQL_DUES_PRICING)->fetch(PDO::FETCH_ASSOC);
-assert_eq('per_sqm', $cat_row['pricing_type'], '8.5 Dues pricing_type from settings');
-assertDecimalEq(AMT_10_00, $cat_row['unit_amount'], '8.5 Dues amount from settings');
-
-// 8.6 SAD: Complete wizard with no billing rate â†’ error
-clearPs($pdo);
-setSettingVal($pdo, 'pesos_per_sqm', '0');
-setSettingVal($pdo, 'flat_rate_amount', '0');
-setSettingVal($pdo, 'setup_wizard_completed', '0');
-
-$r = handle_complete_setup_wizard($pdo, [], $uid, $role, true);
-assert_eq('error', $r['status'], '8.6 Complete wizard with zero rate fails');
-assert_contains('billing rate', $r['message'], '8.6 Error mentions billing rate');
-
-// 8.7 HAPPY: Complete wizard does NOT overwrite existing bond amounts
-clearPs($pdo);
-seedPs($pdo, 'BOND_INTERIOR', [
-    'category' => 'bond', 'pricing_type' => 'fixed', 'unit_amount' => '50000.00',
-    'is_recurring' => 0, 'recurrence_interval' => null,
-]);
-setSettingVal($pdo, 'pesos_per_sqm', AMT_10_00);
-setSettingVal($pdo, 'setup_wizard_completed', '0');
-
-$r = handle_complete_setup_wizard($pdo, [], $uid, $role, true);
-assert_eq('success', $r['status'], '8.7 Complete with existing bond');
-$bond_amt = $pdo->query("SELECT unit_amount FROM products_services WHERE code = 'BOND_INTERIOR'")->fetchColumn();
-assertDecimalEq('50000.00', $bond_amt, '8.7 Existing bond amount preserved (ON DUPLICATE KEY UPDATE id=id)');
+// GROUP 8 (Wizard → Catalog Sync) removed 2026-07-23: the in-app tenant
+// wizard (app/php/modules/setup_wizard.php, handle_save_setup_wizard() /
+// handle_complete_setup_wizard()) was deleted — onboarding is SaaS-level
+// only now (php/modules/saas_wizard.php). MONTHLY_DUES/MEMBERSHIP_FEE/bond
+// catalog seeding is covered by handle_saas_launch_hoa() there instead.
 
 
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•

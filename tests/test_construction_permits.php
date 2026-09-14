@@ -33,7 +33,7 @@ assert_eq(
 
 // Ensure it does NOT resolve to the codebase directory (the old bug).
 assert_false(
-    str_contains(cp_uploads_root(), 'hoaph-demo'),
+    str_contains(cp_uploads_root(), '/var/www/hoaph-app') || str_contains(cp_uploads_root(), '/var/www/hoaph-demo'),
     'cp_uploads_root() must NOT point to the shared codebase directory'
 );
 

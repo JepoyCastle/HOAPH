@@ -66,8 +66,8 @@ $pdo->exec("INSERT INTO users (id, username, password_hash, role, is_active, sta
     VALUES (901, 'qw_super',  'x', 'superadmin', 1, 'active'),
            (902, 'qw_staff', 'x', 'staff',      1, 'active')");
 
-$pdo->exec("INSERT INTO properties (id, block, lot, owner_id, buyers_acceptance_date)
-    VALUES (901, 91, 1, 902, '2025-01-01')");
+$pdo->exec("INSERT INTO properties (id, block, lot, owner_id)
+    VALUES (901, 91, 1, 902)");
 
 $pdo->exec("INSERT INTO homeowner_accounts (id, property_id, username, password_hash, status, account_type, email)
     VALUES (910, 901, 'jdoe', 'x', 'active', 'owner', 'jdoe@example.com')");
@@ -107,7 +107,8 @@ $r = handle_start_homeowner_impersonation($pdo, [
 assert_eq('success', $r['status'], 'superadmin can start session');
 assert_true(!empty($r['data']['token']), 'token returned');
 assert_eq(64, strlen($r['data']['token']), 'token is 64 hex chars');
-assert_contains('?imp=', $r['data']['portal_url'], 'portal url includes ?imp=');
+assert_eq('/portal/', $r['data']['portal_url'], 'portal url has no query-string token');
+assert_false(str_contains((string)$r['data']['portal_url'], 'imp='), 'portal url does not leak token');
 
 $session_id = (int)$r['data']['session_id'];
 $token      = $r['data']['token'];

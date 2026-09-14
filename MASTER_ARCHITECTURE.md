@@ -105,9 +105,8 @@ La Belle HOA is a multi-tenant SaaS platform for Philippine Homeowners Associati
 | Domain | VPS Path | Purpose |
 |--------|----------|---------|
 | `hoaph.site` | `/var/www/hoaph/` | Marketing + SaaS platform |
-| `{slug}.hoaph.site` | `/var/www/hoaph/` | Wildcard tenant routing |
-| `demo.hoaph.site` | `/var/www/hoaph-demo/` | Demo instance (Greenfield Heights) |
-| `nllbhoainc.site` | `/var/www/html/` | Production (La Belle HOA) |
+| `{slug}.hoaph.site` | `/var/www/hoaph-app/` | Tenant officer/portal/guard app |
+| `nllbhoainc.site` | `/var/www/html/` | Production (La Belle HOA — separate fork) |
 
 ### 2.3 File System Layout
 
@@ -148,7 +147,6 @@ La Belle HOA is a multi-tenant SaaS platform for Philippine Homeowners Associati
 │   │   └── modules/
 │   │       ├── neighborhood_map.js
 │   │       ├── construction_permits.js
-│   │       ├── setup_wizard.js
 │   │       ├── dhsud_reports.js
 │   │       ├── gate_passes.js
 │   │       ├── facility_calendar.js
@@ -187,8 +185,8 @@ ssh -i ~/.ssh/vps_key root@159.198.41.23
 # Deploy file to SaaS platform
 scp -i ~/.ssh/vps_key <local-file> root@159.198.41.23:/var/www/hoaph/<path>
 
-# Deploy to demo
-scp -i ~/.ssh/vps_key <local-file> root@159.198.41.23:/var/www/hoaph-demo/<path>
+# Deploy tenant app
+scp -i ~/.ssh/vps_key <local-file> root@159.198.41.23:/var/www/hoaph-app/<path>
 
 # Run remote script
 scp -i ~/.ssh/vps_key script.sh root@159.198.41.23:/tmp/script.sh
@@ -590,7 +588,6 @@ HTTP Request → {slug}.hoaph.site/app/php/api.php?action=X
 | `letter_templates.php` | 9 | Letter templates, email sending |
 | `backup.php` | 4 | Database backup, CSV export |
 | `generic_data.php` | 12 | Generic data fetching, search, health report |
-| `setup_wizard.php` | 5 | In-tenant setup wizard |
 | `lookup.php` | 7 | Lookup value management |
 
 **Total API Actions: ~280+**
@@ -2429,7 +2426,7 @@ Dark mode overrides semantic tokens only:
 
 **Lookups** (7): `get_lookup_values`, `get_all_lookup_values`, `save_lookup_value`, `delete_lookup_value`, `reorder_lookup_values`, `get_reference_data_summary`, `seed_lookup_category`
 
-**Setup Wizard** (5): `get_setup_wizard`, `save_setup_wizard`, `complete_setup_wizard`, `skip_setup_wizard`, `test_wizard_smtp`
+**Onboarding is SaaS-level only** — the in-tenant setup wizard (`setup_wizard.php`/`setup_wizard_ext.php`, `app/js/modules/setup_wizard.js`) was removed 2026-07-23. Provisioning now happens exclusively via `php/modules/saas_wizard.php` on hoaph.site before a tenant ever logs into their subdomain (`launch_hoa`, `save_wizard`, `test_wizard_smtp`, plus the officers/team/properties steps — see that file). `app/php/tenant_resolver.php` gates subdomain access on `saas_tenants.wizard_completed`.
 
 ---
 

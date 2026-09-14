@@ -7,7 +7,7 @@ declare(strict_types=1);
  * Covers dhsud_reports.php handlers:
  *   generate, list, detail, review, submit, download, coa_mapping, update_coa_mapping
  *
- * Run: cd /var/www/hoaph-demo && php tests/test_dhsud_reports.php
+ * Run: cd /var/www/hoaph-app && php tests/test_dhsud_reports.php
  */
 
 require_once __DIR__ . '/test_bootstrap.php';

@@ -30,6 +30,7 @@ if (empty($cols)) {
 }
 echo "  Done.\n\n";
 
+require_once __DIR__ . '/../app/php/modules/helpers.php';
 require_once __DIR__ . '/../app/php/modules/announcements.php';
 
 $ADMIN = 1;

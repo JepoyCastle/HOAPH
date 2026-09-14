@@ -8,7 +8,7 @@ declare(strict_types=1);
  *   get_facilities, manage_facility, block_facility_dates,
  *   check_booking_availability, get_calendar_events
  *
- * Run: cd /var/www/hoaph-demo && php tests/test_facility_calendar.php
+ * Run: cd /var/www/hoaph-app && php tests/test_facility_calendar.php
  */
 
 require_once __DIR__ . '/test_bootstrap.php';

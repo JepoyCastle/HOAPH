@@ -5,7 +5,7 @@ declare(strict_types=1);
  * Test suite: Users, Settings, Dashboard, Reports, Guard Accounts,
  *             Communications, Tenants, Tenant Management, Products, Discounts.
  *
- * Run: cd /var/www/hoaph-demo && php tests/test_admin.php
+ * Run: cd /var/www/hoaph-app && php tests/test_admin.php
  */
 
 require_once __DIR__ . '/test_bootstrap.php';

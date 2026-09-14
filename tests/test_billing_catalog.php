@@ -8,7 +8,7 @@ declare(strict_types=1);
  * (negative numbers, malicious inputs, zero lot areas, boundary dates).
  *
  * Run: cd c:\xampp\htdocs\hoaph && php tests\test_billing_catalog.php
- * Prod: cd /var/www/hoaph-demo && php tests/test_billing_catalog.php
+ * Prod: cd /var/www/hoaph-app && php tests/test_billing_catalog.php
  */
 
 require_once __DIR__ . '/test_bootstrap.php';

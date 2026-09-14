@@ -38,14 +38,12 @@ echo '== ENABLED SITES =='
 ls -la /etc/apache2/sites-enabled
 echo '== HOAPH =='
 sed -n '1,220p' /etc/apache2/sites-enabled/hoaph.conf 2>/dev/null
-echo '== HOAPH DEMO =='
-sed -n '1,220p' /etc/apache2/sites-enabled/hoaph-demo.conf 2>/dev/null
-echo '== HOAPH DEMO HTTPS =='
-sed -n '1,220p' /etc/apache2/sites-enabled/hoaph-demo-le-ssl.conf 2>/dev/null
 echo '== WILDCARD HTTP =='
 sed -n '1,220p' /etc/apache2/sites-enabled/hoaph-wildcard.conf 2>/dev/null
 echo '== WILDCARD HTTPS =='
 sed -n '1,260p' /etc/apache2/sites-enabled/hoaph-wildcard-ssl.conf 2>/dev/null
+echo '== DEMO SITES (should be absent) =='
+ls /etc/apache2/sites-enabled/*demo* 2>/dev/null || echo 'none'
 echo '== DEPLOYED ROOTS =='
 find /var/www -maxdepth 2 -mindepth 1 -type d \( -name hoaph -o -name hoaph-app -o -name html -o -name tenants -o -name hoaph-data \) | sort
 echo '== LEGACY TENANT DIRS =='

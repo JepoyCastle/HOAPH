@@ -8,7 +8,7 @@ declare(strict_types=1);
  *   board, stats, assign, update_status, add_activity,
  *   rate, timeline, escalate, sla_report
  *
- * Run: cd /var/www/hoaph-demo && php tests/test_maintenance_dashboard.php
+ * Run: cd /var/www/hoaph-app && php tests/test_maintenance_dashboard.php
  */
 
 require_once __DIR__ . '/test_bootstrap.php';

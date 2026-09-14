@@ -16,8 +16,8 @@ const fs = require('fs');
 const path = require('path');
 
 // ── Config ────────────────────────────────────────────────────────────────────
-const BASE_URL  = 'http://demo.hoaph.site/';
-const USERNAME  = 'demo_admin';
+const BASE_URL  = process.env.HOAPH_CRAWL_URL || 'http://localhost/hoaph/app/';
+const USERNAME  = process.env.HOAPH_CRAWL_USER || 'admin';
 const PASSWORD  = 'Demo1234';
 const OUT_FILE  = path.join(__dirname, 'ui_console_errors.txt');
 const PAUSE_MS  = 1200;   // ms to wait after navigation / after each click
@@ -79,7 +79,6 @@ const ROUTES = [
     'bank_reconciliation',
     'dashboard_designer',
     'workflow_builder',
-    'property_transfer',
     'inventory',
     'rentals',
     'audit_center',
@@ -174,7 +173,7 @@ async function main() {
 
     page.on('requestfailed', req => {
         // Only flag failed requests for same-origin API/PHP calls
-        if (req.url().includes('demo.hoaph.site') || req.url().includes('localhost') || req.url().includes('127.0.0.1')) {
+        if (req.url().includes('localhost') || req.url().includes('127.0.0.1') || req.url().includes('.hoaph.site')) {
             const errText = req.failure()?.errorText || '';
             // Ignore SSE long-poll cancellation — EventSource is intentionally
             // closed when navigating between routes; the resulting ERR_ABORTED
