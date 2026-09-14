@@ -177,7 +177,7 @@
         <div class="text-center mb-5">
             <div class="section-label">API Reference</div>
             <h2 class="section-title">Available Endpoints</h2>
-            <p class="section-subtitle mx-auto">In early access, endpoints will be authenticated via an API key passed in the <code>X-API-Key</code> header. Base URL: <code>https://hoaph.site/app/php/api.php</code></p>
+            <p class="section-subtitle mx-auto">A public API is in early access for onboarded partners and is not served from this marketing host. Contact us for tenant-scoped credentials. Preview actions below describe the officer API shape, not a live URL on hoaph.site.</p>
         </div>
         <div style="overflow-x:auto;border-radius:14px;border:1px solid var(--border);">
             <table class="endpoint-table">
@@ -258,8 +258,8 @@
                 <div class="code-block">
 <pre><span class="cm">// Fetch billing records via HOA PH API</span>
 <span class="kw">const</span> response = <span class="kw">await</span> fetch(
-  <span class="str">'https://hoaph.site/app/php/api.php'</span> +
-  <span class="str">'?action=get_billing_records&amp;tenant=my-hoa'</span>,
+  <span class="str">'https://{tenant}.hoaph.site/app/php/api.php'</span> +
+  <span class="str">'?action=get_payments'</span>,
   {
     headers: {
       <span class="key">'X-API-Key'</span>: <span class="str">'your_api_key_here'</span>,
@@ -347,12 +347,6 @@
                     </span>
                 </a>
                 <p class="footer-tagline">The operating system for modern Philippine HOAs to bill faster, communicate clearly, and run every department from one platform.</p>
-                <nav class="footer-socials" aria-label="Social media links">
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on Facebook"><i class="bi bi-facebook"></i></a>
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on LinkedIn"><i class="bi bi-linkedin"></i></a>
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on X"><i class="bi bi-twitter-x"></i></a>
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on YouTube"><i class="bi bi-youtube"></i></a>
-                </nav>
             </section>
             <section class="footer-panel" aria-labelledby="footer-company-title">
                 <h2 class="footer-heading" id="footer-company-title">Company</h2>
@@ -373,13 +367,13 @@
             <section class="footer-panel" aria-labelledby="footer-support-title">
                 <h2 class="footer-heading" id="footer-support-title">Support &amp; Contact</h2>
                 <ul class="footer-links">
-                    <li><a href="/#faq-accordion">Help Center / FAQ</a></li>
+                    <li><a href="/index.html#faq-accordion">Help Center / FAQ</a></li>
                     <li><a href="/contact.html">Contact Us</a></li>
                     <li><a href="/status.html">System Status</a></li>
                 </ul>
                 <div class="footer-meta">
                     <a href="mailto:hoamsph@gmail.com">hoamsph@gmail.com</a>
-                    <span class="footer-status"><span class="footer-status-dot" aria-hidden="true"></span>All systems operational</span>
+                    <a href="/status.html" class="footer-status"><span class="footer-status-dot" aria-hidden="true"></span>See system status</a>
                 </div>
             </section>
         </div>

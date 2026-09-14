@@ -48,7 +48,6 @@ require_once __DIR__ . '/modules/saas_auth.php';
 require_once __DIR__ . '/modules/saas_dashboard.php';
 require_once __DIR__ . '/modules/saas_billing.php';
 require_once __DIR__ . '/modules/saas_account.php';
-require_once __DIR__ . '/modules/saas_invoice_pdf.php';
 require_once __DIR__ . '/modules/saas_wizard.php';
 
 // ── Request parsing ──────────────────────────────────────────────────────────
@@ -104,7 +103,7 @@ $post_only_actions = ['delete_account', 'toggle_portal', 'cancel_subscription',
                       'change_plan', 'change_billing_cycle', 'create_checkout',
                       'validate_card', 'request_refund', 'cancel_pending_checkout',
                       'remove_payment_method', 'set_default_payment_method',
-                      'save_wizard', 'complete_wizard', 'skip_wizard',
+                      'save_wizard', 'test_wizard_smtp',
                       'save_wizard_officer', 'delete_wizard_officer',
                       'save_wizard_team', 'delete_wizard_team',
                       'save_wizard_properties', 'launch_hoa',
@@ -114,6 +113,10 @@ if (in_array($action, $post_only_actions, true) && $method !== 'POST') {
     http_response_code(405);
     echo json_encode(['status' => 'error', 'message' => 'Method not allowed.']);
     exit;
+}
+
+if ($method === 'GET' && $user_id > 0 && session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
 }
 
 // ── Route ────────────────────────────────────────────────────────────────────
@@ -250,12 +253,8 @@ try {
             $response = handle_saas_save_wizard($pdo, $tenant_id, $input);
             break;
 
-        case 'complete_wizard':
-            $response = handle_saas_complete_wizard($pdo, $tenant_id, $input);
-            break;
-
-        case 'skip_wizard':
-            $response = handle_saas_skip_wizard($pdo, $tenant_id, $input);
+        case 'test_wizard_smtp':
+            $response = handle_saas_test_wizard_smtp($pdo, $tenant_id, $input);
             break;
 
         // ── Setup Wizard — Officers (Step 7) ──────────────────────────────
@@ -327,10 +326,12 @@ try {
 
         // ── Billing downloads (stream + exit on success; JSON error otherwise) ──
         case 'download_invoice':
+            require_once __DIR__ . '/modules/saas_invoice_pdf.php';
             $response = handle_saas_download_invoice($pdo, $tenant_id, $input);
             break;
 
         case 'export_payments':
+            require_once __DIR__ . '/modules/saas_invoice_pdf.php';
             $response = handle_saas_export_payments($pdo, $tenant_id);
             break;
 

@@ -7,15 +7,35 @@ declare(strict_types=1);
  *           handle_saas_resend_verification, handle_saas_logout
  */
 
-// ── PHPMailer bootstrap ───────────────────────────────────────────────────────
-if (!class_exists('PHPMailer\PHPMailer\PHPMailer')) {
-    $pm = '/var/www/hoaph-app/PHPMailer/';
-    require_once $pm . 'Exception.php';
-    require_once $pm . 'PHPMailer.php';
-    require_once $pm . 'SMTP.php';
+/**
+ * Load PHPMailer from the local tree first, then known VPS paths.
+ */
+function saas_ensure_phpmailer(): bool
+{
+    if (class_exists(\PHPMailer\PHPMailer\PHPMailer::class, false)) {
+        return true;
+    }
+    $candidates = [
+        dirname(__DIR__, 2) . '/app/PHPMailer/',
+        dirname(__DIR__, 2) . '/PHPMailer/',
+        '/var/www/hoaph-app/PHPMailer/',
+        '/var/www/hoaph/PHPMailer/',
+    ];
+    foreach ($candidates as $pm) {
+        if (is_file($pm . 'PHPMailer.php')) {
+            require_once $pm . 'Exception.php';
+            require_once $pm . 'PHPMailer.php';
+            require_once $pm . 'SMTP.php';
+            return class_exists(\PHPMailer\PHPMailer\PHPMailer::class, false);
+        }
+    }
+    return false;
 }
+
 use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\Exception as PHPMailerException;
+
+require_once dirname(__DIR__) . '/reserved_slugs.php';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Internal helpers
@@ -44,13 +64,18 @@ function generate_slug(string $name): string
  */
 function ensure_unique_slug(PDO $pdo, string $base): string
 {
+    if ($base === '' || hoaph_is_reserved_tenant_slug($base)) {
+        $base = ($base === '' ? 'hoa' : $base . '-hoa');
+    }
     $slug = $base;
     $i    = 2;
     while (true) {
-        $stmt = $pdo->prepare('SELECT id FROM saas_tenants WHERE slug = ? LIMIT 1');
-        $stmt->execute([$slug]);
-        if (!$stmt->fetch()) {
-            break;
+        if (!hoaph_is_reserved_tenant_slug($slug)) {
+            $stmt = $pdo->prepare('SELECT id FROM saas_tenants WHERE slug = ? LIMIT 1');
+            $stmt->execute([$slug]);
+            if (!$stmt->fetch()) {
+                break;
+            }
         }
         $slug = $base . '-' . $i++;
     }
@@ -93,6 +118,10 @@ function send_verification_email(string $to_email, string $to_name, string $toke
     </div>
     HTML;
 
+    if (!saas_ensure_phpmailer()) {
+        error_log('saas_auth: PHPMailer not available');
+        return false;
+    }
     $mail = new PHPMailer(true);
     try {
         $mail->isSMTP();
@@ -160,6 +189,10 @@ function send_email_change_confirmation(string $to_email, string $to_name, strin
     </div>
     HTML;
 
+    if (!saas_ensure_phpmailer()) {
+        error_log('saas_auth: PHPMailer not available');
+        return false;
+    }
     $mail = new PHPMailer(true);
     try {
         $mail->isSMTP();
@@ -1162,6 +1195,10 @@ function send_password_reset_email(string $to_email, string $to_name, string $to
     </div>
     HTML;
 
+    if (!saas_ensure_phpmailer()) {
+        error_log('saas_auth: PHPMailer not available');
+        return false;
+    }
     $mail = new PHPMailer(true);
     try {
         $mail->isSMTP();

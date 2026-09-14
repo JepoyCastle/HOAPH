@@ -55,7 +55,10 @@
         .status-pill.degraded { background: var(--yellow-bg); color: var(--yellow); }
         .status-pill.outage { background: var(--red-bg); color: var(--red); }
         .status-pill .pill-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
-        .status-pill.operational .pill-dot { animation: pulse-green 2s infinite; }
+        .status-pill.unmonitored { background: #f1f5f9; color: #64748b; }
+        .status-pill.unmonitored .pill-dot { animation: none; opacity: 0.5; }
+        .status-banner .overall-badge.degraded { background: rgba(217,119,6,0.25); }
+        .status-banner .overall-badge.degraded .dot { background: #fbbf24; box-shadow: 0 0 0 3px rgba(251,191,36,0.3); }
         @keyframes pulse-green { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 
         /* Uptime bar */
@@ -103,8 +106,8 @@
 <div class="status-banner">
     <div class="container">
         <h1>System Status</h1>
-        <div class="overall-badge">
-            <span class="dot"></span> All Systems Operational
+        <div class="overall-badge" id="overall-badge">
+            <span class="dot"></span> <span id="overall-label">Checking…</span>
         </div>
         <p class="updated">Last checked: <span id="last-updated">Loading…</span></p>
     </div>
@@ -118,82 +121,34 @@
         <div class="service-group">
             <div class="service-group-title">Core Platform</div>
             <div class="service-row">
-                <div class="service-name"><i class="bi bi-globe"></i> Web Application</div>
-                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+                <div class="service-name"><i class="bi bi-globe"></i> Marketing site</div>
+                <span class="status-pill unmonitored" id="pill-marketing"><span class="pill-dot"></span>Checking…</span>
             </div>
             <div class="service-row">
-                <div class="service-name"><i class="bi bi-server"></i> API Gateway</div>
-                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+                <div class="service-name"><i class="bi bi-house-door"></i> Tenant app (sample host)</div>
+                <span class="status-pill unmonitored" id="pill-tenant"><span class="pill-dot"></span>Checking…</span>
             </div>
             <div class="service-row">
-                <div class="service-name"><i class="bi bi-database"></i> Database</div>
-                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
-            </div>
-            <div class="service-row">
-                <div class="service-name"><i class="bi bi-hdd-network"></i> File Storage</div>
-                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+                <div class="service-name"><i class="bi bi-server"></i> API, database, email, payments</div>
+                <span class="status-pill unmonitored"><span class="pill-dot"></span>Not independently monitored</span>
             </div>
         </div>
 
         <!-- Billing -->
         <div class="service-group">
-            <div class="service-group-title">Billing &amp; Payments</div>
+            <div class="service-group-title">Not independently monitored</div>
+            <p style="color:var(--text-muted);font-size:0.88rem;margin-bottom:0.75rem;">These components do not have a public probe on this page. A green pill here would be a guess, so they are listed as unmonitored.</p>
             <div class="service-row">
                 <div class="service-name"><i class="bi bi-calculator"></i> Billing Engine</div>
-                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+                <span class="status-pill unmonitored"><span class="pill-dot"></span>Unmonitored</span>
             </div>
             <div class="service-row">
                 <div class="service-name"><i class="bi bi-credit-card"></i> Payment Processing</div>
-                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
+                <span class="status-pill unmonitored"><span class="pill-dot"></span>Unmonitored</span>
             </div>
-            <div class="service-row">
-                <div class="service-name"><i class="bi bi-file-earmark-pdf"></i> SOA &amp; Report Export</div>
-                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
-            </div>
-        </div>
-
-        <!-- Portals -->
-        <div class="service-group">
-            <div class="service-group-title">Portals &amp; Features</div>
-            <div class="service-row">
-                <div class="service-name"><i class="bi bi-house-door"></i> Homeowner Portal</div>
-                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
-            </div>
-            <div class="service-row">
-                <div class="service-name"><i class="bi bi-shield-check"></i> Admin &amp; Board Portal</div>
-                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
-            </div>
-            <div class="service-row">
-                <div class="service-name"><i class="bi bi-qr-code"></i> QR Gate Pass System</div>
-                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
-            </div>
-            <div class="service-row">
-                <div class="service-name"><i class="bi bi-megaphone"></i> Announcement System</div>
-                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
-            </div>
-        </div>
-
-        <!-- Notifications -->
-        <div class="service-group">
-            <div class="service-group-title">Notifications &amp; Integrations</div>
             <div class="service-row">
                 <div class="service-name"><i class="bi bi-envelope"></i> Email Notifications</div>
-                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
-            </div>
-            <div class="service-row">
-                <div class="service-name"><i class="bi bi-bell"></i> Push Notifications</div>
-                <span class="status-pill operational"><span class="pill-dot"></span>Operational</span>
-            </div>
-        </div>
-
-        <!-- 30-day uptime -->
-        <div class="mt-4">
-            <div class="section-label">30-Day Uptime</div>
-            <div class="uptime-bar" id="uptime-bar" aria-label="30-day uptime history"></div>
-            <div class="uptime-label">
-                <span>30 days ago</span>
-                <span style="color:var(--green);font-weight:700;">99.9% uptime target</span>
-                <span>Today</span>
+                <span class="status-pill unmonitored"><span class="pill-dot"></span>Unmonitored</span>
             </div>
         </div>
 
@@ -205,7 +160,7 @@
     <div class="container" style="max-width:800px;">
         <div class="section-label">History</div>
         <h2 class="section-title">Incident History</h2>
-        <p style="color:var(--text-muted);margin-bottom:2rem;">Recent past incidents. All resolved.</p>
+        <p style="color:var(--text-muted);margin-bottom:2rem;">Recorded incidents. This list is maintained by hand; it is not generated from monitoring.</p>
 
         <div class="incident-item">
             <div class="incident-date">April 3, 2026 · 02:14 – 03:41 PHT</div>
@@ -221,8 +176,8 @@
             <span class="incident-resolved"><i class="bi bi-check-circle me-1"></i>Resolved</span>
         </div>
 
-        <div class="d-flex align-items-center gap-2 mt-3" style="color:var(--green);font-weight:600;font-size:0.88rem;">
-            <i class="bi bi-check-circle-fill"></i> No incidents in the past 14 days.
+        <div class="d-flex align-items-center gap-2 mt-3" style="color:var(--text-muted);font-weight:600;font-size:0.88rem;">
+            <i class="bi bi-info-circle"></i> Last recorded incident: April 3, 2026.
         </div>
     </div>
 </section>
@@ -250,12 +205,6 @@
                     </span>
                 </a>
                 <p class="footer-tagline">The operating system for modern Philippine HOAs to bill faster, communicate clearly, and run every department from one platform.</p>
-                <nav class="footer-socials" aria-label="Social media links">
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on Facebook"><i class="bi bi-facebook"></i></a>
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on LinkedIn"><i class="bi bi-linkedin"></i></a>
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on X"><i class="bi bi-twitter-x"></i></a>
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on YouTube"><i class="bi bi-youtube"></i></a>
-                </nav>
             </section>
             <section class="footer-panel" aria-labelledby="footer-company-title">
                 <h2 class="footer-heading" id="footer-company-title">Company</h2>
@@ -276,13 +225,13 @@
             <section class="footer-panel" aria-labelledby="footer-support-title">
                 <h2 class="footer-heading" id="footer-support-title">Support &amp; Contact</h2>
                 <ul class="footer-links">
-                    <li><a href="/#faq-accordion">Help Center / FAQ</a></li>
+                    <li><a href="/index.html#faq-accordion">Help Center / FAQ</a></li>
                     <li><a href="/contact.html">Contact Us</a></li>
                     <li><a href="/status.html">System Status</a></li>
                 </ul>
                 <div class="footer-meta">
                     <a href="mailto:hoamsph@gmail.com">hoamsph@gmail.com</a>
-                    <span class="footer-status"><span class="footer-status-dot" aria-hidden="true"></span>All systems operational</span>
+                    <a href="/status.html" class="footer-status"><span class="footer-status-dot" aria-hidden="true"></span>See system status</a>
                 </div>
             </section>
         </div>
@@ -302,25 +251,43 @@
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>
 (function() {
-    /* Timestamp */
-    const now = new Date();
-    document.getElementById('last-updated').textContent =
-        now.toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }) + ' PHT';
+    function setPill(id, ok, http) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.className = 'status-pill ' + (ok ? 'operational' : 'outage');
+        el.innerHTML = '<span class="pill-dot"></span>' + (ok ? 'Reachable' : ('Unreachable' + (http ? ' (' + http + ')' : '')));
+    }
 
-    /* 30-day uptime bar — all green except 2 partial days matching incident history */
-    const bar = document.getElementById('uptime-bar');
-    const states = Array(30).fill('ok');
-    states[26] = 'partial'; // ~April 3 incident
-    states[11] = 'partial'; // ~March 18 maintenance
-    states.forEach((s, i) => {
-        const d = document.createElement('div');
-        d.className = 'uptime-day' + (s === 'partial' ? ' partial' : s === 'down' ? ' down' : '');
-        const date = new Date(now);
-        date.setDate(date.getDate() - (29 - i));
-        d.title = date.toLocaleDateString('en-PH', { month: 'short', day: 'numeric' }) +
-            (s === 'ok' ? ' — Operational' : ' — Partial degradation');
-        bar.appendChild(d);
-    });
+    fetch('/php/status_probe.php', { credentials: 'same-origin' })
+        .then(r => r.json())
+        .then(data => {
+            const when = data.checked_at
+                ? new Date(data.checked_at).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' })
+                : new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' });
+            document.getElementById('last-updated').textContent =
+                (data.note || 'Live HTTP probes') + ' · ' + when + ' PHT';
+
+            const marketing = data.checks && data.checks.marketing;
+            const tenant = data.checks && data.checks.tenant;
+            setPill('pill-marketing', !!(marketing && marketing.ok), marketing && marketing.http);
+            setPill('pill-tenant', !!(tenant && tenant.ok), tenant && tenant.http);
+
+            const badge = document.getElementById('overall-badge');
+            const label = document.getElementById('overall-label');
+            if (data.overall === 'operational') {
+                badge.classList.remove('degraded');
+                label.textContent = 'Probed hosts reachable';
+            } else {
+                badge.classList.add('degraded');
+                label.textContent = 'One or more probed hosts failed';
+            }
+        })
+        .catch(() => {
+            document.getElementById('last-updated').textContent =
+                'Probe request failed from this browser. This page does not invent an uptime percentage.';
+            document.getElementById('overall-label').textContent = 'Status unknown';
+            document.getElementById('overall-badge').classList.add('degraded');
+        });
 })();
 </script>
 </body>

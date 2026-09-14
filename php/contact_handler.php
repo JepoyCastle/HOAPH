@@ -73,6 +73,29 @@ if (!in_array($subject, $allowedSubjects, true)) {
     json_response(false, 'Invalid subject selection.');
 }
 
+// Honeypot — bots fill hidden fields; humans never see this input.
+$honeypot = trim((string)($_POST['company_website'] ?? ''));
+if ($honeypot !== '') {
+    json_response(true, 'Your message has been sent. We\'ll get back to you soon!');
+}
+
+$ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+$rateFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'hoaph_contact_' . hash('sha256', (string)$ip) . '.json';
+$now = time();
+$hits = ['start' => $now, 'n' => 0];
+if (is_file($rateFile)) {
+    $raw = @file_get_contents($rateFile);
+    $decoded = is_string($raw) ? json_decode($raw, true) : null;
+    if (is_array($decoded) && isset($decoded['start'], $decoded['n']) && ($now - (int)$decoded['start']) < 3600) {
+        $hits = ['start' => (int)$decoded['start'], 'n' => (int)$decoded['n']];
+    }
+}
+if ($hits['n'] >= 8) {
+    json_response(false, 'Too many messages from this network. Please email hoamsph@gmail.com directly.');
+}
+$hits['n']++;
+@file_put_contents($rateFile, json_encode($hits), LOCK_EX);
+
 // --- Send via PHPMailer -------------------------------------------------------
 
 $autoload = dirname(__DIR__) . '/vendor/autoload.php';

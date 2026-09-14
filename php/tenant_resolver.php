@@ -17,6 +17,8 @@ declare(strict_types=1);
  * multiple requires/calls within the same request return the same result.
  */
 
+require_once __DIR__ . '/reserved_slugs.php';
+
 (function () {
     // Prevent double-resolution in the same request
     if (defined('TENANT_SLUG')) {
@@ -34,6 +36,10 @@ declare(strict_types=1);
         // Validate: slug must be lowercase alphanumeric + hyphens only
         if (!preg_match('/^[a-z0-9]([a-z0-9\-]{0,58}[a-z0-9])?$/', $slug)) {
             $slug = '';
+        }
+        if ($slug !== '' && hoaph_is_reserved_tenant_slug($slug)) {
+            header('Location: https://hoaph.site', true, 302);
+            exit;
         }
     }
 

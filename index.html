@@ -1197,8 +1197,8 @@
                     <div class="display-3 mb-3">🏢</div>
                     <h5>HOA Management System</h5>
                     <p class="small text-muted mb-1"><i class="bi bi-globe me-1"></i> yourhoa.hoaph.site</p>
-                    <p>The main system for HOA officers, cashiers, auditors, and admin staff — live and in production.</p>
-                    <span class="badge bg-success rounded-pill mb-3" style="font-size:0.7rem">✓ Live</span>
+                    <p>The main system for HOA officers, cashiers, auditors, and admin staff.</p>
+                    <span class="badge bg-secondary rounded-pill mb-3" style="font-size:0.7rem">Provisioned at launch</span>
                     <ul class="text-start">
                         <li>Dashboard with KPIs &amp; charts</li>
                         <li>Complete billing &amp; payment management</li>
@@ -1215,7 +1215,7 @@
                     <h5>Homeowner Portal</h5>
                     <p class="small text-muted mb-1"><i class="bi bi-globe me-1"></i> yourhoa.hoaph.site/portal</p>
                     <p>Self-service portal where homeowners view their account, balance, and communicate with the HOA.</p>
-                    <span class="badge bg-success rounded-pill mb-3" style="font-size:0.7rem">✓ Live</span>
+                    <span class="badge bg-secondary rounded-pill mb-3" style="font-size:0.7rem">Provisioned at launch</span>
                     <ul class="text-start">
                         <li>View property info &amp; payment history</li>
                         <li>Check outstanding balance &amp; SOA</li>
@@ -1232,7 +1232,7 @@
                     <h5>Guard Gate Portal</h5>
                     <p class="small text-muted mb-1"><i class="bi bi-globe me-1"></i> yourhoa.hoaph.site/guardportal</p>
                     <p>Gate security portal for instant vehicle lookup, visitor check-in, incident reporting, and shift handover.</p>
-                    <span class="badge bg-success rounded-pill mb-3" style="font-size:0.7rem">✓ Live</span>
+                    <span class="badge bg-secondary rounded-pill mb-3" style="font-size:0.7rem">Provisioned at launch</span>
                     <ul class="text-start">
                         <li>Instant sticker &amp; plate lookup with standing</li>
                         <li>Vehicle entry/exit logging</li>
@@ -1286,7 +1286,7 @@
                             <button class="accordion-button collapsed fw-bold rounded-3" type="button" data-bs-toggle="collapse" data-bs-target="#faq-4">Is our data secure?</button>
                         </h2>
                         <div id="faq-4" class="accordion-collapse collapse" data-bs-parent="#faq-accordion">
-                            <div class="accordion-body text-muted">Yes. All data is encrypted in transit (SSL/TLS) and at rest. We use role-based access control, OTP verification, full audit logging, automated daily backups, and per-tenant database isolation so your HOA's data is never mixed with others.</div>
+                            <div class="accordion-body text-muted">Data is encrypted in transit (HTTPS). Each HOA uses an isolated database. SMTP and payment-gateway secrets are encrypted at rest. Application records are protected by role-based access, OTP, audit logging, and daily backups — not by full-disk encryption of every row.</div>
                         </div>
                     </div>
                     <div class="accordion-item border-0 mb-2 rounded-3 shadow-sm">
@@ -1294,7 +1294,7 @@
                             <button class="accordion-button collapsed fw-bold rounded-3" type="button" data-bs-toggle="collapse" data-bs-target="#faq-5">Can homeowners pay online?</button>
                         </h2>
                         <div id="faq-5" class="accordion-collapse collapse" data-bs-parent="#faq-accordion">
-                            <div class="accordion-body text-muted">Online payment integration (GCash, Maya, and bank transfer) is on the active roadmap for all Community plan subscribers. Currently, homeowners can upload payment proofs through the Homeowner Portal after making a bank transfer or over-the-counter payment, and cashiers confirm via the admin panel. Full payment gateway integration will allow instant, automated confirmation without manual review.</div>
+                            <div class="accordion-body text-muted">Homeowners can already upload payment proofs after a bank transfer or over-the-counter payment. Instant GCash/Maya confirmation through a payment gateway is on the roadmap. HOA PH subscription billing (the Community plan) uses PayMongo at checkout — that is separate from homeowner dues collection.</div>
                         </div>
                     </div>
                     <div class="accordion-item border-0 mb-2 rounded-3 shadow-sm">
@@ -1332,12 +1332,6 @@
                     </span>
                 </a>
                 <p class="footer-tagline">The operating system for modern Philippine HOAs to bill faster, communicate clearly, and run every department from one platform.</p>
-                <nav class="footer-socials" aria-label="Social media links">
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on Facebook"><i class="bi bi-facebook"></i></a>
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on LinkedIn"><i class="bi bi-linkedin"></i></a>
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on X"><i class="bi bi-twitter-x"></i></a>
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on YouTube"><i class="bi bi-youtube"></i></a>
-                </nav>
             </section>
 
             <section class="footer-panel" aria-labelledby="footer-company-title">
@@ -1361,13 +1355,13 @@
             <section class="footer-panel" aria-labelledby="footer-support-title">
                 <h2 class="footer-heading" id="footer-support-title">Support &amp; Contact</h2>
                 <ul class="footer-links">
-                    <li><a href="/#faq-accordion">Help Center / FAQ</a></li>
+                    <li><a href="/index.html#faq-accordion">Help Center / FAQ</a></li>
                     <li><a href="/contact.html">Contact Us</a></li>
                     <li><a href="/status.html">System Status</a></li>
                 </ul>
                 <div class="footer-meta">
                     <a href="mailto:hoamsph@gmail.com">hoamsph@gmail.com</a>
-                    <span class="footer-status"><span class="footer-status-dot" aria-hidden="true"></span>All systems operational</span>
+                    <a href="/status.html" class="footer-status"><span class="footer-status-dot" aria-hidden="true"></span>See system status</a>
                 </div>
             </section>
         </div>
@@ -1387,6 +1381,6 @@
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="/js/saas_wizard.js?v=20260426e"></script>
-<script src="/js/saas_app.js?v=20260424b"></script>
+<script src="/js/saas_wizard.js?v=20260820a"></script>
+<script src="/js/saas_app.js?v=20260820a"></script>
 </html>

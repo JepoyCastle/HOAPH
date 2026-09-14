@@ -307,6 +307,10 @@
                         <label for="contactEmail" class="form-label">Email Address</label>
                         <input type="email" class="form-control" id="contactEmail" name="contactEmail" placeholder="you@example.com" required>
                     </div>
+                    <div class="col-12" aria-hidden="true" style="position:absolute;left:-9999px;height:0;overflow:hidden;">
+                        <label for="company_website">Company website</label>
+                        <input type="text" id="company_website" name="company_website" tabindex="-1" autocomplete="off">
+                    </div>
                     <div class="col-12">
                         <label for="contactSubject" class="form-label">Subject</label>
                         <select class="form-select" id="contactSubject" name="contactSubject" required>
@@ -352,12 +356,6 @@
                     </span>
                 </a>
                 <p class="footer-tagline">The operating system for modern Philippine HOAs to bill faster, communicate clearly, and run every department from one platform.</p>
-                <nav class="footer-socials" aria-label="Social media links">
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on Facebook"><i class="bi bi-facebook"></i></a>
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on LinkedIn"><i class="bi bi-linkedin"></i></a>
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on X"><i class="bi bi-twitter-x"></i></a>
-                    <a href="#" class="footer-social-link" aria-label="HOA PH on YouTube"><i class="bi bi-youtube"></i></a>
-                </nav>
             </section>
 
             <section class="footer-panel" aria-labelledby="footer-company-title">
@@ -381,13 +379,13 @@
             <section class="footer-panel" aria-labelledby="footer-support-title">
                 <h2 class="footer-heading" id="footer-support-title">Support &amp; Contact</h2>
                 <ul class="footer-links">
-                    <li><a href="/#faq-accordion">Help Center / FAQ</a></li>
+                    <li><a href="/index.html#faq-accordion">Help Center / FAQ</a></li>
                     <li><a href="/contact.html">Contact Us</a></li>
                     <li><a href="/status.html">System Status</a></li>
                 </ul>
                 <div class="footer-meta">
                     <a href="mailto:hoamsph@gmail.com">hoamsph@gmail.com</a>
-                    <span class="footer-status"><span class="footer-status-dot" aria-hidden="true"></span>All systems operational</span>
+                    <a href="/status.html" class="footer-status"><span class="footer-status-dot" aria-hidden="true"></span>See system status</a>
                 </div>
             </section>
         </div>

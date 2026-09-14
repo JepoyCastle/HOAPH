@@ -1,8 +1,8 @@
 /**
- * saas_wizard.js â€" Setup Wizard for SaaS Dashboard
+ * saas_wizard.js — Setup Wizard for SaaS Dashboard
  *
  * Runs the 9-step HOA setup wizard from the SaaS dashboard (hoaph.site).
- * Single source of truth â€" replaces the deprecated in-app wizard. Writes
+ * Single source of truth — replaces the deprecated in-app wizard. Writes
  * directly to the tenant DB via SaaS API endpoints.
  *
  * 9-step guided wizard:
@@ -12,7 +12,7 @@
  *   4. Payment Reminders
  *   5. Email / SMTP Setup
  *   6. Modules & Features
- *   7. HOA Officers              (board roster â€" signatures deferred to Settings)
+ *   7. HOA Officers              (board roster — signatures deferred to Settings)
  *   8. Properties Import         (optional CSV bulk-load)
  *   9. Review & Launch           (Terms + DPA acceptance, multi-phase launch)
  */
@@ -20,33 +20,37 @@
 const SaasWizard = (() => {
     'use strict';
 
-    // â"€â"€ State â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // --- State ---
     const wiz = {
         currentStep: 1,
         totalSteps: 10,
         settings: {},
         saving: false,
         loaded: false,
-        // Step 7 â€" officers cache
+        // Step 7 — officers cache
         officers: [],
         officersLoading: false,
         officersDirtyId: null,
-        // Step 8 â€" team & permissions invites (cached client-side until launch)
+        // Step 8 — team & permissions invites (cached client-side until launch)
         team: [],
         teamLoading: false,
         teamDirtyId: null,
-        // Step 9 â€" staged property rows from local CSV parse
+        // Step 9 — staged property rows from local CSV parse
         propertyRows: [],
         propertyImportErrors: [],
         propertiesImported: 0,
         propertiesImporting: false,
-        // Step 9 â€" acceptance + launch
+        // Server-truth count of properties actually in the tenant DB.
+        // null = not yet fetched, -1 = tenant DB unreachable.
+        propertyCountServer: null,
+        propertyCountLoading: false,
+        // Step 9 — acceptance + launch
         acceptTerms: false,
         acceptDpa: false,
         launching: false,
     };
 
-    // â"€â"€ Step Definitions â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Step Definitions ---------------------------------------------------
     const WIZARD_STEPS = [
         { num:  1, key: 'identity',   icon: 'bi-building',             title: 'HOA Identity',        desc: 'Tell us about your HOA' },
         { num:  2, key: 'billing',    icon: 'bi-receipt',              title: 'Monthly Dues',        desc: 'How you charge homeowners' },
@@ -68,7 +72,7 @@ const SaasWizard = (() => {
         { value: 'auditor',   label: 'Auditor',   desc: 'Read-only across all modules' },
     ];
 
-    // Officer position options â€" must mirror SAAS_WIZARD_OFFICER_POSITIONS in PHP.
+    // Officer position options — must mirror SAAS_WIZARD_OFFICER_POSITIONS in PHP.
     const OFFICER_POSITIONS = [
         { value: 'president',      label: 'President' },
         { value: 'vice_president', label: 'Vice President' },
@@ -80,14 +84,14 @@ const SaasWizard = (() => {
     ];
 
     const SMTP_PRESETS = {
-        gmail:    { host: 'smtp.gmail.com',        port: 587, secure: 'tls', note: 'Use an <a href="https://myaccount.google.com/apppasswords" target="_blank">App Password</a> â€" not your regular password.' },
+        gmail:    { host: 'smtp.gmail.com',        port: 587, secure: 'tls', note: 'Use an <a href="https://myaccount.google.com/apppasswords" target="_blank">App Password</a> — not your regular password.' },
         outlook:  { host: 'smtp-mail.outlook.com', port: 587, secure: 'tls', note: 'Use your Outlook/Hotmail password or app password.' },
         yahoo:    { host: 'smtp.mail.yahoo.com',   port: 587, secure: 'tls', note: 'Generate an app password from Yahoo account settings.' },
         zoho:     { host: 'smtp.zoho.com',         port: 587, secure: 'tls', note: 'Use your Zoho Mail credentials.' },
         custom:   { host: '',                      port: 587, secure: 'tls', note: 'Enter your SMTP server details manually.' },
     };
 
-    // â"€â"€ Helpers â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // --- Helpers ---
     function esc(str) {
         if (str == null) return '';
         return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#x27;');
@@ -114,7 +118,7 @@ const SaasWizard = (() => {
 
     function toast(msg, type) { if (_showToastFn) _showToastFn(msg, type); }
 
-    // â"€â"€ Main Render â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Main Render --------------------------------------------------------
     async function render(container) {
         if (!wiz.loaded) {
             container.innerHTML = `<div class="d-flex align-items-center justify-content-center" style="min-height:60vh">
@@ -204,9 +208,12 @@ const SaasWizard = (() => {
         if (wiz.currentStep === 8 && !wiz.teamLoading && wiz.team.length === 0) {
             loadTeam(container);
         }
+        if (wiz.currentStep === 10 && !wiz.propertyCountLoading) {
+            loadPropertyCount();
+        }
     }
 
-    // â"€â"€ Render step content â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Render step content ------------------------------------------------
     function renderStepContent() {
         const el = document.getElementById('wizard-step-content');
         if (!el) return;
@@ -225,12 +232,12 @@ const SaasWizard = (() => {
         bindStepEvents(wiz.currentStep);
     }
 
-    // â"€â"€ Step 1: HOA Identity â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Step 1: HOA Identity -----------------------------------------------
     function step1() {
         const s = wiz.settings;
         return `
         <div class="alert alert-info alert-dismissible fade show small" role="alert">
-            <i class="bi bi-lightbulb me-1"></i> Start with the basics â€" your HOA's name, address, and contact information. This appears on invoices, emails, and reports.
+            <i class="bi bi-lightbulb me-1"></i> Start with the basics — your HOA's name, address, and contact information. This appears on invoices, emails, and reports.
             <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
         </div>
         <div class="row g-3">
@@ -271,7 +278,7 @@ const SaasWizard = (() => {
         </div>`;
     }
 
-    // â"€â"€ Step 2: Monthly Dues & Billing â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Step 2: Monthly Dues & Billing -------------------------------------
     function step2() {
         const s = wiz.settings;
         const mode = s.dues_billing_mode || 'per_sqm';
@@ -288,7 +295,7 @@ const SaasWizard = (() => {
         return `
         <div class="alert alert-warning alert-dismissible fade show small" role="alert">
             <i class="bi bi-exclamation-triangle-fill me-1"></i>
-            <strong>Set your HOA billing start date first â€" before adding properties.</strong>
+            <strong>Set your HOA billing start date first — before adding properties.</strong>
             Monthly dues will never be generated earlier than this date.
             <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
         </div>
@@ -378,9 +385,9 @@ const SaasWizard = (() => {
             <div class="col-md-6">
                 <label class="form-label fw-semibold">SOA Generation Mode</label>
                 <select class="form-select" id="wiz-gen-mode">
-                    <option value="automatic" ${genMode === 'automatic' ? 'selected' : ''}>Automatic â€" generate &amp; email SOAs</option>
-                    <option value="generate_only" ${genMode === 'generate_only' ? 'selected' : ''}>Generate Only â€" create but don't email</option>
-                    <option value="manual" ${genMode === 'manual' ? 'selected' : ''}>Manual â€" I'll generate them myself</option>
+                    <option value="automatic" ${genMode === 'automatic' ? 'selected' : ''}>Automatic — generate &amp; email SOAs</option>
+                    <option value="generate_only" ${genMode === 'generate_only' ? 'selected' : ''}>Generate Only — create but don't email</option>
+                    <option value="manual" ${genMode === 'manual' ? 'selected' : ''}>Manual — I'll generate them myself</option>
                 </select>
             </div>
         </div>
@@ -399,7 +406,7 @@ const SaasWizard = (() => {
         </div>`;
     }
 
-    // â"€â"€ Step 3: Penalties & Late Fees â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Step 3: Penalties & Late Fees --------------------------------------
     function step3() {
         const s = wiz.settings;
         const enabled = s.penalty_enabled === '1';
@@ -478,7 +485,7 @@ const SaasWizard = (() => {
         </div>`;
     }
 
-    // â"€â"€ Step 4: Payment Reminders â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Step 4: Payment Reminders ------------------------------------------
     function step4() {
         const s = wiz.settings;
         const enabled = s.overdue_reminder_enabled === '1';
@@ -529,7 +536,7 @@ const SaasWizard = (() => {
         <div class="form-text">Track which delinquent accounts have been contacted.</div>`;
     }
 
-    // â"€â"€ Step 5: Email / SMTP Setup â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Step 5: Email / SMTP Setup -----------------------------------------
     function step5() {
         const s = wiz.settings;
         const host = esc(s.smtp_host || '');
@@ -546,12 +553,12 @@ const SaasWizard = (() => {
         else if (host.includes('zoho')) detectedProvider = 'zoho';
 
         return `
-        <div class="alert alert-warning alert-dismissible fade show small" role="alert">
-            <i class="bi bi-info-circle me-1"></i> <strong>Email is required</strong> for sending SOA statements, payment reminders, and password resets.
+        <div class="alert alert-info alert-dismissible fade show small" role="alert">
+            <i class="bi bi-info-circle me-1"></i> <strong>Optional</strong> — HOAPH provides email delivery by default, so SOA statements, payment reminders, and password resets already work. Set up your own SMTP below for better branding and deliverability (mail sent as your HOA's own address instead of a shared one).
             <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
         </div>
 
-        <h6 class="fw-semibold mb-3">Quick Setup â€" Choose Your Email Provider</h6>
+        <h6 class="fw-semibold mb-3">Quick Setup — Choose Your Email Provider</h6>
         <div class="d-flex gap-2 flex-wrap mb-3">
             ${Object.entries(SMTP_PRESETS).map(([key]) => `
                 <button class="btn btn-sm ${detectedProvider === key ? 'btn-success' : 'btn-outline-secondary'} wiz-smtp-preset" data-provider="${key}">
@@ -590,17 +597,29 @@ const SaasWizard = (() => {
             <div class="col-md-6">
                 <label class="form-label fw-semibold">Password / App Password</label>
                 <div class="input-group">
-                    <input type="password" class="form-control" id="wiz-smtp-pass" value="" placeholder="${hasPass ? '(saved â€" enter new to change)' : 'Enter your email password'}">
+                    <input type="password" class="form-control" id="wiz-smtp-pass" value="" placeholder="${hasPass ? '(saved — enter new to change)' : 'Enter your email password'}">
                     <button class="btn btn-outline-secondary" type="button" id="wiz-smtp-toggle-pass" title="Show/hide">
                         <i class="bi bi-eye"></i>
                     </button>
                 </div>
                 <div class="form-text">For Gmail: use an <strong>App Password</strong>, not your regular password.</div>
             </div>
+            <div class="col-12">
+                <div class="card bg-light border-0">
+                    <div class="card-body py-2 d-flex align-items-center gap-2 flex-wrap">
+                        <input type="email" class="form-control form-control-sm" id="wiz-smtp-test-email"
+                               style="max-width:260px" value="${esc(s.hoa_contact_email || '')}" placeholder="send test to...">
+                        <button class="btn btn-sm btn-outline-primary" type="button" id="wiz-smtp-test-btn">
+                            <i class="bi bi-send-check me-1"></i>Send Test Email
+                        </button>
+                        <span id="wiz-smtp-test-result" class="small"></span>
+                    </div>
+                </div>
+            </div>
         </div>`;
     }
 
-    // â"€â"€ Step 6: Modules & Features â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Step 6: Modules & Features -----------------------------------------
     function step6() {
         const s = wiz.settings;
 
@@ -624,7 +643,6 @@ const SaasWizard = (() => {
             { key: 'module_concerns_enabled',              icon: 'bi-chat-dots',           label: 'Concerns / Tickets',   desc: 'Resident complaints tracking',      default: true, group: 'Community', plan: 'professional' },
             { key: 'module_communications_enabled',        icon: 'bi-envelope-paper',      label: 'Communications',       desc: 'Email templates, bulk messaging',   default: true, group: 'Community', plan: 'starter' },
             { key: 'module_construction_permits_enabled',  icon: 'bi-tools',               label: 'Construction Permits', desc: 'Construction bond approvals',       default: false, group: 'Community', plan: 'enterprise' },
-            { key: 'module_property_transfer_enabled',     icon: 'bi-arrow-left-right',    label: 'Property Transfer',    desc: 'Transfer ownership',                default: false, group: 'Community', plan: 'starter' },
             { key: 'module_inventory_enabled',   icon: 'bi-box-seam',       label: 'Inventory',            desc: 'Track HOA equipment and supplies',  default: false, group: 'Assets & Facilities', plan: 'enterprise' },
             { key: 'module_rentals_enabled',     icon: 'bi-tag',            label: 'Equipment Rentals',    desc: 'Rent equipment to homeowners',      default: false, group: 'Assets & Facilities', requires: 'module_inventory_enabled', requiresLabel: 'Inventory', plan: 'enterprise' },
             { key: 'module_bookings_enabled',    icon: 'bi-calendar-check', label: 'Facility Booking',     desc: 'Reserve clubhouses, pools, courts', default: true,  group: 'Assets & Facilities', plan: 'enterprise' },
@@ -722,7 +740,7 @@ const SaasWizard = (() => {
         </div>`;
     }
 
-    // â"€â"€ Step 7: HOA Officers â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Step 7: HOA Officers ------------------------------------------------
     // Captures the board roster (name, position, email, phone). Signatures
     // are deferred to Settings post-launch (cross-host upload from SaaS to
     // tenant filesystem is intentionally avoided in the wizard).
@@ -745,7 +763,7 @@ const SaasWizard = (() => {
 
         <div id="wiz-officers-list">
             ${wiz.officersLoading
-                ? '<div class="text-center py-4 text-muted"><div class="spinner-border spinner-border-sm me-2"></div>Loading officersâ€¦</div>'
+                ? '<div class="text-center py-4 text-muted"><div class="spinner-border spinner-border-sm me-2"></div>Loading officers…</div>'
                 : (wiz.officers.length === 0
                     ? '<p class="text-muted text-center py-4 mb-0"><em>No officers added yet. Add your first one below.</em></p>'
                     : `<div class="table-responsive">
@@ -901,9 +919,35 @@ const SaasWizard = (() => {
         return r ? r.label : (role || '');
     }
 
+    // Mirror the server-side rules (handle_saas_save_wizard_properties) so bad
+    // rows are visible BEFORE the user commits, not after. Returns a map of
+    // 0-based row index -> human reason for the rows that would be skipped.
+    function _validatePropertyRows(rows) {
+        const issues = {};
+        const seen = {};
+        rows.forEach((r, i) => {
+            const block = String(r.block ?? '').trim();
+            const lot   = String(r.lot ?? '').trim();
+            const area  = String(r.lot_area ?? '').trim();
+            if (!/^\d+$/.test(block) || !/^\d+$/.test(lot)) {
+                issues[i] = 'Block and lot must be whole numbers (e.g. 1, 2, 3).';
+            } else if (area !== '' && isNaN(Number(area))) {
+                issues[i] = 'Lot area must be a number.';
+            } else {
+                const key = block + '|' + lot;
+                if (seen[key]) issues[i] = `Duplicate of block ${block}, lot ${lot}.`;
+                else seen[key] = true;
+            }
+        });
+        return issues;
+    }
+
     function stepProperties() {
         const totalRows = wiz.propertyRows.length;
         const errs = wiz.propertyImportErrors;
+        const rowIssues = _validatePropertyRows(wiz.propertyRows);
+        const issueCount = Object.keys(rowIssues).length;
+        const validCount = totalRows - issueCount;
         return `
         <div class="alert alert-info alert-dismissible fade show small" role="alert">
             <i class="bi bi-houses me-1"></i>
@@ -914,11 +958,11 @@ const SaasWizard = (() => {
         <div class="border border-2 border-dashed rounded p-4 text-center mb-3" id="wiz-prop-drop">
             <i class="bi bi-cloud-arrow-up text-success mb-2" style="font-size:2.2rem;"></i>
             <h6 class="fw-semibold">Drop your CSV here or click to browse</h6>
-            <p class="text-muted small mb-2">Required columns: <code>block</code>, <code>lot</code>, <code>lot_area</code>. Optional: <code>model</code>.</p>
+            <p class="text-muted small mb-2">Required: <code>block</code>, <code>lot</code> (whole numbers), <code>lot_area</code>. Optional: <code>model</code>.</p>
             <input type="file" id="wiz-prop-file" accept=".csv,text/csv" class="d-none">
             <button class="btn btn-outline-success btn-sm" id="wiz-prop-browse"><i class="bi bi-folder2-open me-1"></i>Choose File</button>
             <div class="mt-2 small text-muted">
-                <a href="data:text/csv;charset=utf-8,block%2Clot%2Clot_area%2Cmodel%0AA%2C1%2C150.5%2CDuplex%0AA%2C2%2C175%2CSingle%0A" download="properties_template.csv">Download CSV template</a>
+                <a href="data:text/csv;charset=utf-8,block%2Clot%2Clot_area%2Cmodel%0A1%2C1%2C150.5%2CDuplex%0A1%2C2%2C175%2CSingle%0A2%2C1%2C200%2CBungalow%0A" download="properties_template.csv">Download CSV template</a>
             </div>
         </div>
 
@@ -931,30 +975,41 @@ const SaasWizard = (() => {
             <div class="card-body p-0">
                 <div class="table-responsive" style="max-height:240px">
                     <table class="table table-sm table-striped mb-0 small">
-                        <thead><tr><th>#</th><th>Block</th><th>Lot</th><th>Area</th><th>Model</th></tr></thead>
-                        <tbody>${wiz.propertyRows.slice(0, 200).map((r, i) => `
-                            <tr><td>${i + 1}</td><td>${esc(r.block)}</td><td>${esc(r.lot)}</td><td>${esc(String(r.lot_area || ''))}</td><td>${esc(r.model || '')}</td></tr>`).join('')}
+                        <thead><tr><th>#</th><th>Block</th><th>Lot</th><th>Area</th><th>Model</th><th></th></tr></thead>
+                        <tbody>${wiz.propertyRows.slice(0, 200).map((r, i) => {
+                            const bad = rowIssues[i];
+                            return `<tr class="${bad ? 'table-warning' : ''}" ${bad ? `title="${esc(bad)}"` : ''}>
+                                <td>${i + 1}</td><td>${esc(r.block)}</td><td>${esc(r.lot)}</td><td>${esc(String(r.lot_area || ''))}</td><td>${esc(r.model || '')}</td>
+                                <td>${bad ? '<i class="bi bi-exclamation-triangle-fill text-warning" title="' + esc(bad) + '"></i>' : ''}</td></tr>`;
+                        }).join('')}
                         </tbody>
                     </table>
                 </div>
-                ${totalRows > 200 ? `<div class="text-muted small p-2">â€¦and ${totalRows - 200} more.</div>` : ''}
+                ${totalRows > 200 ? `<div class="text-muted small p-2">…and ${totalRows - 200} more.</div>` : ''}
             </div>
         </div>
         ` : ''}
 
+        ${issueCount > 0 ? `
+        <div class="alert alert-warning small">
+            <i class="bi bi-exclamation-triangle me-1"></i>
+            <strong>${issueCount} row${issueCount === 1 ? '' : 's'} will be skipped</strong> (highlighted above).
+            Fix your CSV and re-upload, or import the ${validCount} valid row${validCount === 1 ? '' : 's'} now.
+        </div>` : ''}
+
         ${errs.length > 0 ? `
         <div class="alert alert-warning small">
-            <strong><i class="bi bi-exclamation-triangle me-1"></i>${errs.length} issue${errs.length === 1 ? '' : 's'}:</strong>
+            <strong><i class="bi bi-exclamation-triangle me-1"></i>${errs.length} issue${errs.length === 1 ? '' : 's'} from the last import:</strong>
             <ul class="mb-0 mt-1">${errs.slice(0, 10).map(e => `<li>${esc(e)}</li>`).join('')}</ul>
-            ${errs.length > 10 ? `<small>â€¦and ${errs.length - 10} more.</small>` : ''}
+            ${errs.length > 10 ? `<small>…and ${errs.length - 10} more.</small>` : ''}
         </div>` : ''}
 
         ${totalRows > 0 ? `
         <div class="text-end">
-            <button class="btn btn-success" id="wiz-prop-import" ${wiz.propertiesImporting ? 'disabled' : ''}>
+            <button class="btn btn-success" id="wiz-prop-import" ${wiz.propertiesImporting || validCount === 0 ? 'disabled' : ''}>
                 ${wiz.propertiesImporting
-                    ? '<span class="spinner-border spinner-border-sm me-1"></span>Importingâ€¦'
-                    : `<i class="bi bi-cloud-upload me-1"></i>Import ${totalRows} Properties`}
+                    ? '<span class="spinner-border spinner-border-sm me-1"></span>Importing…'
+                    : `<i class="bi bi-cloud-upload me-1"></i>Import ${validCount} Propert${validCount === 1 ? 'y' : 'ies'}`}
             </button>
         </div>` : ''}
 
@@ -964,7 +1019,7 @@ const SaasWizard = (() => {
         </div>` : ''}`;
     }
 
-    // â"€â"€ Step 9: Review & Launch â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Step 9: Review & Launch --------------------------------------------
     function stepReview() {
         const s = wiz.settings;
         const mode = s.dues_billing_mode || 'per_sqm';
@@ -976,7 +1031,38 @@ const SaasWizard = (() => {
         const officerCount = wiz.officers.length;
         const officersWithEmail = wiz.officers.filter(o => o.email).length;
 
+        // Server-truth property count. null = still loading / couldn't verify;
+        // in that case we fall back to the optimistic client tally rather than
+        // scaring the user with a false "0".
+        const propCount = (typeof wiz.propertyCountServer === 'number' && wiz.propertyCountServer >= 0)
+            ? wiz.propertyCountServer
+            : null;
+        let propCountHtml;
+        if (wiz.propertyCountLoading && propCount === null) {
+            propCountHtml = '<span class="spinner-border spinner-border-sm text-muted me-1"></span>Checking…';
+        } else if (propCount === null) {
+            propCountHtml = `<span class="badge bg-secondary">${wiz.propertiesImported}</span> imported`;
+        } else if (propCount === 0) {
+            propCountHtml = '<span class="badge bg-warning text-dark">0</span> registered';
+        } else {
+            propCountHtml = `<span class="badge bg-success">${propCount}</span> registered`;
+        }
+
         return `
+        ${propCount === 0 ? `
+        <div class="alert alert-warning d-flex align-items-start gap-2" role="alert">
+            <i class="bi bi-exclamation-triangle-fill fs-5"></i>
+            <div class="flex-grow-1">
+                <strong>No properties registered yet.</strong>
+                You can still launch, but you won't be able to assign homeowners until you add lots.
+                Import them now, or do it later from <strong>Properties</strong> inside your HOA.
+                <div class="mt-2">
+                    <button class="btn btn-sm btn-warning" id="wiz-review-goto-properties">
+                        <i class="bi bi-arrow-left me-1"></i>Back to Properties
+                    </button>
+                </div>
+            </div>
+        </div>` : ''}
         <div class="text-center mb-4">
             <div class="d-inline-flex align-items-center justify-content-center rounded-circle bg-success bg-opacity-10 mb-2" style="width:56px;height:56px;">
                 <i class="bi bi-check-circle text-success" style="font-size:1.5rem;"></i>
@@ -991,9 +1077,9 @@ const SaasWizard = (() => {
                     <div class="card-body">
                         <h6 class="fw-semibold text-success"><i class="bi bi-building me-1"></i>HOA Identity</h6>
                         <table class="table table-sm table-borderless mb-0 small">
-                            <tr><td class="text-muted" style="width:40%">Name</td><td class="fw-medium">${esc(s.company_name || 'â€"')}</td></tr>
-                            <tr><td class="text-muted">Email</td><td>${esc(s.hoa_contact_email || 'â€"')}</td></tr>
-                            <tr><td class="text-muted">Phone</td><td>${esc(s.hoa_contact_phone || 'â€"')}</td></tr>
+                            <tr><td class="text-muted" style="width:40%">Name</td><td class="fw-medium">${esc(s.company_name || '—')}</td></tr>
+                            <tr><td class="text-muted">Email</td><td>${esc(s.hoa_contact_email || '—')}</td></tr>
+                            <tr><td class="text-muted">Phone</td><td>${esc(s.hoa_contact_phone || '—')}</td></tr>
                         </table>
                     </div>
                 </div>
@@ -1078,10 +1164,10 @@ const SaasWizard = (() => {
                 </div>
             </div>
             <div class="col-md-6">
-                <div class="card h-100 border-0 bg-light">
+                <div class="card h-100 border-0 ${propCount === 0 ? 'bg-warning bg-opacity-10 border-warning' : 'bg-light'}">
                     <div class="card-body">
-                        <h6 class="fw-semibold text-success"><i class="bi bi-houses me-1"></i>Properties</h6>
-                        <p class="small mb-0"><span class="badge bg-success">${wiz.propertiesImported}</span> imported</p>
+                        <h6 class="fw-semibold ${propCount === 0 ? 'text-warning' : 'text-success'}"><i class="bi bi-houses me-1"></i>Properties</h6>
+                        <p class="small mb-0">${propCountHtml}</p>
                     </div>
                 </div>
             </div>
@@ -1116,10 +1202,10 @@ const SaasWizard = (() => {
         </div>`;
     }
 
-    // â"€â"€ Legacy alias kept so older code paths compile (renderStepContent
+    // -- Legacy alias kept so older code paths compile (renderStepContent
     // now switches on stepReview/stepOfficers/stepProperties directly).
     function step7() { return stepReview(); }
-    // â"€â"€ Collect Step Data â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Collect Step Data --------------------------------------------------
     function collectStepData(step) {
         const data = {};
         switch (step) {
@@ -1186,7 +1272,7 @@ const SaasWizard = (() => {
         return data;
     }
 
-    // â"€â"€ Validate Step Data â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Validate Step Data -------------------------------------------------
     function validateStep(step, data) {
         switch (step) {
             case 1:
@@ -1222,7 +1308,7 @@ const SaasWizard = (() => {
         return null;
     }
 
-    // â"€â"€ Event Binding â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Event Binding ------------------------------------------------------
     function bindEvents(container) {
         container.querySelector('#wizard-next')?.addEventListener('click', () => doNext(container));
         container.querySelector('#wizard-prev')?.addEventListener('click', () => doPrev(container));
@@ -1241,6 +1327,7 @@ const SaasWizard = (() => {
                 render(container);
                 if (target === 7) loadOfficers(container);
                 if (target === 8) loadTeam(container);
+                // Step 10's property count is fetched by render()'s step-10 hook.
             });
         });
     }
@@ -1300,6 +1387,41 @@ const SaasWizard = (() => {
                     const icon = document.querySelector('#wiz-smtp-toggle-pass i');
                     if (input.type === 'password') { input.type = 'text'; icon.className = 'bi bi-eye-slash'; }
                     else { input.type = 'password'; icon.className = 'bi bi-eye'; }
+                });
+                document.getElementById('wiz-smtp-test-btn')?.addEventListener('click', async (e) => {
+                    const btn = e.currentTarget;
+                    const resultEl = document.getElementById('wiz-smtp-test-result');
+                    // smtp_pass is left blank when the admin hasn't retyped it (the
+                    // field only ever shows a masked placeholder for an already-saved
+                    // password) — the backend falls back to the saved value itself.
+                    const payload = {
+                        smtp_host:   document.getElementById('wiz-smtp-host')?.value.trim() || '',
+                        smtp_port:   document.getElementById('wiz-smtp-port')?.value || '587',
+                        smtp_secure: document.getElementById('wiz-smtp-secure')?.value || 'tls',
+                        smtp_user:   document.getElementById('wiz-smtp-user')?.value.trim() || '',
+                        smtp_pass:   document.getElementById('wiz-smtp-pass')?.value || '',
+                        test_email:  document.getElementById('wiz-smtp-test-email')?.value.trim() || '',
+                    };
+                    if (!payload.smtp_host || !payload.smtp_user) {
+                        if (resultEl) { resultEl.className = 'small text-danger'; resultEl.textContent = 'Fill in host and username first.'; }
+                        return;
+                    }
+                    btn.disabled = true;
+                    const originalHtml = btn.innerHTML;
+                    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Testing...';
+                    if (resultEl) { resultEl.className = 'small text-muted'; resultEl.textContent = ''; }
+                    try {
+                        const res = await api('test_wizard_smtp', payload, 'POST');
+                        if (resultEl) {
+                            resultEl.className = 'small ' + (res?.status === 'success' ? 'text-success' : 'text-danger');
+                            resultEl.textContent = res?.message || 'Test failed.';
+                        }
+                    } catch (err) {
+                        if (resultEl) { resultEl.className = 'small text-danger'; resultEl.textContent = 'Test failed. Please try again.'; }
+                    } finally {
+                        btn.disabled = false;
+                        btn.innerHTML = originalHtml;
+                    }
                 });
                 break;
             case 6:
@@ -1374,11 +1496,16 @@ const SaasWizard = (() => {
                 document.getElementById('wiz-accept-dpa')?.addEventListener('change', function() {
                     wiz.acceptDpa = !!this.checked;
                 });
+                document.getElementById('wiz-review-goto-properties')?.addEventListener('click', () => {
+                    const c = document.querySelector('.setup-wizard')?.parentElement || document.body;
+                    wiz.currentStep = 9;
+                    render(c);
+                });
                 break;
         }
     }
 
-    // â"€â"€ Navigation Actions â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
+    // -- Navigation Actions -------------------------------------------------
     async function doNext(container) {
         if (wiz.saving) return;
         const data = collectStepData(wiz.currentStep);
@@ -1405,11 +1532,30 @@ const SaasWizard = (() => {
             toast('Saved!', 'success');
         }
 
+        // Step 9 (properties): flush any staged CSV rows so "Save & Continue"
+        // actually persists them. Previously, staged rows were silently dropped
+        // unless the user also clicked the separate "Import" button — which is
+        // exactly how uploaded properties went missing after launch.
+        if (wiz.currentStep === 9 && wiz.propertyRows.length > 0) {
+            const btn = container.querySelector('#wizard-next');
+            if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Importing properties…'; }
+            const r = await importStagedProperties();
+            if (btn) { btn.disabled = false; btn.innerHTML = 'Save & Continue <i class="bi bi-arrow-right ms-1"></i>'; }
+            if (r.hardError) {
+                // Do NOT advance — the rows are still staged, nothing is lost.
+                toast(r.message || 'Could not import your properties. Please try again.', 'danger');
+                renderStepContent();
+                return;
+            }
+            toast(`Imported ${r.inserted} properties${r.skipped ? ` (${r.skipped} skipped)` : ''}.`, 'success');
+        }
+
         if (wiz.currentStep < wiz.totalSteps) {
             wiz.currentStep++;
             render(container);
             if (wiz.currentStep === 7) await loadOfficers(container);
             if (wiz.currentStep === 8) await loadTeam(container);
+            // Step 10's property count is fetched by render()'s step-10 hook.
         }
     }
 
@@ -1441,6 +1587,17 @@ const SaasWizard = (() => {
         if (!wiz.acceptTerms || !wiz.acceptDpa) {
             toast('Please accept the Terms of Service AND the Data Privacy Notice to continue.', 'warning');
             return;
+        }
+
+        // Safety net: if the user reached launch with staged-but-unimported
+        // rows (e.g. jumped here via the step dots), persist them before going
+        // live so the "Registering properties…" phase is real, not cosmetic.
+        if (wiz.propertyRows.length > 0) {
+            const r = await importStagedProperties();
+            if (r.hardError) {
+                toast('We could not import your properties. Open the Properties step and retry before launching.', 'danger');
+                return;
+            }
         }
 
         wiz.launching = true;
@@ -1532,8 +1689,11 @@ const SaasWizard = (() => {
             </div>
             <h3 class="fw-bold text-success mb-2">Your HOA is live!</h3>
             <p class="text-muted mb-3">${esc(res.message || 'Setup complete.')}</p>
-            ${res.summary?.officers_invited ? `<p class="small text-muted mb-3">
+            ${res.summary?.officers_invited ? `<p class="small text-muted mb-2">
                 <i class="bi bi-envelope-check me-1"></i>${res.summary.officers_invited} officer invitation(s) sent.
+            </p>` : ''}
+            ${typeof res.summary?.property_count === 'number' && res.summary.property_count >= 0 ? `<p class="small text-muted mb-3">
+                <i class="bi bi-houses me-1"></i>${res.summary.property_count} propert${res.summary.property_count === 1 ? 'y' : 'ies'} registered.
             </p>` : ''}
             <button class="btn btn-success btn-lg" id="wiz-go-dashboard"><i class="bi bi-speedometer2 me-2"></i>Go to Dashboard</button>
         </div>`;
@@ -1554,12 +1714,27 @@ const SaasWizard = (() => {
         wiz.propertyRows = [];
         wiz.propertyImportErrors = [];
         wiz.propertiesImported = 0;
+        wiz.propertyCountServer = null;
+        wiz.propertyCountLoading = false;
         wiz.acceptTerms = false;
         wiz.acceptDpa = false;
         wiz.launching = false;
     }
 
     // ── Step 7 helpers: Officers ────────────────────────────────────────────
+    // Step 10 helper: server-truth property count.
+    // Fetches the real number of properties in the tenant DB so the Review
+    // step reflects what actually landed — not the optimistic client tally.
+    async function loadPropertyCount() {
+        wiz.propertyCountLoading = true;
+        renderStepContent();
+        const res = await api('get_wizard_properties_summary', {}, 'GET');
+        wiz.propertyCountLoading = false;
+        wiz.propertyCountServer = (res && res.status === 'success' && res.data
+            && typeof res.data.count === 'number') ? res.data.count : null;
+        renderStepContent();
+    }
+
     async function loadOfficers(container) {
         wiz.officersLoading = true;
         renderStepContent();
@@ -1709,20 +1884,43 @@ const SaasWizard = (() => {
         });
         document.getElementById('wiz-prop-import')?.addEventListener('click', async () => {
             if (wiz.propertyRows.length === 0) return;
-            wiz.propertiesImporting = true;
-            renderStepContent();
-            const res = await api('save_wizard_properties', { rows: wiz.propertyRows });
-            wiz.propertiesImporting = false;
-            if (res && res.status === 'success') {
-                wiz.propertiesImported += (res.inserted || 0);
-                wiz.propertyRows = [];
-                wiz.propertyImportErrors = res.errors || [];
-                toast(`Imported ${res.inserted} properties${res.skipped ? ` (${res.skipped} skipped)` : ''}.`, 'success');
+            const r = await importStagedProperties();
+            if (r.hardError) {
+                toast(r.message || 'Import failed.', 'danger');
             } else {
-                toast(res?.message || 'Import failed.', 'danger');
+                toast(`Imported ${r.inserted} properties${r.skipped ? ` (${r.skipped} skipped)` : ''}.`, 'success');
             }
             renderStepContent();
         });
+    }
+
+    /**
+     * Persist any staged (parsed-but-not-yet-imported) CSV rows to the tenant
+     * DB. Shared by the explicit "Import" button, by "Save & Continue" on the
+     * properties step, and by the launch safety-net so staged rows can never be
+     * silently dropped.
+     *
+     * Returns { hardError, inserted, skipped, message }. `hardError` means the
+     * request itself failed (network / 5xx) and the caller should block
+     * navigation/launch — the rows stay staged so nothing is lost. Per-row
+     * skips/validation issues are NOT hard errors; they surface inline.
+     */
+    async function importStagedProperties() {
+        if (wiz.propertyRows.length === 0) {
+            return { hardError: false, inserted: 0, skipped: 0 };
+        }
+        wiz.propertiesImporting = true;
+        renderStepContent();
+        const res = await api('save_wizard_properties', { rows: wiz.propertyRows });
+        wiz.propertiesImporting = false;
+        if (res && res.status === 'success') {
+            wiz.propertiesImported += (res.inserted || 0);
+            if (typeof res.total === 'number') wiz.propertyCountServer = res.total;
+            wiz.propertyRows = [];
+            wiz.propertyImportErrors = res.errors || [];
+            return { hardError: false, inserted: res.inserted || 0, skipped: res.skipped || 0 };
+        }
+        return { hardError: true, inserted: 0, skipped: 0, message: res?.message || 'Import failed.' };
     }
 
     // Step 8 helpers: Team & Permissions

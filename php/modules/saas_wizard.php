@@ -2,17 +2,18 @@
 declare(strict_types=1);
 
 /**
- * saas_wizard.php â€” SaaS-side setup wizard handlers.
+ * saas_wizard.php — SaaS-side setup wizard handlers.
  *
  * Runs the setup wizard from the SaaS dashboard (hoaph.site) rather than
  * inside the tenant app. Connects to the tenant database remotely to
  * read/write settings, then marks wizard_completed on saas_tenants.
  *
  * Handlers:
- *   - handle_saas_get_wizard()        GET  â€” load wizard settings from tenant DB
- *   - handle_saas_save_wizard()       POST â€” save wizard step data to tenant DB
- *   - handle_saas_complete_wizard()   POST â€” validate required fields & mark complete
- *   - handle_saas_skip_wizard()       POST â€” mark complete with minimal validation
+ *   - handle_saas_get_wizard()          GET  — load wizard settings from tenant DB
+ *   - handle_saas_save_wizard()         POST — save wizard step data to tenant DB
+ *   - handle_saas_test_wizard_smtp()    POST — test in-progress SMTP settings (Step 5)
+ *   - handle_saas_launch_hoa()          POST — validate, seed catalog, invite officers/team,
+ *                                                mark complete (the only launch path)
  */
 
 // Re-use the same whitelist and validation from the tenant app wizard.
@@ -57,7 +58,7 @@ const SAAS_WIZARD_ALLOWED_KEYS = [
     // Step 9 (Review): DPA + Terms acceptance evidence (RA 10173 + ToS)
     'dpa_consent_accepted_at', 'dpa_consent_accepted_by',
     'terms_accepted_at', 'terms_accepted_by', 'terms_version',
-    // Step 9 (Launch): Completion flag (written by complete handler, not user input)
+    // Step 9 (Launch): Completion flag (written by handle_saas_launch_hoa(), not user input)
     'setup_wizard_completed',
 ];
 
@@ -335,7 +336,7 @@ function handle_saas_get_wizard(PDO $pdo, int $tenant_id): array
         && $wizard_settings['smtp_pass'] !== ''
         && $wizard_settings['smtp_pass'] !== 'demo_placeholder'
     ) {
-        $wizard_settings['smtp_pass'] = 'â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢';
+        $wizard_settings['smtp_pass'] = '********';
     }
 
     // Wizard always opens at step 1; users can jump forward via the step
@@ -393,9 +394,16 @@ function handle_saas_save_wizard(PDO $pdo, int $tenant_id, array $data): array
             continue;
         }
 
-        // Don't allow setting setup_wizard_completed via save â€” use complete handler
+        // Don't allow setting setup_wizard_completed via save — use complete handler
         if ($key === 'setup_wizard_completed') {
             continue;
+        }
+
+        if ($key === 'smtp_pass') {
+            $raw_pass = (string) $value;
+            if ($raw_pass === '' || $raw_pass === '********' || str_starts_with($raw_pass, '•')) {
+                continue;
+            }
         }
 
         $error = validate_saas_wizard_setting($key, $value);
@@ -479,195 +487,149 @@ function handle_saas_save_wizard(PDO $pdo, int $tenant_id, array $data): array
 }
 
 /**
- * Validate required fields and mark the wizard as completed.
- * Sets wizard_completed=1 on both the tenant DB and saas_tenants.
+ * Test the SMTP settings currently in the Step 5 form (not necessarily saved
+ * yet), so an admin who fills in their own SMTP gets immediate confirmation
+ * it works. SMTP itself is optional — HOAPH falls back to a shared platform
+ * mailbox (get_effective_smtp_settings() in app/php/modules/email.php) when a
+ * tenant doesn't configure their own, so this is purely a confidence check,
+ * not a launch gate. Adapted from the tenant-app wizard's equivalent
+ * handle_test_wizard_smtp() (app/php/modules/setup_wizard.php, removed).
  *
- * @param PDO   $pdo       SaaS DB connection
- * @param int   $tenant_id From session
- * @param array $data      (unused)
- * @return array
+ * @return array{status: string, message: string}
  */
-function handle_saas_complete_wizard(PDO $pdo, int $tenant_id, array $data): array
+function handle_saas_test_wizard_smtp(PDO $pdo, int $tenant_id, array $data): array
 {
     try {
         $t_pdo = get_tenant_pdo($pdo, $tenant_id);
     } catch (\Throwable $e) {
-        error_log("SaaS wizard complete: cannot connect to tenant DB for tenant {$tenant_id}: " . $e->getMessage());
         http_response_code(503);
-        return ['status' => 'error', 'message' => 'Cannot connect to your HOA database. Please try again.'];
+        return ['status' => 'error', 'message' => 'Cannot connect to your HOA database.'];
     }
 
-    // Read settings from tenant DB to validate
-    $rows = $t_pdo->query('SELECT setting_key, setting_value FROM settings')->fetchAll(PDO::FETCH_KEY_PAIR);
-    $get = fn(string $key): string => (string) ($rows[$key] ?? '');
+    // Rate limit: max 5 SMTP tests per 15 minutes.
+    $rl = $t_pdo->prepare(
+        "SELECT COUNT(*) FROM audit_log
+         WHERE action = 'SAAS_WIZARD_SMTP_TEST'
+         AND created_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)"
+    );
+    $rl->execute();
+    if ((int)$rl->fetchColumn() >= 5) {
+        http_response_code(429);
+        return ['status' => 'error', 'message' => 'Too many SMTP tests. Please wait 15 minutes.'];
+    }
 
-    // Mandatory fields
-    $required = [
-        'company_name'                        => 'HOA / Subdivision Name',
-        'hoa_contact_email'                   => 'HOA Contact Email',
-        'dues_billing_mode'                   => 'Billing Mode (per sqm or flat rate)',
-        'hoa_billing_start_month'             => 'HOA Billing Start Month',
-        'hoa_billing_start_year'              => 'HOA Billing Start Year',
-        'delinquency_unpaid_months_threshold' => 'Delinquency Threshold',
-    ];
+    $host       = trim((string)($data['smtp_host'] ?? ''));
+    $port       = (int)($data['smtp_port'] ?? 587);
+    $secure     = (string)($data['smtp_secure'] ?? 'tls');
+    $user       = trim((string)($data['smtp_user'] ?? ''));
+    $pass       = (string)($data['smtp_pass'] ?? '');
+    $test_email = trim((string)($data['test_email'] ?? ''));
+    if ($pass === '********' || str_starts_with($pass, '•')) {
+        $pass = '';
+    }
 
-    $missing = [];
-    foreach ($required as $key => $label) {
-        $value = $get($key);
-        if ($value === '' || $value === 'My HOA' || $value === 'greenfieldhoa@example.com') {
-            $missing[] = $label;
+    // The Step 5 form only ever shows a masked placeholder for an
+    // already-saved password (handle_saas_get_wizard() replaces it with
+    // bullets), so an untouched field arrives here empty rather than the
+    // real value. Fall back to what's actually stored in the tenant DB
+    // instead of failing "password required" every time the admin re-tests
+    // without retyping it.
+    if ($pass === '') {
+        $stmt = $t_pdo->prepare("SELECT setting_value FROM settings WHERE setting_key = 'smtp_pass' LIMIT 1");
+        $stmt->execute();
+        $saved_pass = (string)$stmt->fetchColumn();
+        if ($saved_pass !== '' && $saved_pass !== 'demo_placeholder') {
+            $pass = $saved_pass;
         }
     }
 
-    if (!empty($missing)) {
+    if ($host === '' || $user === '' || $pass === '') {
         http_response_code(400);
-        return [
-            'status'  => 'error',
-            'message' => 'Please complete: ' . implode(', ', $missing) . '.',
-        ];
+        return ['status' => 'error', 'message' => 'SMTP host, username, and password are required to run a test.'];
     }
 
-    // Validate billing rate
-    $mode = $get('dues_billing_mode');
-    if ($mode === 'per_sqm' && (float) $get('pesos_per_sqm') <= 0) {
+    // SSRF protection — block private/reserved IP ranges (mirrors integrations.php).
+    $resolved_ip = gethostbyname($host);
+    $flags = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
+    if (filter_var($resolved_ip, FILTER_VALIDATE_IP)
+        && !filter_var($resolved_ip, FILTER_VALIDATE_IP, $flags)) {
         http_response_code(400);
-        return ['status' => 'error', 'message' => 'Please set the per-sqm billing rate in Step 2.'];
+        return ['status' => 'error', 'message' => 'SMTP host must not resolve to a private or reserved IP address.'];
     }
-    if ($mode === 'flat_rate' && (float) $get('flat_rate_amount') <= 0) {
+
+    if ($test_email !== '' && !filter_var($test_email, FILTER_VALIDATE_EMAIL)) {
         http_response_code(400);
-        return ['status' => 'error', 'message' => 'Please set the flat rate amount in Step 2.'];
+        return ['status' => 'error', 'message' => 'Invalid test email address.'];
     }
 
-    // Seed products_services catalog with mandatory products
-    $pt = ($mode === 'flat_rate') ? 'fixed' : 'per_sqm';
-    $ua = ($pt === 'fixed') ? $get('flat_rate_amount') : $get('pesos_per_sqm');
-    if ((float)$ua > 0) {
-        $t_pdo->prepare(
-            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, is_recurring, recurrence_interval, status, is_system, sort_order)
-             VALUES ('MONTHLY_DUES', 'Monthly Dues', 'Regular monthly homeowner association dues', 'dues', ?, ?, 1, 'monthly', 'active', 1, 1)
-             ON DUPLICATE KEY UPDATE pricing_type = VALUES(pricing_type), unit_amount = VALUES(unit_amount), is_system = 1"
-        )->execute([$pt, $ua]);
+    if (!function_exists('saas_ensure_phpmailer') || !saas_ensure_phpmailer()) {
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Email library (PHPMailer) not available on this server.'];
     }
 
-    $mem = $get('membership_fee_per_sqm');
-    if ((float)$mem <= 0) {
-        $mem = bcmul((string)($ua ?: '8.00'), '3', 2);
-    }
-    $t_pdo->prepare(
-        "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, status, is_system, sort_order)
-         VALUES ('MEMBERSHIP_FEE', 'Membership Fee', 'One-time HOA membership fee calculated per square meter', 'fee', 'per_sqm', ?, 'active', 1, 2)
-         ON DUPLICATE KEY UPDATE unit_amount = VALUES(unit_amount), is_system = 1"
-    )->execute([$mem]);
+    $log = function (string $details) use ($t_pdo): void {
+        try {
+            $t_pdo->prepare(
+                "INSERT INTO audit_log (user_id, action, details, created_at) VALUES (0, 'SAAS_WIZARD_SMTP_TEST', ?, NOW())"
+            )->execute([$details]);
+        } catch (\Throwable $ignore) {
+        }
+    };
 
-    $bondDefaults = [
-        ['BOND_INTERIOR', 'Construction Bond - Interior', 'Refundable construction bond for interior renovations', 'bond', '10000.00', 3],
-        ['BOND_EXTERIOR', 'Construction Bond - Exterior', 'Refundable construction bond for exterior renovations', 'bond', '20000.00', 4],
-        ['BOND_NR_INTERIOR', 'Non-Refundable Fee - Interior', 'Non-refundable processing fee for interior construction bond', 'fee', '1000.00', 5],
-        ['BOND_NR_EXTERIOR', 'Non-Refundable Fee - Exterior', 'Non-refundable processing fee for exterior construction bond', 'fee', '2000.00', 6],
-        ['CAR_STICKER',     'Car Sticker',                   'Vehicle sticker fee',                                            'fee', '500.00',   7],
-    ];
-    foreach ($bondDefaults as [$bCode, $bName, $bDesc, $bCat, $bAmt, $bSort]) {
-        $t_pdo->prepare(
-            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, status, is_system, sort_order)
-             VALUES (?, ?, ?, ?, 'fixed', ?, 'active', 1, ?)
-             ON DUPLICATE KEY UPDATE unit_amount = IF(unit_amount = 0, VALUES(unit_amount), unit_amount), is_system = 1"
-        )->execute([$bCode, $bName, $bDesc, $bCat, $bAmt, $bSort]);
-    }
-
-    // Mark completed in tenant DB
-    $t_pdo->prepare(
-        "INSERT INTO settings (setting_key, setting_value) VALUES ('setup_wizard_completed', '1')
-         ON DUPLICATE KEY UPDATE setting_value = '1'"
-    )->execute();
-
-    // Mark completed in saas_tenants (authoritative flag for tenant resolver)
-    $pdo->prepare('UPDATE saas_tenants SET wizard_completed = 1, updated_at = NOW() WHERE id = ?')
-        ->execute([$tenant_id]);
-
-    // Clear subscription cache so tenant resolver picks up new state
-    $slug_stmt = $pdo->prepare('SELECT slug FROM saas_tenants WHERE id = ? LIMIT 1');
-    $slug_stmt->execute([$tenant_id]);
-    $slug = $slug_stmt->fetchColumn();
-    if ($slug) {
-        $db_slug = str_replace('-', '_', $slug);
-        @unlink('/tmp/hoaph_sub_' . $db_slug . '.json');
-    }
-
-    return [
-        'status'  => 'success',
-        'message' => 'Setup complete! Your HOA system is ready to use.',
-    ];
-}
-
-/**
- * Skip the wizard with minimal validation (critical fields only).
- *
- * @param PDO   $pdo       SaaS DB connection
- * @param int   $tenant_id From session
- * @param array $data      (unused)
- * @return array
- */
-function handle_saas_skip_wizard(PDO $pdo, int $tenant_id, array $data): array
-{
+    $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
     try {
-        $t_pdo = get_tenant_pdo($pdo, $tenant_id);
-    } catch (\Throwable $e) {
-        error_log("SaaS wizard skip: cannot connect to tenant DB for tenant {$tenant_id}: " . $e->getMessage());
-        http_response_code(503);
-        return ['status' => 'error', 'message' => 'Cannot connect to your HOA database. Please try again.'];
-    }
+        $mail->isSMTP();
+        $mail->Host       = $host;
+        $mail->SMTPAuth   = true;
+        $mail->Username   = $user;
+        $mail->Password   = $pass;
+        $mail->SMTPSecure = $secure === 'none' ? '' : $secure;
+        $mail->Port       = $port;
+        $mail->Timeout    = 10;
 
-    $rows = $t_pdo->query('SELECT setting_key, setting_value FROM settings')->fetchAll(PDO::FETCH_KEY_PAIR);
-    $get = fn(string $key): string => (string) ($rows[$key] ?? '');
-
-    $critical = [
-        'company_name'                        => 'HOA / Subdivision Name',
-        'hoa_billing_start_month'             => 'HOA Billing Start Month',
-        'hoa_billing_start_year'              => 'HOA Billing Start Year',
-        'delinquency_unpaid_months_threshold' => 'Delinquency Threshold',
-    ];
-
-    $missing = [];
-    foreach ($critical as $key => $label) {
-        $value = $get($key);
-        if ($value === '' || $value === 'My HOA') {
-            $missing[] = $label;
+        if ($test_email === '') {
+            $mail->smtpConnect();
+            $mail->smtpClose();
+            $log("SMTP connection test to {$host}:{$port} succeeded.");
+            return ['status' => 'success', 'message' => 'SMTP connection successful! Server responded correctly.'];
         }
+
+        $rows     = $t_pdo->query("SELECT setting_key, setting_value FROM settings")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $hoa_name = $rows['company_name'] ?? 'HOA Admin';
+
+        $mail->setFrom($user, strip_tags($hoa_name));
+        $mail->addAddress($test_email);
+        $mail->isHTML(true);
+        $mail->Subject = '[' . strip_tags($hoa_name) . '] Email Configuration Test';
+        $mail->Body = '<div style="font-family:Arial,sans-serif;max-width:500px;margin:0 auto;padding:20px;">'
+            . '<h2 style="color:#16a34a;">&#9989; Email is working!</h2>'
+            . '<p>This is a test email from <strong>' . htmlspecialchars($hoa_name, ENT_QUOTES, 'UTF-8') . '</strong>\'s setup wizard.</p>'
+            . '<p style="color:#64748b;font-size:0.85em;">Sent at: ' . date('F j, Y g:i A') . '</p>'
+            . '</div>';
+        $mail->send();
+
+        $log("SMTP test email sent to: {$test_email}");
+        return ['status' => 'success', 'message' => "Test email sent to {$test_email}. Check your inbox!"];
+    } catch (\Throwable $e) {
+        $log('SMTP test failed (connection only)');
+
+        $safe_msg = 'SMTP connection failed.';
+        $raw = $e->getMessage();
+        if (preg_match('/SMTP ERROR:\s*(.+?)(?:\s*\(|$)/i', $raw, $m)) {
+            $safe_msg = 'SMTP error: ' . str_replace($pass, '***', $m[1]);
+        } elseif (stripos($raw, 'Connection refused') !== false) {
+            $safe_msg = 'Connection refused. Check the host and port.';
+        } elseif (stripos($raw, 'timed out') !== false || stripos($raw, 'timeout') !== false) {
+            $safe_msg = 'Connection timed out. Check the host and port.';
+        } elseif (stripos($raw, 'authentication') !== false || stripos($raw, 'credentials') !== false) {
+            $safe_msg = 'Authentication failed. Check your username and password.';
+        }
+
+        return ['status' => 'error', 'message' => $safe_msg];
     }
-
-    if (!empty($missing)) {
-        http_response_code(400);
-        return [
-            'status'  => 'error',
-            'message' => 'Even when skipping, these are required: ' . implode(', ', $missing) . '.',
-        ];
-    }
-
-    // Mark completed in both places
-    $t_pdo->prepare(
-        "INSERT INTO settings (setting_key, setting_value) VALUES ('setup_wizard_completed', '1')
-         ON DUPLICATE KEY UPDATE setting_value = '1'"
-    )->execute();
-
-    $pdo->prepare('UPDATE saas_tenants SET wizard_completed = 1, updated_at = NOW() WHERE id = ?')
-        ->execute([$tenant_id]);
-
-    // Clear cache
-    $slug_stmt = $pdo->prepare('SELECT slug FROM saas_tenants WHERE id = ? LIMIT 1');
-    $slug_stmt->execute([$tenant_id]);
-    $slug = $slug_stmt->fetchColumn();
-    if ($slug) {
-        $db_slug = str_replace('-', '_', $slug);
-        @unlink('/tmp/hoaph_sub_' . $db_slug . '.json');
-    }
-
-    return [
-        'status'  => 'success',
-        'message' => 'Setup skipped. You can configure these settings later from within your HOA system.',
-    ];
 }
 
-// â”€â”€ Officers (Step 7) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// â”€â”€ Officers (Step 7) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /**
  * List the officers currently staged for this tenant's HOA.
@@ -706,7 +668,7 @@ function handle_saas_get_wizard_officers(PDO $pdo, int $tenant_id): array
 
 /**
  * Create or update a single officer record. Signatures are deferred to
- * Settings (added after launch) â€” this wizard captures only name, position,
+ * Settings (added after launch) — this wizard captures only name, position,
  * and contact info.
  *
  * @param array $data { id?: int, position: string, position_label?: string,
@@ -882,9 +844,13 @@ function handle_saas_save_wizard_properties(PDO $pdo, int $tenant_id, array $dat
     $errors   = [];
     $seen_keys = [];
 
+    // 'Vacant' matches the canonical property_status lookup seed (Vacant/Occupied/
+    // For Sale/etc.) used by the tenant dashboard's status badges and vacancy
+    // counters. The previous 'active' value matched no lookup entry, so imported
+    // lots rendered with an unrecognized status and never counted as vacant.
     $stmt = $t_pdo->prepare(
         "INSERT INTO properties (block, lot, model, lot_area, status, created_at)
-         VALUES (?, ?, ?, ?, 'active', NOW())"
+         VALUES (?, ?, ?, ?, 'Vacant', NOW())"
     );
 
     $t_pdo->beginTransaction();
@@ -969,13 +935,48 @@ function handle_saas_save_wizard_properties(PDO $pdo, int $tenant_id, array $dat
         'inserted' => $inserted,
         'skipped'  => $skipped,
         'errors'   => $errors,
+        'total'    => saas_count_tenant_properties($pdo, $tenant_id),
+    ];
+}
+
+/**
+ * Count the properties that currently exist in the tenant DB. Used by the
+ * wizard to show server-truth ("142 registered") instead of trusting the
+ * client-side "imported" tally, and to warn before launch when 0 properties
+ * exist (you cannot assign homeowners to lots that were never persisted).
+ *
+ * Returns -1 if the tenant DB is unreachable so the UI can degrade gracefully
+ * rather than falsely reporting "0 properties".
+ */
+function saas_count_tenant_properties(PDO $pdo, int $tenant_id): int
+{
+    try {
+        $t_pdo = get_tenant_pdo($pdo, $tenant_id);
+        return (int) $t_pdo->query('SELECT COUNT(*) FROM properties')->fetchColumn();
+    } catch (\Throwable $e) {
+        error_log("SaaS wizard property count: tenant {$tenant_id}: " . $e->getMessage());
+        return -1;
+    }
+}
+
+/**
+ * GET endpoint: real property count for the tenant, so the Review step and
+ * the properties step can show what actually landed in the HOA database.
+ *
+ * @return array{status: string, data: array{count: int}}
+ */
+function handle_saas_get_wizard_properties_summary(PDO $pdo, int $tenant_id): array
+{
+    return [
+        'status' => 'success',
+        'data'   => ['count' => saas_count_tenant_properties($pdo, $tenant_id)],
     ];
 }
 
 // â”€â”€ Launch HOA (replaces complete_wizard's invite-and-finalize work) â”€â”€â”€â”€â”€â”€â”€â”€
 
 /**
- * Invite officers as tenant users. Idempotent â€” if a user already exists
+ * Invite officers as tenant users. Idempotent — if a user already exists
  * with the officer's email, the officer's `linked_user_id` is updated
  * but no second account is created (no enumeration oracle).
  *
@@ -1000,7 +1001,7 @@ function _saas_wizard_invite_officers_as_users(PDO $t_pdo, string $registrant_em
 
     foreach ($officers as $officer) {
         $email = (string)$officer['email'];
-        // Skip the registrant â€” they're already the superadmin.
+        // Skip the registrant — they're already the superadmin.
         if (strcasecmp($email, $registrant_email) === 0) {
             continue;
         }
@@ -1091,7 +1092,7 @@ function _saas_wizard_invite_officers_as_users(PDO $t_pdo, string $registrant_em
 
 /**
  * Persist DPA and Terms acceptance with full audit metadata (RA 10173 Â§16
- * requires evidence of consent â€” capture timestamp, user, IP, UA).
+ * requires evidence of consent — capture timestamp, user, IP, UA).
  */
 function _saas_wizard_persist_consent(PDO $t_pdo, int $registrant_user_id_local): void
 {
@@ -1123,19 +1124,25 @@ function _saas_wizard_persist_consent(PDO $t_pdo, int $registrant_user_id_local)
 }
 
 /**
- * Atomic launch endpoint â€” replaces the bare `complete_wizard` call.
+ * Launch endpoint — replaces the bare `complete_wizard` call.
  *
  * Performs (in order, all server-side):
- *   1. Validate required settings + DPA + Terms acceptance
- *   2. Seed Chart of Accounts (idempotent â€” INSERT IGNORE)
- *   3. Invite officers as tenant users with strong temp passwords
+ *   1. Validate required settings + billing rate + DPA/Terms acceptance
+ *   2. Seed the starter products_services catalog (dues/membership/bonds)
+ *   3. Invite officers + staged team members as tenant users with strong temp passwords
  *   4. Persist consent evidence (RA 10173)
- *   5. Mark `setup_wizard_completed = 1` in tenant DB and saas_tenants
- *   6. Clear subscription cache so tenant resolver lets the user in
+ *   5. Mark `setup_wizard_completed = 1` in the tenant DB
+ *   6. Mark `saas_tenants.wizard_completed = 1` (separate SaaS-DB connection)
+ *   7. Clear subscription cache so tenant resolver lets the user in
  *
- * The frontend animates a phased loading UI; this single backend call
- * runs the work atomically so partial failures cannot leave a tenant
- * half-launched.
+ * Steps 2-5 run inside a single tenant-DB transaction: a mid-phase failure
+ * rolls back to "not yet launched" instead of leaving catalog rows/accounts
+ * committed with the completion flag never set. Step 6 is on a *separate*
+ * PDO connection (the SaaS DB) and can't share that transaction — it's a
+ * single idempotent UPDATE instead, safe to retry if it ever fails after
+ * step 5 already committed (the tenant resolver re-checks this flag on
+ * every request, so a transient failure here just delays access by one
+ * retry, it doesn't corrupt anything).
  *
  * @param array $data { accept_terms: bool, accept_dpa: bool }
  * @return array{status: string, message: string, summary?: array}
@@ -1155,7 +1162,7 @@ function handle_saas_launch_hoa(PDO $pdo, int $tenant_id, int $saas_user_id, arr
 
     // Reuse complete_wizard's hard validation of required wizard fields.
     // We do that by running the validation portion inline (not the marker
-    // write â€” we do that ourselves at the end after the multi-step launch).
+    // write — we do that ourselves at the end after the multi-step launch).
     try {
         $t_pdo = get_tenant_pdo($pdo, $tenant_id);
     } catch (\Throwable $e) {
@@ -1190,6 +1197,72 @@ function handle_saas_launch_hoa(PDO $pdo, int $tenant_id, int $saas_user_id, arr
         ];
     }
 
+    // Validate the billing rate itself — dues_billing_mode being *set* isn't
+    // enough; handle_saas_complete_wizard() (deleted, folded in here) used to
+    // require this too. Without it, a tenant could launch with a billing mode
+    // chosen but a zero/blank rate, and — since handle_saas_save_wizard()'s own
+    // MONTHLY_DUES upsert is itself guarded by unit_amount > 0 — never get a
+    // MONTHLY_DUES product at all.
+    $mode = $get('dues_billing_mode');
+    if ($mode === 'per_sqm' && (float) $get('pesos_per_sqm') <= 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Please set the per-sqm billing rate in Step 2.'];
+    }
+    if ($mode === 'flat_rate' && (float) $get('flat_rate_amount') <= 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Please set the flat rate amount in Step 2.'];
+    }
+
+    // Everything from here through the tenant-DB completion marker runs in a
+    // single transaction: a mid-phase failure (e.g. a dropped connection
+    // during officer/team invites) now rolls back cleanly to "not yet
+    // launched, safe to retry" instead of leaving catalog rows/accounts
+    // committed while the completion flag never gets set. True atomicity
+    // with the SaaS-DB-side saas_tenants.wizard_completed update below isn't
+    // possible (separate PDO connection) — that step is a single idempotent
+    // UPDATE, retried by the tenant resolver's own polling, so the small gap
+    // there is far more tolerable than the previous non-transactional version.
+    $t_pdo->beginTransaction();
+    try {
+
+    // Seed products_services starter catalog. Re-seed MONTHLY_DUES here too
+    // (not just relying on Step 2's save side effect) so launch always
+    // guarantees a complete starter catalog, plus the membership fee +
+    // bond/car-sticker defaults that were only ever seeded by the orphaned
+    // handle_saas_complete_wizard() (never called by the frontend).
+    $pt = ($mode === 'flat_rate') ? 'fixed' : 'per_sqm';
+    $ua = ($pt === 'fixed') ? $get('flat_rate_amount') : $get('pesos_per_sqm');
+    $t_pdo->prepare(
+        "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, is_recurring, recurrence_interval, status, is_system, sort_order)
+         VALUES ('MONTHLY_DUES', 'Monthly Dues', 'Regular monthly homeowner association dues', 'dues', ?, ?, 1, 'monthly', 'active', 1, 1)
+         ON DUPLICATE KEY UPDATE pricing_type = VALUES(pricing_type), unit_amount = VALUES(unit_amount), is_system = 1"
+    )->execute([$pt, $ua]);
+
+    $mem = $get('membership_fee_per_sqm');
+    if ((float)$mem <= 0) {
+        $mem = bcmul((string)($ua ?: '8.00'), '3', 2);
+    }
+    $t_pdo->prepare(
+        "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, status, is_system, sort_order)
+         VALUES ('MEMBERSHIP_FEE', 'Membership Fee', 'One-time HOA membership fee calculated per square meter', 'fee', 'per_sqm', ?, 'active', 1, 2)
+         ON DUPLICATE KEY UPDATE unit_amount = VALUES(unit_amount), is_system = 1"
+    )->execute([$mem]);
+
+    $bondDefaults = [
+        ['BOND_INTERIOR', 'Construction Bond - Interior', 'Refundable construction bond for interior renovations', 'bond', '10000.00', 3],
+        ['BOND_EXTERIOR', 'Construction Bond - Exterior', 'Refundable construction bond for exterior renovations', 'bond', '20000.00', 4],
+        ['BOND_NR_INTERIOR', 'Non-Refundable Fee - Interior', 'Non-refundable processing fee for interior construction bond', 'fee', '1000.00', 5],
+        ['BOND_NR_EXTERIOR', 'Non-Refundable Fee - Exterior', 'Non-refundable processing fee for exterior construction bond', 'fee', '2000.00', 6],
+        ['CAR_STICKER',     'Car Sticker',                   'Vehicle sticker fee',                                            'fee', '500.00',   7],
+    ];
+    foreach ($bondDefaults as [$bCode, $bName, $bDesc, $bCat, $bAmt, $bSort]) {
+        $t_pdo->prepare(
+            "INSERT INTO products_services (code, name, description, category, pricing_type, unit_amount, status, is_system, sort_order)
+             VALUES (?, ?, ?, ?, 'fixed', ?, 'active', 1, ?)
+             ON DUPLICATE KEY UPDATE unit_amount = IF(unit_amount = 0, VALUES(unit_amount), unit_amount), is_system = 1"
+        )->execute([$bCode, $bName, $bDesc, $bCat, $bAmt, $bSort]);
+    }
+
     // Look up the registrant's email so we can skip re-inviting them.
     $reg = $pdo->prepare(
         'SELECT u.email FROM saas_users u WHERE u.id = ? AND u.tenant_id = ? LIMIT 1'
@@ -1208,15 +1281,31 @@ function handle_saas_launch_hoa(PDO $pdo, int $tenant_id, int $saas_user_id, arr
     // â”€â”€ Phase 2: Officer invites â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     $officer_summary = _saas_wizard_invite_officers_as_users($t_pdo, $registrant_email);
 
+    // Team invites (staged in Step 8; previously never applied — the response
+    // below already referenced $team_summary before this call existed).
+    $team_summary = _saas_wizard_invite_team_as_users($t_pdo, $registrant_email);
+
     // â”€â”€ Phase 3: Consent evidence â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     _saas_wizard_persist_consent($t_pdo, $reg_local_id);
 
-    // â”€â”€ Phase 4: Mark complete â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // â”€â”€ Phase 4: Mark complete (tenant DB) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     $t_pdo->prepare(
         "INSERT INTO settings (setting_key, setting_value) VALUES ('setup_wizard_completed', '1')
          ON DUPLICATE KEY UPDATE setting_value = '1'"
     )->execute();
 
+    $t_pdo->commit();
+    } catch (\Throwable $e) {
+        $t_pdo->rollBack();
+        error_log("SaaS wizard launch: tenant {$tenant_id} rolled back: " . $e->getMessage());
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Launch failed partway through — nothing was saved. Please try again.'];
+    }
+
+    // SaaS-DB-side completion flag — separate connection, can't share the
+    // tenant-DB transaction above, but this single idempotent UPDATE is safe
+    // to simply retry (the tenant resolver re-checks wizard_completed on
+    // every request) if it ever fails after the tenant DB already committed.
     $pdo->prepare('UPDATE saas_tenants SET wizard_completed = 1, updated_at = NOW() WHERE id = ?')
         ->execute([$tenant_id]);
 
@@ -1238,6 +1327,7 @@ function handle_saas_launch_hoa(PDO $pdo, int $tenant_id, int $saas_user_id, arr
             'officer_errors'   => $officer_summary['errors'],
             'team_invited'     => $team_summary['invited'],
             'team_errors'      => $team_summary['errors'],
+            'property_count'   => saas_count_tenant_properties($pdo, $tenant_id),
         ],
     ];
 }
@@ -1398,9 +1488,16 @@ function _saas_wizard_invite_team_as_users(PDO $t_pdo, string $registrant_email)
     $existing->execute(array_values($emails));
     $already = array_map('strtolower', (array)$existing->fetchAll(PDO::FETCH_COLUMN));
 
+    // users.role is a strict ENUM (superadmin/admin/cashier/auditor/staff/
+    // inventory/treasurer/guard) that does not include 'manager' — map the
+    // staged team-invite role vocabulary (SAAS_WIZARD_TEAM_ROLES, used for
+    // display/validation) onto a valid enum value at insert time, mirroring
+    // SAAS_WIZARD_OFFICER_ROLE_MAP's approach for officers.
+    $team_role_map = ['admin' => 'admin', 'manager' => 'staff', 'treasurer' => 'treasurer', 'auditor' => 'auditor'];
+
     $ins = $t_pdo->prepare(
-        "INSERT INTO users (full_name, email, username, password_hash, role, must_change_password, created_at)
-         VALUES (?, ?, ?, ?, ?, 1, NOW())"
+        "INSERT INTO users (username, password, role, first_name, last_name, email, status, must_change_password, password_changed_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'active', 1, NULL, NOW())"
     );
 
     foreach ($invites as $inv) {
@@ -1408,8 +1505,17 @@ function _saas_wizard_invite_team_as_users(PDO $t_pdo, string $registrant_email)
         if ($email === '' || $email === strtolower($registrant_email)) continue;
         if (in_array($email, $already, true)) continue;
 
-        $role = (string)($inv['role'] ?? 'admin');
-        if (!in_array($role, SAAS_WIZARD_TEAM_ROLES, true)) $role = 'admin';
+        $team_role = (string)($inv['role'] ?? 'admin');
+        if (!in_array($team_role, SAAS_WIZARD_TEAM_ROLES, true)) $team_role = 'admin';
+        $role = $team_role_map[$team_role] ?? 'admin';
+
+        // Split full_name into first/last (best-effort) — users.first_name/
+        // last_name are NOT NULL and full_name itself is a generated column,
+        // so it cannot be inserted into directly (mirrors the officer invite
+        // path's name handling).
+        $name_parts = preg_split('/\s+/u', trim((string)($inv['full_name'] ?? '')), 2);
+        $first_name = (string)($name_parts[0] ?? '') ?: 'Team';
+        $last_name  = (string)($name_parts[1] ?? '');
 
         // Username = local part of email + suffix on collision
         $base_user = preg_replace('/[^a-z0-9._-]/', '', strstr($email, '@', true)) ?: 'user';
@@ -1428,11 +1534,12 @@ function _saas_wizard_invite_team_as_users(PDO $t_pdo, string $registrant_email)
 
         try {
             $ins->execute([
-                substr((string)($inv['full_name'] ?? ''), 0, 150),
-                $email,
                 $username,
                 $hash,
                 $role,
+                substr($first_name, 0, 50),
+                substr($last_name, 0, 50),
+                $email,
             ]);
             $summary['invited']++;
         } catch (\Throwable $e) {

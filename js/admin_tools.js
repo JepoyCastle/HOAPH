@@ -1,14 +1,14 @@
-/**
- * Admin Tools Module — Module Management, Backup & Export, Portal Editor
+﻿/**
+ * Admin Tools Module â€” Module Management, Backup & Export, Portal Editor
  */
 (function() {
 
-// ═══════════════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // #53  MODULE MANAGEMENT
-// ═══════════════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
 const MODULES = [
-    // Core modules — always visible, toggle disabled
+    // Core modules â€” always visible, toggle disabled
     { key: 'dashboard', label: 'Dashboard', group: 'Core', core: true },
     { key: 'properties', label: 'Properties', group: 'Core', core: true },
     { key: 'owners', label: 'Homeowners', group: 'Core', core: true },
@@ -29,7 +29,6 @@ const MODULES = [
     { key: 'transaction_history', label: 'General Ledger', group: 'Accounting', requires: 'chart_of_accounts' },
     { key: 'financial_reports', label: 'Financial Reports', group: 'Accounting', requires: 'chart_of_accounts' },
     { key: 'tenants', label: 'Tenants', group: 'Community' },
-    { key: 'property_transfer', label: 'Property Transfer', group: 'Community' },
     { key: 'communications', label: 'Messages', group: 'Community' },
     { key: 'announcements', label: 'Announcements', group: 'Community' },
     { key: 'events', label: 'Events', group: 'Community' },
@@ -93,7 +92,7 @@ App.renderModuleManagementPage = async function(container) {
                     ${depNote}
                 </div>
                 <div class="form-check form-switch mb-0">
-                    <input class="form-check-input ${isCore ? '' : 'module-toggle'}" type="checkbox" data-key="${settingKey}" ${m.requires ? `data-requires="${m.requires}"` : ''} ${isOn ? 'checked' : ''} ${isDisabled ? 'disabled' : ''} style="width:3em;height:1.5em;cursor:${isDisabled ? 'not-allowed' : 'pointer'}" ${isCore ? 'title="Core module — cannot be disabled"' : ''}>
+                    <input class="form-check-input ${isCore ? '' : 'module-toggle'}" type="checkbox" data-key="${settingKey}" ${m.requires ? `data-requires="${m.requires}"` : ''} ${isOn ? 'checked' : ''} ${isDisabled ? 'disabled' : ''} style="width:3em;height:1.5em;cursor:${isDisabled ? 'not-allowed' : 'pointer'}" ${isCore ? 'title="Core module â€” cannot be disabled"' : ''}>
                 </div>
             </div>`;
         }).join('');
@@ -113,7 +112,7 @@ App.renderModuleManagementPage = async function(container) {
             const val = sw.checked ? '1' : '0';
             sw.disabled = true;
 
-            // Build payload — cascade dependents: disable all when parent off,
+            // Build payload â€” cascade dependents: disable all when parent off,
             // reset to off when parent is first enabled (prevent auto-show)
             const payload = { [key]: val };
             const moduleKey = key.replace('module_', '').replace('_enabled', '');
@@ -177,9 +176,9 @@ App.renderModuleManagementPage = async function(container) {
 };
 
 
-// ═══════════════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // #52  BACKUP & EXPORT
-// ═══════════════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
 const EXPORTABLE_TABLES = [
     'properties', 'owners', 'payments', 'expenses', 'budget_items',
@@ -314,9 +313,9 @@ App.renderBackupExportPage = async function(container) {
 };
 
 
-// ═══════════════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // #51  WEB PORTAL EDITOR
-// ═══════════════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
 const PORTAL_SETTINGS_KEYS = [
     'portal_primary_color', 'portal_accent_color',
@@ -329,31 +328,31 @@ const PORTAL_SETTINGS_KEYS = [
     'portal_feature_cards'
 ];
 
-// Feature catalog — maps feature keys to defaults and module dependencies
+// Feature catalog â€” maps feature keys to defaults and module dependencies
 const FEATURE_CATALOG = {
-    billing:     { icon:'💰', title:'Billing & SOA',      desc:'View your statement of account and payment history anytime',              module:null },
-    documents:   { icon:'📋', title:'Document Requests',   desc:'Request clearances, certifications, and official HOA documents',          module:null },
-    booking:     { icon:'🗳️', title:'Facility Booking',    desc:'Reserve the clubhouse and community amenities online',                    module:'module_bookings_enabled' },
-    events:      { icon:'📣', title:'Events & Notices',     desc:'Stay updated with community events and important announcements',          module:'module_events_enabled' },
-    messaging:   { icon:'💬', title:'Direct Messaging',     desc:'Communicate with the HOA office and gate security',                       module:'module_communications_enabled' },
-    vehicles:    { icon:'🚗', title:'Vehicle & Visitors',   desc:'Manage car stickers and pre-register visitors',                           module:'module_stickers_enabled' },
-    violations:  { icon:'⚠️', title:'Violations',           desc:'Track HOA rule violations and penalties for your property',                module:'module_violations_enabled' },
-    announcements:{icon:'📢', title:'Announcements',        desc:'Read community announcements and important notices',                       module:'module_announcements_enabled' },
-    payments:    { icon:'💳', title:'Payment Proofs',       desc:'Upload payment proof receipts for verification',                           module:null },
-    calculator:  { icon:'🧮', title:'Dues Calculator',      desc:'Calculate monthly dues and estimate future payments',                      module:null },
-    community:   { icon:'👥', title:'Community Stats',       desc:'View community information and homeowner statistics',                      module:null },
-    visitors:    { icon:'🏠', title:'My Visitors',           desc:'Pre-register visitors for faster gate entry',                              module:null },
-    settings:    { icon:'⚙️', title:'Account Settings',     desc:'Manage your portal account, password, and preferences',                    module:null },
-    custom:      { icon:'💡', title:'Custom',                desc:'',                                                                         module:null }
+    billing:     { icon:'ðŸ’°', title:'Billing & SOA',      desc:'View your statement of account and payment history anytime',              module:null },
+    documents:   { icon:'ðŸ“‹', title:'Document Requests',   desc:'Request clearances, certifications, and official HOA documents',          module:null },
+    booking:     { icon:'ðŸ—³ï¸', title:'Facility Booking',    desc:'Reserve the clubhouse and community amenities online',                    module:'module_bookings_enabled' },
+    events:      { icon:'ðŸ“£', title:'Events & Notices',     desc:'Stay updated with community events and important announcements',          module:'module_events_enabled' },
+    messaging:   { icon:'ðŸ’¬', title:'Direct Messaging',     desc:'Communicate with the HOA office and gate security',                       module:'module_communications_enabled' },
+    vehicles:    { icon:'ðŸš—', title:'Vehicle & Visitors',   desc:'Manage car stickers and pre-register visitors',                           module:'module_stickers_enabled' },
+    violations:  { icon:'âš ï¸', title:'Violations',           desc:'Track HOA rule violations and penalties for your property',                module:'module_violations_enabled' },
+    announcements:{icon:'ðŸ“¢', title:'Announcements',        desc:'Read community announcements and important notices',                       module:'module_announcements_enabled' },
+    payments:    { icon:'ðŸ’³', title:'Payment Proofs',       desc:'Upload payment proof receipts for verification',                           module:null },
+    calculator:  { icon:'ðŸ§®', title:'Dues Calculator',      desc:'Calculate monthly dues and estimate future payments',                      module:null },
+    community:   { icon:'ðŸ‘¥', title:'Community Stats',       desc:'View community information and homeowner statistics',                      module:null },
+    visitors:    { icon:'ðŸ ', title:'My Visitors',           desc:'Pre-register visitors for faster gate entry',                              module:null },
+    settings:    { icon:'âš™ï¸', title:'Account Settings',     desc:'Manage your portal account, password, and preferences',                    module:null },
+    custom:      { icon:'ðŸ’¡', title:'Custom',                desc:'',                                                                         module:null }
 };
 
 const DEFAULT_FEATURE_CARDS = [
-    { feature:'billing',   icon:'💰', title:'Billing & SOA',      desc:'View your statement of account and payment history anytime',        visible:true },
-    { feature:'documents', icon:'📋', title:'Document Requests',   desc:'Request clearances, certifications, and official HOA documents',    visible:true },
-    { feature:'booking',   icon:'🗳️', title:'Facility Booking',    desc:'Reserve the clubhouse and community amenities online',              visible:true },
-    { feature:'events',    icon:'📣', title:'Events & Notices',     desc:'Stay updated with community events and important announcements',    visible:true },
-    { feature:'messaging', icon:'💬', title:'Direct Messaging',     desc:'Communicate with the HOA office and gate security',                 visible:true },
-    { feature:'vehicles',  icon:'🚗', title:'Vehicle & Visitors',   desc:'Manage car stickers and pre-register visitors',                     visible:true }
+    { feature:'billing',   icon:'ðŸ’°', title:'Billing & SOA',      desc:'View your statement of account and payment history anytime',        visible:true },
+    { feature:'documents', icon:'ðŸ“‹', title:'Document Requests',   desc:'Request clearances, certifications, and official HOA documents',    visible:true },
+    { feature:'booking',   icon:'ðŸ—³ï¸', title:'Facility Booking',    desc:'Reserve the clubhouse and community amenities online',              visible:true },
+    { feature:'events',    icon:'ðŸ“£', title:'Events & Notices',     desc:'Stay updated with community events and important announcements',    visible:true },
+    { feature:'messaging', icon:'ðŸ’¬', title:'Direct Messaging',     desc:'Communicate with the HOA office and gate security',                 visible:true },
+    { feature:'vehicles',  icon:'ðŸš—', title:'Vehicle & Visitors',   desc:'Manage car stickers and pre-register visitors',                     visible:true }
 ];
 
 // Preset themes for Portal Editor
@@ -508,7 +507,7 @@ App.renderPortalEditorPage = async function(container) {
                         </div>
                         <div class="mb-3">
                             <label class="form-label fw-bold">Footer Text</label>
-                            <input type="text" class="form-control" id="pe-footer" value="${this.sanitizeHTML(footer)}" placeholder="e.g. © 2026 La Belle HOA" maxlength="200">
+                            <input type="text" class="form-control" id="pe-footer" value="${this.sanitizeHTML(footer)}" placeholder="e.g. Â© 2026 La Belle HOA" maxlength="200">
                         </div>
                     </div>
                 </div>
@@ -557,7 +556,7 @@ App.renderPortalEditorPage = async function(container) {
         presetWrap.appendChild(btn);
     });
 
-    // ── Feature Cards Editor ──
+    // â”€â”€ Feature Cards Editor â”€â”€
     let fcCards = JSON.parse(JSON.stringify(featureCards)); // deep clone
     // Backfill feature key for legacy cards that don't have one
     fcCards.forEach(c => { if (!c.feature) { const match = Object.entries(FEATURE_CATALOG).find(([,v]) => v.title === c.title); c.feature = match ? match[0] : 'custom'; } });
@@ -626,7 +625,7 @@ App.renderPortalEditorPage = async function(container) {
         renderFCEditor();
     });
 
-    // ── Module Toggles ──
+    // â”€â”€ Module Toggles â”€â”€
     const MODULE_DEFS = [
         { key: 'module_violations_enabled', label: 'Violations', icon: 'bi-exclamation-triangle', desc: 'HOA rule violations tracking' },
         { key: 'module_stickers_enabled', label: 'Car Stickers', icon: 'bi-car-front', desc: 'Vehicle sticker management' },
@@ -680,7 +679,7 @@ App.renderPortalEditorPage = async function(container) {
     syncPair('pe-grad-start', 'pe-grad-start-hex');
     syncPair('pe-grad-end', 'pe-grad-end-hex');
 
-    // Live preview updater — full dashboard mockup showing all themed elements
+    // Live preview updater â€” full dashboard mockup showing all themed elements
     const updatePreview = () => {
         const primC = document.getElementById('pe-primary').value;
         const accentC = document.getElementById('pe-accent').value;
@@ -732,24 +731,24 @@ App.renderPortalEditorPage = async function(container) {
                 <div style="flex:1;padding:.5rem;overflow:hidden">
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.4rem">
                         <div style="font-size:.55rem;font-weight:700;color:#1e293b">Dashboard</div>
-                        <div style="font-size:.35rem;color:#94a3b8">Mon, Apr 6 • 10:30 AM</div>
+                        <div style="font-size:.35rem;color:#94a3b8">Mon, Apr 6 â€¢ 10:30 AM</div>
                     </div>
                     <!-- Property Card -->
                     <div style="background:linear-gradient(135deg,${gStart} 0%,${gEnd} 100%);color:#fff;border-radius:.4rem;padding:.45rem .55rem;margin-bottom:.4rem;position:relative">
-                        <div style="font-size:.6rem;font-weight:800">Block 5 A· Lot 8</div>
+                        <div style="font-size:.6rem;font-weight:800">Block 5 AÂ· Lot 8</div>
                         <div style="font-size:.4rem;opacity:.85;margin-top:.05rem">JUAN DELA CRUZ</div>
-                        <div style="font-size:.32rem;opacity:.55;margin-top:.15rem;display:flex;gap:.5rem"><span>📐 100 sqm</span><span>✉ juan@email.com</span></div>
+                        <div style="font-size:.32rem;opacity:.55;margin-top:.15rem;display:flex;gap:.5rem"><span>ðŸ“ 100 sqm</span><span>âœ‰ juan@email.com</span></div>
                         <div style="position:absolute;right:.5rem;top:.4rem;background:rgba(255,255,255,.2);backdrop-filter:blur(4px);border-radius:.25rem;padding:.12rem .35rem;font-size:.35rem;font-weight:600">Good Standing</div>
                     </div>
                     <!-- Stat Cards with Icon Circles -->
                     <div style="display:flex;gap:.3rem;margin-bottom:.4rem">
                         <div style="flex:1;background:#fff;border-radius:.3rem;padding:.3rem;display:flex;align-items:center;gap:.25rem;border:1px solid #e2e8f0">
                             <div style="width:20px;height:20px;border-radius:.25rem;background:${pLight};display:flex;align-items:center;justify-content:center"><i class="bi bi-wallet2" style="font-size:.45rem;color:${accentC}"></i></div>
-                            <div><div style="font-size:.3rem;font-weight:700;color:#94a3b8;letter-spacing:.3px">OUTSTANDING</div><div style="font-size:.5rem;font-weight:800;color:#ef4444">₱2,400</div></div>
+                            <div><div style="font-size:.3rem;font-weight:700;color:#94a3b8;letter-spacing:.3px">OUTSTANDING</div><div style="font-size:.5rem;font-weight:800;color:#ef4444">â‚±2,400</div></div>
                         </div>
                         <div style="flex:1;background:#fff;border-radius:.3rem;padding:.3rem;display:flex;align-items:center;gap:.25rem;border:1px solid #e2e8f0">
                             <div style="width:20px;height:20px;border-radius:.25rem;background:${pLight};display:flex;align-items:center;justify-content:center"><i class="bi bi-check-circle-fill" style="font-size:.45rem;color:${accentC}"></i></div>
-                            <div><div style="font-size:.3rem;font-weight:700;color:#94a3b8;letter-spacing:.3px">TOTAL PAID</div><div style="font-size:.5rem;font-weight:800;color:#16a34a">₱24,000</div></div>
+                            <div><div style="font-size:.3rem;font-weight:700;color:#94a3b8;letter-spacing:.3px">TOTAL PAID</div><div style="font-size:.5rem;font-weight:800;color:#16a34a">â‚±24,000</div></div>
                         </div>
                         <div style="flex:1;background:#fff;border-radius:.3rem;padding:.3rem;display:flex;align-items:center;gap:.25rem;border:1px solid #e2e8f0">
                             <div style="width:20px;height:20px;border-radius:.25rem;background:${pLight};display:flex;align-items:center;justify-content:center"><i class="bi bi-calendar-fill" style="font-size:.45rem;color:${accentC}"></i></div>
@@ -759,18 +758,18 @@ App.renderPortalEditorPage = async function(container) {
                     <!-- Info Banner -->
                     <div style="background:${pLight};border:1px solid ${pLighter};border-radius:.3rem;padding:.25rem .4rem;margin-bottom:.4rem;font-size:.35rem;color:${pHover};display:flex;align-items:center;gap:.25rem">
                         <i class="bi bi-info-circle-fill" style="color:${accentC};font-size:.4rem"></i>
-                        <span>Next dues of <b>₱800</b> due on <b style="color:${accentC}">Apr 30</b></span>
+                        <span>Next dues of <b>â‚±800</b> due on <b style="color:${accentC}">Apr 30</b></span>
                     </div>
                     <!-- Recent Payments with accent headers & badges -->
                     <div style="background:#fff;border-radius:.3rem;padding:.3rem .35rem;border:1px solid #e2e8f0;margin-bottom:.35rem">
                         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.2rem">
                             <div style="font-size:.42rem;font-weight:700;color:#1e293b;display:flex;align-items:center;gap:.2rem"><i class="bi bi-receipt" style="color:${accentC}"></i> Recent Payments</div>
-                            <div style="font-size:.32rem;color:${accentC};font-weight:600">→ Full Statement</div>
+                            <div style="font-size:.32rem;color:${accentC};font-weight:600">â†’ Full Statement</div>
                         </div>
                         <table style="width:100%;font-size:.34rem;border-collapse:collapse">
                             <tr style="color:${accentC};font-weight:700;border-bottom:1px solid #f1f5f9"><td>DATE</td><td>TYPE</td><td style="text-align:right">AMOUNT</td></tr>
-                            <tr style="border-bottom:1px solid #f8fafc"><td style="color:#64748b">Mar 17</td><td style="color:#64748b">Monthly Dues</td><td style="text-align:right;font-weight:600">₱800</td></tr>
-                            <tr><td style="color:#64748b">Nov 13</td><td style="color:#64748b">Monthly Dues</td><td style="text-align:right;font-weight:600">₱2,400</td></tr>
+                            <tr style="border-bottom:1px solid #f8fafc"><td style="color:#64748b">Mar 17</td><td style="color:#64748b">Monthly Dues</td><td style="text-align:right;font-weight:600">â‚±800</td></tr>
+                            <tr><td style="color:#64748b">Nov 13</td><td style="color:#64748b">Monthly Dues</td><td style="text-align:right;font-weight:600">â‚±2,400</td></tr>
                         </table>
                     </div>
                     <!-- Arrears with status badges -->
@@ -778,8 +777,8 @@ App.renderPortalEditorPage = async function(container) {
                         <div style="font-size:.42rem;font-weight:700;color:#1e293b;display:flex;align-items:center;gap:.2rem;margin-bottom:.2rem"><i class="bi bi-exclamation-circle" style="color:${accentC}"></i> Unpaid Arrears</div>
                         <table style="width:100%;font-size:.34rem;border-collapse:collapse">
                             <tr style="color:${accentC};font-weight:700;border-bottom:1px solid #f1f5f9"><td>PERIOD</td><td>AMOUNT</td><td>STATUS</td></tr>
-                            <tr style="border-bottom:1px solid #f8fafc"><td style="color:#64748b">Feb 2026</td><td style="font-weight:600">₱800</td><td><span style="background:#fef2f2;color:#dc2626;padding:.05rem .25rem;border-radius:.3rem;font-size:.3rem;font-weight:600">Unpaid</span></td></tr>
-                            <tr><td style="color:#64748b">Jan 2026</td><td style="font-weight:600">₱800</td><td><span style="background:#f0fdf4;color:#16a34a;padding:.05rem .25rem;border-radius:.3rem;font-size:.3rem;font-weight:600">Paid</span></td></tr>
+                            <tr style="border-bottom:1px solid #f8fafc"><td style="color:#64748b">Feb 2026</td><td style="font-weight:600">â‚±800</td><td><span style="background:#fef2f2;color:#dc2626;padding:.05rem .25rem;border-radius:.3rem;font-size:.3rem;font-weight:600">Unpaid</span></td></tr>
+                            <tr><td style="color:#64748b">Jan 2026</td><td style="font-weight:600">â‚±800</td><td><span style="background:#f0fdf4;color:#16a34a;padding:.05rem .25rem;border-radius:.3rem;font-size:.3rem;font-weight:600">Paid</span></td></tr>
                         </table>
                     </div>
                     <!-- Themed UI elements row -->
@@ -853,7 +852,6 @@ App.buildSidebarLinks = async function() {
             { path: 'properties', icon: 'building', text: 'Properties'},
             { path: 'owners', icon: 'people', text: 'Homeowners'},
             { path: 'tenants', icon: 'person-lines-fill', text: 'Tenants'},
-            { path: 'property_transfer', icon: 'arrow-left-right', text: 'Property Transfer'},
             { path: 'stickers', icon: 'car-front-fill', text: 'Car Stickers' },
             { path: 'concerns', icon: 'chat-left-text', text: 'Concerns' },
             { path: 'violations', icon: 'exclamation-octagon', text: 'Violations' },
@@ -868,7 +866,8 @@ App.buildSidebarLinks = async function() {
             { path: 'invoices', icon: 'receipt', text: 'Invoices' },
             { path: 'products_services', icon: 'tags', text: 'Products & Services' },
             { path: 'discount_rules', icon: 'percent', text: 'Discounts' },
-            { path: 'dues_matrix', icon: 'grid-3x3', text: 'Dues Matrix' }
+            { path: 'dues_matrix', icon: 'grid-3x3', text: 'Dues Matrix' },
+            { path: 'bulk_dues', icon: 'calendar2-range', text: 'Bulk Dues' }
         ],
         'Accounting': [
             { path: 'chart_of_accounts', icon: 'journal-bookmark', text: 'Chart of Accounts' },
@@ -902,6 +901,12 @@ App.buildSidebarLinks = async function() {
             { path: 'module_management', icon: 'toggles', text: 'Module Management' },
             { path: 'backup_export', icon: 'cloud-download', text: 'Backup & Export' },
             { path: 'portal_editor', icon: 'palette', text: 'Portal Editor' },
+            { path: 'approval_inbox', icon: 'inbox-fill', text: 'Approval Inbox' },
+            { path: 'tenant_health', icon: 'activity', text: 'Tenant Health' },
+            { path: 'impersonation', icon: 'person-badge', text: 'Impersonation' },
+            { path: 'bank_reconciliation', icon: 'bank2', text: 'Bank Reconciliation' },
+            { path: 'dashboard_designer', icon: 'grid-3x3-gap-fill', text: 'Dashboard Designer' },
+            { path: 'workflow_builder', icon: 'diagram-3', text: 'Workflow Builder' },
             { path: 'feature_roadmap', icon: 'map', text: 'Feature Roadmap' }
         ]
     };
@@ -921,14 +926,14 @@ App.buildSidebarLinks = async function() {
         'reconciliation', 'audit_reports', 'budget',
         'construction_permits', 'refunds', 'bonds',
         'inventory', 'rentals', 'bookings', 'maintenance',
-        'property_transfer', 'facilities', 'dhsud_reports',
+        'facilities', 'dhsud_reports',
         'audit_center',
     ];
     const currentPlan = this.settings?.saas_plan || 'community';
     const planOrder = { standard: 2, professional: 2, enterprise: 2, trial: 2, community: 2 };
     const currentPlanLevel = planOrder[currentPlan] ?? 2;
 
-    // Module dependency map — child modules require their parent to be enabled
+    // Module dependency map â€” child modules require their parent to be enabled
     const moduleDependencies = {
         journal_entries: 'chart_of_accounts',
         fund_transfers: 'chart_of_accounts',
@@ -978,19 +983,19 @@ App.buildSidebarLinks = async function() {
     return html;
 };
 
-// ═══════════════════════════════════════════════════════════════════════════
-// FEATURE ROADMAP — Comprehensive development tracker with detailed specs
-// ═══════════════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// FEATURE ROADMAP â€” Comprehensive development tracker with detailed specs
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
 const ROADMAP_DATA = [
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     // PROPERTY & RESIDENT MANAGEMENT
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     {
         id: 1, cat: 'Property & Resident Management', icon: 'houses', status: 'done', effort: '-',
         name: 'Properties (Block/Lot, Types, Area)',
         desc: 'Full CRUD for property records with block, lot, house model, lot area, consolidated lot linking, and advanced filtering.',
-        capabilities: ['Add/edit/delete property records', 'Block & lot number tracking', 'House model & lot area (sqm)', 'Consolidated lot linking (primary ↔ secondary)', 'Standing auto-calculation', 'Advanced filters (standing, status, pasalo, developer, etc.)', 'Bulk update & CSV export', 'Column visibility toggle'],
+        capabilities: ['Add/edit/delete property records', 'Block & lot number tracking', 'House model & lot area (sqm)', 'Consolidated lot linking (primary â†” secondary)', 'Standing auto-calculation', 'Advanced filters (standing, status, pasalo, developer, etc.)', 'Bulk update & CSV export', 'Column visibility toggle'],
         impactedModules: [],
         niceToHave: ['Lot map visualization (interactive SVG/image map)', 'QR code per property for easy lookup'],
         dep: ''
@@ -1035,14 +1040,14 @@ const ROADMAP_DATA = [
         impactedModules: [],
         dep: ''
     },
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     // BILLING & INVOICING
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     {
         id: 7, cat: 'Billing & Invoicing', icon: 'calendar-check', status: 'done', effort: '-',
         name: 'Monthly Dues Auto-Generator',
         desc: 'Automated billing engine that generates monthly dues arrears on a configurable cutoff day via cron job. Also auto-generates recurring invoices for products marked as recurring.',
-        capabilities: ['Daily cron job at 8 AM', 'Auto-generates arrears on configurable cutoff day', 'Rate = pesos_per_sqm × lot_area', 'Skips consolidated secondary lots', 'Skips already-generated months', 'Dashboard billing status panel', 'Recurring invoice auto-generation (Step 5 in cron)', 'Configurable generation day, invoice status', 'Supports monthly/quarterly/semi-annual/annual intervals', 'Idempotent — safe to run multiple times'],
+        capabilities: ['Daily cron job at 8 AM', 'Auto-generates arrears on configurable cutoff day', 'Rate = pesos_per_sqm Ã— lot_area', 'Skips consolidated secondary lots', 'Skips already-generated months', 'Dashboard billing status panel', 'Recurring invoice auto-generation (Step 5 in cron)', 'Configurable generation day, invoice status', 'Supports monthly/quarterly/semi-annual/annual intervals', 'Idempotent â€” safe to run multiple times'],
         impactedModules: [],
         dep: ''
     },
@@ -1051,7 +1056,7 @@ const ROADMAP_DATA = [
         name: 'Invoice Management System',
         complexity: 'High',
         desc: 'Formal invoice generation with line items, tax computation, discounts, due dates, and status tracking. Replaces informal arrears-only billing with structured invoices.',
-        capabilities: ['Create invoices with multiple line items', 'Auto-populate from arrears + fines + amenity fees', 'Tax computation (VAT/withholding if applicable)', 'Discount application (early pay, senior, etc.)', 'Invoice numbering (auto-increment, configurable prefix)', 'Status tracking: Draft → Sent → Partial → Paid → Overdue → Void', 'PDF generation per invoice', 'Email invoice to homeowner', 'Batch invoice generation (monthly run)'],
+        capabilities: ['Create invoices with multiple line items', 'Auto-populate from arrears + fines + amenity fees', 'Tax computation (VAT/withholding if applicable)', 'Discount application (early pay, senior, etc.)', 'Invoice numbering (auto-increment, configurable prefix)', 'Status tracking: Draft â†’ Sent â†’ Partial â†’ Paid â†’ Overdue â†’ Void', 'PDF generation per invoice', 'Email invoice to homeowner', 'Batch invoice generation (monthly run)'],
         howTo: 'Create `invoices` table (id, property_id, invoice_no, issue_date, due_date, subtotal, discount, tax, total, status, notes) + `invoice_items` table (id, invoice_id, description, quantity, unit_price, amount, item_type). Add API endpoints for CRUD. Build UI page with invoice list + create/edit modal. Integrate with arrears to auto-pull unpaid dues as line items.',
         niceToHave: ['Recurring invoice templates', 'Payment gateway integration (GCash/Maya QR)', 'Invoice aging dashboard widget', 'Partial payment allocation per line item'],
         impactedModules: ['Payments', 'Arrears', 'Property Details', 'SOA', 'Portal SOA page'],
@@ -1069,35 +1074,35 @@ const ROADMAP_DATA = [
             'Invoice PDF matches the SOA template branding (logo, HOA name, address)',
             'Batch generation creates invoices for all properties with unpaid arrears'
         ],
-        mockup: `┌─────────────────────────────────────────────────────┐
-│  INVOICES                          [+ New Invoice]  │
-├──────┬──────────┬──────────┬──────────┬─────┬───────┤
-│ INV# │ Property │ Issued   │ Due Date │Total│Status │
-├──────┼──────────┼──────────┼──────────┼─────┼───────┤
-│ 0042 │ B3-L12   │ Apr 01   │ Apr 30   │₱2.4k│ Sent │
-│ 0041 │ B1-L05   │ Apr 01   │ Apr 30   │₱1.8k│ Paid │
-│ 0040 │ B5-L22   │ Mar 01   │ Mar 31   │₱3.2k│⚠Over │
-└──────┴──────────┴──────────┴──────────┴─────┴───────┘
-  ┌── Invoice #0042 ──────────────────────────────────┐
-  │ To: Juan Dela Cruz (B3 L12)     Date: Apr 1, 2026 │
-  │ Due: Apr 30, 2026               Status: Sent       │
-  │ ─────────────────────────────────────────────────── │
-  │ Description              Qty   Rate     Amount      │
-  │ Monthly Dues (Apr 2026)   1    ₱1,200   ₱1,200     │
-  │ Monthly Dues (Mar 2026)   1    ₱1,200   ₱1,200     │
-  │ ─────────────────────────────────────────────────── │
-  │                          Subtotal:       ₱2,400     │
-  │                          Discount:          ₱0      │
-  │                          TOTAL:          ₱2,400     │
-  │                                                     │
-  │ [📧 Email]  [📄 PDF]  [💳 Record Payment]  [✖ Void] │
-  └─────────────────────────────────────────────────────┘`,
+        mockup: `â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚  INVOICES                          [+ New Invoice]  â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ INV# â”‚ Property â”‚ Issued   â”‚ Due Date â”‚Totalâ”‚Status â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ 0042 â”‚ B3-L12   â”‚ Apr 01   â”‚ Apr 30   â”‚â‚±2.4kâ”‚ Sent â”‚
+â”‚ 0041 â”‚ B1-L05   â”‚ Apr 01   â”‚ Apr 30   â”‚â‚±1.8kâ”‚ Paid â”‚
+â”‚ 0040 â”‚ B5-L22   â”‚ Mar 01   â”‚ Mar 31   â”‚â‚±3.2kâ”‚âš Over â”‚
+â””â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”˜
+  â”Œâ”€â”€ Invoice #0042 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+  â”‚ To: Juan Dela Cruz (B3 L12)     Date: Apr 1, 2026 â”‚
+  â”‚ Due: Apr 30, 2026               Status: Sent       â”‚
+  â”‚ â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ â”‚
+  â”‚ Description              Qty   Rate     Amount      â”‚
+  â”‚ Monthly Dues (Apr 2026)   1    â‚±1,200   â‚±1,200     â”‚
+  â”‚ Monthly Dues (Mar 2026)   1    â‚±1,200   â‚±1,200     â”‚
+  â”‚ â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ â”‚
+  â”‚                          Subtotal:       â‚±2,400     â”‚
+  â”‚                          Discount:          â‚±0      â”‚
+  â”‚                          TOTAL:          â‚±2,400     â”‚
+  â”‚                                                     â”‚
+  â”‚ [ðŸ“§ Email]  [ðŸ“„ PDF]  [ðŸ’³ Record Payment]  [âœ– Void] â”‚
+  â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜`,
         dep: 'New invoices + invoice_items tables'
     },
     {
         id: 9, cat: 'Billing & Invoicing', icon: 'table', status: 'done', effort: '-',
         name: 'Monthly Dues Matrix View',
-        desc: 'Spreadsheet-style pivot table showing all properties (rows) × all months (columns) with payment status color coding.',
+        desc: 'Spreadsheet-style pivot table showing all properties (rows) Ã— all months (columns) with payment status color coding.',
         capabilities: ['Pivot grid: properties as rows, months as columns', 'Color-coded cells: green=paid, yellow=partial, red=unpaid, gray=not yet due', 'Filter by block, standing, year', 'Summary cards (paid/partial/unpaid counts)', 'CSV export', 'Sticky first column (block/lot) & frozen header'],
         impactedModules: [],
         dep: ''
@@ -1116,7 +1121,7 @@ const ROADMAP_DATA = [
         complexity: 'Medium',
         desc: 'Track advance payments/deposits from homeowners that can be automatically applied to future monthly dues as they become due.',
         capabilities: ['Record advance deposits with amount and date', 'Auto-apply deposits to new arrears when generated', 'Deposit balance tracking per property', 'Deposit history (applied to which period)', 'Deposit refund processing', 'Dashboard widget showing total deposits held'],
-        howTo: 'Create `advance_deposits` table (id, property_id, amount, applied_amount, remaining, source_payment_id, created_at). When cron generates new arrears, check if property has remaining deposit balance → auto-create payment record against the new arrear. Add UI section in property details showing deposit ledger.',
+        howTo: 'Create `advance_deposits` table (id, property_id, amount, applied_amount, remaining, source_payment_id, created_at). When cron generates new arrears, check if property has remaining deposit balance â†’ auto-create payment record against the new arrear. Add UI section in property details showing deposit ledger.',
         niceToHave: ['Homeowner portal visibility of deposit balance', 'Email notification when deposit is applied', 'Configurable auto-apply toggle per property'],
         impactedModules: ['Payments', 'Property Details', 'Monthly Dues Generator', 'Portal SOA'],
         businessRules: [
@@ -1127,21 +1132,21 @@ const ROADMAP_DATA = [
             'Deposit balance cannot go negative'
         ],
         acceptanceCriteria: [
-            'Recording a ₱5,000 deposit for a property shows ₱5,000 remaining balance',
-            'When monthly dues of ₱1,200 are generated, deposit auto-applies leaving ₱3,800',
+            'Recording a â‚±5,000 deposit for a property shows â‚±5,000 remaining balance',
+            'When monthly dues of â‚±1,200 are generated, deposit auto-applies leaving â‚±3,800',
             'Property details shows deposit ledger with each application record',
             'Refund reduces deposit balance and creates a refund record',
             'SOA reflects deposits as credits'
         ],
-        mockup: `┌── Advance Deposits: B3 L12 ─────────────────────────┐
-│ Total Deposited: ₱5,000  Applied: ₱2,400           │
-│ Remaining Balance: ₱2,600                           │
-│ ──────────────────────────────────────────────────── │
-│ Date       │ Description           │ Amount │Balance │
-│ Jan 15, 26 │ Advance payment       │+₱5,000 │₱5,000 │
-│ Feb 01, 26 │ Applied: Feb 2026 dues│-₱1,200 │₱3,800 │
-│ Mar 01, 26 │ Applied: Mar 2026 dues│-₱1,200 │₱2,600 │
-└─────────────────────────────────────────────────────┘`,
+        mockup: `â”Œâ”€â”€ Advance Deposits: B3 L12 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚ Total Deposited: â‚±5,000  Applied: â‚±2,400           â”‚
+â”‚ Remaining Balance: â‚±2,600                           â”‚
+â”‚ â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ â”‚
+â”‚ Date       â”‚ Description           â”‚ Amount â”‚Balance â”‚
+â”‚ Jan 15, 26 â”‚ Advance payment       â”‚+â‚±5,000 â”‚â‚±5,000 â”‚
+â”‚ Feb 01, 26 â”‚ Applied: Feb 2026 duesâ”‚-â‚±1,200 â”‚â‚±3,800 â”‚
+â”‚ Mar 01, 26 â”‚ Applied: Mar 2026 duesâ”‚-â‚±1,200 â”‚â‚±2,600 â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜`,
         dep: 'New advance_deposits table; modify cron billing to check deposits'
     },
     {
@@ -1190,7 +1195,7 @@ const ROADMAP_DATA = [
         complexity: 'Medium',
         desc: 'Send SMS payment reminders to homeowners via 3rd party SMS gateway. Complement email reminders for homeowners without reliable email access.',
         capabilities: ['Individual SMS per property', 'Bulk SMS to delinquent properties', 'Configurable message templates with placeholders', 'Delivery status tracking', 'Monthly de-duplication (like email)', 'SMS credit balance display', 'Opt-out management'],
-        howTo: 'Integrate with Semaphore API (PH local, ₱0.35/SMS) or Twilio. Create `sms_logs` table (id, property_id, phone, message, status, provider_ref, sent_at). Add SMS settings in system settings (API key, sender name). Build send functions with rate limiting. Add SMS button next to existing email buttons.',
+        howTo: 'Integrate with Semaphore API (PH local, â‚±0.35/SMS) or Twilio. Create `sms_logs` table (id, property_id, phone, message, status, provider_ref, sent_at). Add SMS settings in system settings (API key, sender name). Build send functions with rate limiting. Add SMS button next to existing email buttons.',
         niceToHave: ['Two-way SMS (homeowner can reply)', 'SMS + email combined campaign builder', 'Auto-SMS on payment confirmation', 'WhatsApp/Viber alternative channel'],
         impactedModules: ['Overdue Management', 'Settings', 'Property Details', 'Dashboard'],
         businessRules: [
@@ -1207,7 +1212,7 @@ const ROADMAP_DATA = [
             'Homeowner with opt-out flag is skipped during bulk send',
             'Low credit warning appears on dashboard'
         ],
-        dep: '3rd Party: Semaphore (₱0.35/SMS) or Twilio (~$0.04/SMS)'
+        dep: '3rd Party: Semaphore (â‚±0.35/SMS) or Twilio (~$0.04/SMS)'
     },
     {
         id: 18, cat: 'Billing & Invoicing', icon: 'camera', status: 'done', effort: '-',
@@ -1225,15 +1230,15 @@ const ROADMAP_DATA = [
         impactedModules: [],
         dep: ''
     },
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     // FINANCIAL ACCOUNTING
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     {
         id: 20, cat: 'Financial Accounting', icon: 'journal-bookmark', status: 'done', effort: 'Large',
         name: 'Chart of Accounts',
         complexity: 'High',
         desc: 'Foundation of a double-entry accounting system. Define asset, liability, equity, revenue, and expense accounts in a hierarchical structure. This is the prerequisite for all formal financial reports.',
-        capabilities: ['Hierarchical account tree (parent → child)', 'Account types: Asset, Liability, Equity, Revenue, Expense', 'Account codes (e.g., 1000-Assets, 2000-Liabilities)', 'Normal balance designation (debit/credit)', 'Active/inactive toggle', 'Opening balance entry', 'Account search and filter'],
+        capabilities: ['Hierarchical account tree (parent â†’ child)', 'Account types: Asset, Liability, Equity, Revenue, Expense', 'Account codes (e.g., 1000-Assets, 2000-Liabilities)', 'Normal balance designation (debit/credit)', 'Active/inactive toggle', 'Opening balance entry', 'Account search and filter'],
         howTo: 'Create `chart_of_accounts` table (id, code, name, type, parent_id, normal_balance, is_active, opening_balance, description). Pre-seed with standard HOA accounts: Operating Fund, Reserve Fund, Dues Receivable, Accounts Payable, Homeowner Equity, Dues Revenue, Expense categories. Build tree view UI with expand/collapse. All existing payments map to "Dues Revenue" (CR) + "Cash/Bank" (DR); expenses map to respective expense account (DR) + "Cash/Bank" (CR).',
         niceToHave: ['Import standard COA template from Philippine condo/HOA standards', 'Account consolidation rules', 'Budget allocation per account'],
         impactedModules: ['All financial modules (Payments, Expenses, Budget, Reports)'],
@@ -1251,23 +1256,23 @@ const ROADMAP_DATA = [
             'Deactivated accounts are hidden from transaction dropdowns',
             'Existing payments/expenses are mappable to chart accounts'
         ],
-        mockup: `┌── Chart of Accounts ─────────────────────────────────┐
-│ [+ Add Account]  [Import Template]  🔍 Search        │
-├──────┬────────────────────────────┬────────┬──────────┤
-│ Code │ Account Name               │ Type   │ Balance  │
-├──────┼────────────────────────────┼────────┼──────────┤
-│ 1000 │ ▼ Assets                   │        │          │
-│ 1100 │   ├ Cash on Hand           │ Asset  │ ₱45,200  │
-│ 1200 │   ├ Bank - BDO             │ Asset  │ ₱892,500 │
-│ 1300 │   └ Dues Receivable        │ Asset  │ ₱234,100 │
-│ 2000 │ ▶ Liabilities              │        │ ₱12,000  │
-│ 3000 │ ▶ Equity                   │        │ ₱xxx,xxx │
-│ 4000 │ ▼ Revenue                  │        │          │
-│ 4100 │   ├ HOA Dues Revenue       │Revenue │ ₱180,000 │
-│ 4200 │   ├ Penalty Revenue        │Revenue │ ₱3,200   │
-│ 4300 │   └ Facility Rental Income │Revenue │ ₱8,500   │
-│ 5000 │ ▶ Expenses                 │        │ ₱95,600  │
-└──────┴────────────────────────────┴────────┴──────────┘`,
+        mockup: `â”Œâ”€â”€ Chart of Accounts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚ [+ Add Account]  [Import Template]  ðŸ” Search        â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ Code â”‚ Account Name               â”‚ Type   â”‚ Balance  â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ 1000 â”‚ â–¼ Assets                   â”‚        â”‚          â”‚
+â”‚ 1100 â”‚   â”œ Cash on Hand           â”‚ Asset  â”‚ â‚±45,200  â”‚
+â”‚ 1200 â”‚   â”œ Bank - BDO             â”‚ Asset  â”‚ â‚±892,500 â”‚
+â”‚ 1300 â”‚   â”” Dues Receivable        â”‚ Asset  â”‚ â‚±234,100 â”‚
+â”‚ 2000 â”‚ â–¶ Liabilities              â”‚        â”‚ â‚±12,000  â”‚
+â”‚ 3000 â”‚ â–¶ Equity                   â”‚        â”‚ â‚±xxx,xxx â”‚
+â”‚ 4000 â”‚ â–¼ Revenue                  â”‚        â”‚          â”‚
+â”‚ 4100 â”‚   â”œ HOA Dues Revenue       â”‚Revenue â”‚ â‚±180,000 â”‚
+â”‚ 4200 â”‚   â”œ Penalty Revenue        â”‚Revenue â”‚ â‚±3,200   â”‚
+â”‚ 4300 â”‚   â”” Facility Rental Income â”‚Revenue â”‚ â‚±8,500   â”‚
+â”‚ 5000 â”‚ â–¶ Expenses                 â”‚        â”‚ â‚±95,600  â”‚
+â””â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜`,
         dep: 'New chart_of_accounts + journal_entries tables'
     },
     {
@@ -1281,12 +1286,12 @@ const ROADMAP_DATA = [
         impactedModules: ['Chart of Accounts (#20)', 'Journal Entries (#22)', 'Transaction History (#23)'],
         businessRules: [
             'Source account must have sufficient balance',
-            'Transfers over ₱50,000 require superadmin approval',
+            'Transfers over â‚±50,000 require superadmin approval',
             'Both debit and credit entries created atomically (single transaction)',
             'Transfer creates audit trail with initiator and approver'
         ],
         acceptanceCriteria: [
-            'User can transfer ₱10,000 from Operating Fund to Reserve Fund',
+            'User can transfer â‚±10,000 from Operating Fund to Reserve Fund',
             'Both account balances update correctly after transfer',
             'Journal entry shows matching debit and credit lines',
             'Transfer appears in transaction history for both accounts'
@@ -1311,7 +1316,7 @@ const ROADMAP_DATA = [
         ],
         acceptanceCriteria: [
             'User can create a journal entry with 2+ lines that balances',
-            'System refuses to save if debits ≠ credits',
+            'System refuses to save if debits â‰  credits',
             'Posted entries are immutable; edit creates a reversal',
             'Journal entries update account balances in chart of accounts'
         ],
@@ -1322,18 +1327,18 @@ const ROADMAP_DATA = [
         name: 'Auto-Journal Bridge',
         complexity: 'Medium',
         desc: 'Automatically creates journal entries when payments or expenses are saved, edited, deleted, or voided. The critical integration layer connecting existing modules to the double-entry accounting system.',
-        capabilities: ['Auto-JE on payment creation (process_payment)', 'Auto-JE on payment edit (save_payment) with old JE reversal', 'Reversing JE on payment deletion', 'Auto-JE on expense creation/edit', 'Reversing JE on expense void', 'Payment method → cash account mapping (cash→1100, bank→1200)', 'Payment type → revenue account mapping', 'Expense category → COA account mapping with fallback'],
+        capabilities: ['Auto-JE on payment creation (process_payment)', 'Auto-JE on payment edit (save_payment) with old JE reversal', 'Reversing JE on payment deletion', 'Auto-JE on expense creation/edit', 'Reversing JE on expense void', 'Payment method â†’ cash account mapping (cashâ†’1100, bankâ†’1200)', 'Payment type â†’ revenue account mapping', 'Expense category â†’ COA account mapping with fallback'],
         howTo: 'Helper functions in calculations.php: create_auto_journal_entry(), create_reversing_auto_journal_entry(), create_payment_journal_entry(), create_expense_journal_entry(), plus lookup helpers. Hooks added in api.php after each payment/expense save/edit/delete/void.',
         niceToHave: ['Dashboard showing auto-JE creation stats', 'Bulk re-generation for historical data'],
         impactedModules: ['Payments', 'Expenses', 'Journal Entries (#22)', 'Chart of Accounts (#20)'],
         businessRules: [
             'Auto-entries post immediately (status=posted)',
             'entry_type=auto, source_type=payment/expense',
-            'Cash method → 1100 Cash on Hand; all others → 1200 Cash in Bank',
-            'monthly_dues→4100, membership_fee→4300, penalty→4200, bonds→2200, other→4500',
+            'Cash method â†’ 1100 Cash on Hand; all others â†’ 1200 Cash in Bank',
+            'monthly_duesâ†’4100, membership_feeâ†’4300, penaltyâ†’4200, bondsâ†’2200, otherâ†’4500',
             'Expense category mapped via expense_categories.account_id FK, fallback to 5900',
-            'Deletes/voids create reversing entries (swap debit↔credit), never hard-delete JEs',
-            'JE creation is non-critical — failures logged but do not block the original operation'
+            'Deletes/voids create reversing entries (swap debitâ†”credit), never hard-delete JEs',
+            'JE creation is non-critical â€” failures logged but do not block the original operation'
         ],
         acceptanceCriteria: [
             'Processing a payment auto-creates a balanced JE with correct accounts',
@@ -1349,7 +1354,7 @@ const ROADMAP_DATA = [
         id: 23, cat: 'Financial Accounting', icon: 'clock-history', status: 'done', effort: 'Medium',
         name: 'Transaction History (Unified Ledger)',
         complexity: 'Medium',
-        desc: 'Unified view of all financial transactions across the system — payments received, expenses paid, journal entries, transfers — all in one searchable, filterable timeline.',
+        desc: 'Unified view of all financial transactions across the system â€” payments received, expenses paid, journal entries, transfers â€” all in one searchable, filterable timeline.',
         capabilities: ['Unified timeline of all transactions', 'Filter by account, date range, type, amount', 'Running balance per account', 'Drill-down to source document (payment, expense, journal)', 'Export to CSV/PDF', 'Period summary totals'],
         howTo: 'Query journal_lines joined with journal_entries, ordered by date. Each payment/expense creates automatic journal entries. Display as ledger table with running balance. Add account selector dropdown to filter to specific account.',
         niceToHave: ['General ledger PDF export for auditors', 'Trial balance auto-generation', 'Year-end closing entries wizard'],
@@ -1368,9 +1373,9 @@ const ROADMAP_DATA = [
         ],
         dep: 'Requires Chart of Accounts (#20) + Journal Entries (#22)'
     },
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     // FINANCIAL REPORTS
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     {
         id: 24, cat: 'Financial Reports', icon: 'graph-up', status: 'done', effort: 'Medium',
         name: 'Profit & Loss Statement',
@@ -1394,27 +1399,27 @@ const ROADMAP_DATA = [
             'PDF export is formatted for A4/Letter with HOA branding',
             'Comparison columns show delta and percentage change'
         ],
-        mockup: `┌── Profit & Loss: January–March 2026 ────────────────┐
-│                          This Period   Prior Period   │
-│ ────────────────────────────────────────────────────  │
-│ REVENUE                                              │
-│   HOA Dues Collected      ₱540,000     ₱510,000      │
-│   Penalty Income            ₱8,400       ₱6,200      │
-│   Facility Rental          ₱12,000       ₱9,500      │
-│   Other Income              ₱2,100       ₱1,800      │
-│ Total Revenue             ₱562,500     ₱527,500      │
-│ ────────────────────────────────────────────────────  │
-│ EXPENSES                                             │
-│   Security Services       ₱120,000     ₱120,000      │
-│   Utilities                ₱45,000      ₱42,000      │
-│   Maintenance              ₱38,000      ₱35,000      │
-│   Admin & Office           ₱15,000      ₱14,500      │
-│   Other Expenses            ₱8,000       ₱7,200      │
-│ Total Expenses            ₱226,000     ₱218,700      │
-│ ════════════════════════════════════════════════════  │
-│ NET INCOME                ₱336,500     ₱308,800      │
-│                          (+₱27,700 / +8.97%)         │
-└──────────────────────────────────────────────────────┘`,
+        mockup: `â”Œâ”€â”€ Profit & Loss: Januaryâ€“March 2026 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚                          This Period   Prior Period   â”‚
+â”‚ â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€  â”‚
+â”‚ REVENUE                                              â”‚
+â”‚   HOA Dues Collected      â‚±540,000     â‚±510,000      â”‚
+â”‚   Penalty Income            â‚±8,400       â‚±6,200      â”‚
+â”‚   Facility Rental          â‚±12,000       â‚±9,500      â”‚
+â”‚   Other Income              â‚±2,100       â‚±1,800      â”‚
+â”‚ Total Revenue             â‚±562,500     â‚±527,500      â”‚
+â”‚ â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€  â”‚
+â”‚ EXPENSES                                             â”‚
+â”‚   Security Services       â‚±120,000     â‚±120,000      â”‚
+â”‚   Utilities                â‚±45,000      â‚±42,000      â”‚
+â”‚   Maintenance              â‚±38,000      â‚±35,000      â”‚
+â”‚   Admin & Office           â‚±15,000      â‚±14,500      â”‚
+â”‚   Other Expenses            â‚±8,000       â‚±7,200      â”‚
+â”‚ Total Expenses            â‚±226,000     â‚±218,700      â”‚
+â”‚ â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•  â”‚
+â”‚ NET INCOME                â‚±336,500     â‚±308,800      â”‚
+â”‚                          (+â‚±27,700 / +8.97%)         â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜`,
         dep: 'Best with Chart of Accounts (#20); can work without'
     },
     {
@@ -1485,26 +1490,26 @@ const ROADMAP_DATA = [
             'PDF export is formatted for board presentation (landscape)',
             'Export to Excel preserves column structure'
         ],
-        mockup: `┌── Accounts Receivable Aging ─────────────────────────────────────┐
-│ As of: April 6, 2026                    [Export PDF] [Excel]     │
-├──────────┬─────────┬─────────┬─────────┬─────────┬───────────────┤
-│ Property │ Current │ 30 Days │ 60 Days │ 90 Days │ 120+ Days     │
-├──────────┼─────────┼─────────┼─────────┼─────────┼───────────────┤
-│ B2 L05   │    -    │    -    │    -    │  ₱1,200 │ ₱3,600        │
-│ B3 L08   │    -    │  ₱1,200│    -    │    -    │ ₱2,400        │
-│ B5 L22   │  ₱1,200│    -    │  ₱1,200│    -    │    -          │
-├──────────┼─────────┼─────────┼─────────┼─────────┼───────────────┤
-│ TOTAL    │  ₱1,200│  ₱1,200│  ₱1,200│  ₱1,200│ ₱6,000        │
-│ % of AR  │   11%  │   11%  │   11%  │   11%  │   56%         │
-└──────────┴─────────┴─────────┴─────────┴─────────┴───────────────┘
-  ⚠ 56% of receivables are 120+ days — collections action needed`,
+        mockup: `â”Œâ”€â”€ Accounts Receivable Aging â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚ As of: April 6, 2026                    [Export PDF] [Excel]     â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ Property â”‚ Current â”‚ 30 Days â”‚ 60 Days â”‚ 90 Days â”‚ 120+ Days     â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ B2 L05   â”‚    -    â”‚    -    â”‚    -    â”‚  â‚±1,200 â”‚ â‚±3,600        â”‚
+â”‚ B3 L08   â”‚    -    â”‚  â‚±1,200â”‚    -    â”‚    -    â”‚ â‚±2,400        â”‚
+â”‚ B5 L22   â”‚  â‚±1,200â”‚    -    â”‚  â‚±1,200â”‚    -    â”‚    -          â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ TOTAL    â”‚  â‚±1,200â”‚  â‚±1,200â”‚  â‚±1,200â”‚  â‚±1,200â”‚ â‚±6,000        â”‚
+â”‚ % of AR  â”‚   11%  â”‚   11%  â”‚   11%  â”‚   11%  â”‚   56%         â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+  âš  56% of receivables are 120+ days â€” collections action needed`,
         dep: 'Queries existing arrears + payments tables'
     },
     {
         id: 28, cat: 'Financial Reports', icon: 'file-earmark-text', status: 'done', effort: '-',
         name: 'Statement of Account (SOA)',
         desc: 'Per-property statement showing previous balance, current charges, payments received, and total due.',
-        capabilities: ['Individual SOA per property', 'Bulk SOA generation for all delinquent', 'PDF download', 'Email with PDF attachment', 'Configurable billing period logic (1st–17th / 18th–31st)', 'Payment window tracking'],
+        capabilities: ['Individual SOA per property', 'Bulk SOA generation for all delinquent', 'PDF download', 'Email with PDF attachment', 'Configurable billing period logic (1stâ€“17th / 18thâ€“31st)', 'Payment window tracking'],
         impactedModules: [],
         dep: ''
     },
@@ -1581,9 +1586,9 @@ const ROADMAP_DATA = [
         impactedModules: [],
         dep: ''
     },
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     // EXPENSE MANAGEMENT
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     {
         id: 33, cat: 'Expense Management', icon: 'receipt-cutoff', status: 'done', effort: '-',
         name: 'Expense Tracking',
@@ -1622,21 +1627,21 @@ const ROADMAP_DATA = [
             'Deactivated supplier is hidden from new expense form',
             'Report shows top vendors by spending amount'
         ],
-        mockup: `┌── Supplier Directory ────────────────────────────────┐
-│ [+ Add Supplier]  🔍 Search...                       │
-├─────┬────────────────────┬────────────┬──────────────┤
-│ #   │ Supplier Name      │ Category   │ Total Spent  │
-├─────┼────────────────────┼────────────┼──────────────┤
-│  1  │ ABC Security Svcs  │ Security   │ ₱360,000     │
-│  2  │ Manila Water Co.   │ Utilities  │ ₱135,000     │
-│  3  │ Green Thumb Lands. │ Maintenance│ ₱78,000      │
-│  4  │ Office Depot PH    │ Supplies   │ ₱12,500      │
-└─────┴────────────────────┴────────────┴──────────────┘`,
+        mockup: `â”Œâ”€â”€ Supplier Directory â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚ [+ Add Supplier]  ðŸ” Search...                       â”‚
+â”œâ”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ #   â”‚ Supplier Name      â”‚ Category   â”‚ Total Spent  â”‚
+â”œâ”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚  1  â”‚ ABC Security Svcs  â”‚ Security   â”‚ â‚±360,000     â”‚
+â”‚  2  â”‚ Manila Water Co.   â”‚ Utilities  â”‚ â‚±135,000     â”‚
+â”‚  3  â”‚ Green Thumb Lands. â”‚ Maintenanceâ”‚ â‚±78,000      â”‚
+â”‚  4  â”‚ Office Depot PH    â”‚ Supplies   â”‚ â‚±12,500      â”‚
+â””â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜`,
         dep: 'New suppliers table; add supplier_id to expenses'
     },
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     // COMMUNITY & SECURITY
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     {
         id: 36, cat: 'Community & Security', icon: 'megaphone', status: 'done', effort: '-',
         name: 'Announcements',
@@ -1650,7 +1655,7 @@ const ROADMAP_DATA = [
         name: 'Concerns / Help Desk (Ticketing System)',
         complexity: 'Medium',
         desc: 'Homeowner concern/complaint management with ticket tracking, priority levels, assignment, SLA tracking, and resolution workflow.',
-        capabilities: ['Submit concerns from portal or admin', 'Ticket number auto-generation', 'Categories: billing, maintenance, security, noise, parking, other', 'Priority: low, medium, high, urgent', 'Assign to staff member', 'Status workflow: New → In Progress → Resolved → Closed', 'Internal notes (staff only)', 'Timeline / activity log per ticket', 'Photo attachments', 'Email notifications on status change'],
+        capabilities: ['Submit concerns from portal or admin', 'Ticket number auto-generation', 'Categories: billing, maintenance, security, noise, parking, other', 'Priority: low, medium, high, urgent', 'Assign to staff member', 'Status workflow: New â†’ In Progress â†’ Resolved â†’ Closed', 'Internal notes (staff only)', 'Timeline / activity log per ticket', 'Photo attachments', 'Email notifications on status change'],
         howTo: 'Create `concerns` table (id, ticket_no, property_id, category, subject, description, priority, status, assigned_to, resolved_at, created_at) + `concern_notes` table (id, concern_id, user_id, note, is_internal, created_at). Build admin page with kanban-style or table view. Add portal submission form. Create email notification triggers.',
         niceToHave: ['Kanban board view (drag tickets between status columns)', 'SLA timer with escalation alerts', 'Customer satisfaction rating after resolution', 'FAQ/knowledge base linked to common concerns', 'Automated response for common categories'],
         impactedModules: ['Portal', 'Communications', 'Dashboard (concern count widget)'],
@@ -1670,31 +1675,31 @@ const ROADMAP_DATA = [
             'Ticket history shows complete timeline of actions',
             'Dashboard shows open concern count'
         ],
-        mockup: `┌── Concerns Management ───────────────────────────────┐
-│ [+ New Concern]  Filter: [All ▼] [All Priority ▼]   │
-├────────────┬──────────┬────────┬────────┬────────────┤
-│ Ticket#    │ Subject  │Priority│ Status │ Assigned   │
-├────────────┼──────────┼────────┼────────┼────────────┤
-│ TKT-2026-  │ Street   │ 🔴 High│ In     │ Juan       │
-│  0045      │ light out│        │Progress│ (Maint.)   │
-│ TKT-2026-  │ Noisy    │ 🟡 Med │ New    │ Unassigned │
-│  0044      │ neighbor │        │        │            │
-│ TKT-2026-  │ Billing  │ 🟢 Low │Resolved│ Maria      │
-│  0043      │ question │        │        │ (Admin)    │
-├── Ticket Detail ─────────────────────────────────────┤
-│ TKT-2026-0045: Street light out on Block 3           │
-│ Submitted by: B3 L12 — Apr 3, 2026                  │
-│ Priority: High  Assigned: Juan (Maintenance)         │
-│ Status: In Progress ⏱ SLA: 18h remaining             │
-│ ─────────────────────────────────────────────────── │
-│ Timeline:                                            │
-│ Apr 3 09:00 — Created by homeowner                   │
-│ Apr 3 09:15 — Assigned to Juan by Admin              │
-│ Apr 3 10:30 — (Internal) Checked; bulb needs replace │
-│ Apr 3 14:00 — Status → In Progress                   │
-│                                                      │
-│ [Add Note]  [Change Status ▼]  [Reassign]            │
-└──────────────────────────────────────────────────────┘`,
+        mockup: `â”Œâ”€â”€ Concerns Management â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚ [+ New Concern]  Filter: [All â–¼] [All Priority â–¼]   â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ Ticket#    â”‚ Subject  â”‚Priorityâ”‚ Status â”‚ Assigned   â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ TKT-2026-  â”‚ Street   â”‚ ðŸ”´ Highâ”‚ In     â”‚ Juan       â”‚
+â”‚  0045      â”‚ light outâ”‚        â”‚Progressâ”‚ (Maint.)   â”‚
+â”‚ TKT-2026-  â”‚ Noisy    â”‚ ðŸŸ¡ Med â”‚ New    â”‚ Unassigned â”‚
+â”‚  0044      â”‚ neighbor â”‚        â”‚        â”‚            â”‚
+â”‚ TKT-2026-  â”‚ Billing  â”‚ ðŸŸ¢ Low â”‚Resolvedâ”‚ Maria      â”‚
+â”‚  0043      â”‚ question â”‚        â”‚        â”‚ (Admin)    â”‚
+â”œâ”€â”€ Ticket Detail â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ TKT-2026-0045: Street light out on Block 3           â”‚
+â”‚ Submitted by: B3 L12 â€” Apr 3, 2026                  â”‚
+â”‚ Priority: High  Assigned: Juan (Maintenance)         â”‚
+â”‚ Status: In Progress â± SLA: 18h remaining             â”‚
+â”‚ â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ â”‚
+â”‚ Timeline:                                            â”‚
+â”‚ Apr 3 09:00 â€” Created by homeowner                   â”‚
+â”‚ Apr 3 09:15 â€” Assigned to Juan by Admin              â”‚
+â”‚ Apr 3 10:30 â€” (Internal) Checked; bulb needs replace â”‚
+â”‚ Apr 3 14:00 â€” Status â†’ In Progress                   â”‚
+â”‚                                                      â”‚
+â”‚ [Add Note]  [Change Status â–¼]  [Reassign]            â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜`,
         dep: 'New concerns + concern_notes tables'
     },
     {
@@ -1707,9 +1712,9 @@ const ROADMAP_DATA = [
         niceToHave: ['Speaker diarization (who said what)', 'Action item assignment and tracking', 'Auto-email minutes to all homeowners', 'Calendar integration for scheduled meetings', 'Live transcription during meeting'],
         impactedModules: ['Documents (meeting minutes stored as documents)'],
         businessRules: [
-            'Audio files max 500MB (2-hour meeting ≈ 60MB MP3)',
+            'Audio files max 500MB (2-hour meeting â‰ˆ 60MB MP3)',
             'Transcription typically takes 1-2 minutes per hour of audio',
-            'Cost estimate: ₱0.30/minute of audio (OpenAI Whisper)',
+            'Cost estimate: â‚±0.30/minute of audio (OpenAI Whisper)',
             'Transcript must be reviewed and approved before publishing',
             'Only admin/superadmin can upload and approve transcripts'
         ],
@@ -1720,7 +1725,7 @@ const ROADMAP_DATA = [
             'Meeting minutes exportable as formatted PDF with attendee list',
             'Searchable by keyword across all past meeting transcripts'
         ],
-        dep: '3rd Party: OpenAI Whisper ($0.006/min ≈ ₱0.35/min) or AssemblyAI'
+        dep: '3rd Party: OpenAI Whisper ($0.006/min â‰ˆ â‚±0.35/min) or AssemblyAI'
     },
     {
         id: 39, cat: 'Community & Security', icon: 'qr-code', status: 'done', effort: '-',
@@ -1728,41 +1733,41 @@ const ROADMAP_DATA = [
         complexity: 'High',
         desc: 'Live QR gate pass flow for visitors, service providers, and delivery personnel with guard-side scan validation and audit logging.',
         capabilities: ['QR code generation per visitor', 'Homeowner generates pass from portal', 'Admin generates pass for events/workers', 'QR encodes: visitor name, property, valid dates, pass type', 'Pass types: visitor, delivery, contractor, event', 'Expiration enforcement (date/time range)', 'Revocable (homeowner can cancel)', 'Printable gate pass with QR code', 'Guard scanner validates QR at gate'],
-        howTo: 'Create `gate_passes` table (id, property_id, visitor_name, pass_type, valid_from, valid_until, qr_token, scanned_at, status, created_by). Generate unique QR token per pass. Encode token in QR image (use qrcode.js library — free). Guard app gets scanner page using HTML5 camera + ZXing.js decoder. On scan: validate token against DB, check expiry & status, return result.',
+        howTo: 'Create `gate_passes` table (id, property_id, visitor_name, pass_type, valid_from, valid_until, qr_token, scanned_at, status, created_by). Generate unique QR token per pass. Encode token in QR image (use qrcode.js library â€” free). Guard app gets scanner page using HTML5 camera + ZXing.js decoder. On scan: validate token against DB, check expiry & status, return result.',
         niceToHave: ['Bulk pass generation for events (e.g., 50 passes for AGM)', 'Pass usage limit (e.g., single-entry vs multi-entry)', 'SMS/email pass to visitor directly', 'Repeat visitor shortlist', 'Vehicle plate pre-registration on pass'],
         impactedModules: ['Portal (visitors page)', 'Guard App', 'Guard Admin'],
         businessRules: [
-            'QR token: UUID v4 (32 hex chars) — not guessable',
+            'QR token: UUID v4 (32 hex chars) â€” not guessable',
             'Pass valid only within valid_from to valid_until range',
-            'Status flow: active → scanned → expired | cancelled',
+            'Status flow: active â†’ scanned â†’ expired | cancelled',
             'Maximum 5 active passes per property at a time (configurable)',
             'Guard scan shows: visitor name, property, pass validity, homeowner phone',
             'Expired passes auto-flagged; periodic cleanup after 30 days'
         ],
         acceptanceCriteria: [
-            'Homeowner creates a pass for "Juan Visitor" valid Apr 10 → Apr 10',
+            'Homeowner creates a pass for "Juan Visitor" valid Apr 10 â†’ Apr 10',
             'QR code is generated and shown; printable as A5 card',
-            'Guard scans QR at gate → sees "VALID: Juan Visitor for B3 L12"',
+            'Guard scans QR at gate â†’ sees "VALID: Juan Visitor for B3 L12"',
             'Scanning an expired pass shows "EXPIRED" with red warning',
             'Cancelled pass shows "CANCELLED" on scan',
             'Portal shows list of active/past passes with status'
         ],
-        mockup: `┌── Gate Pass ─────────────┐    ┌── Guard Scanner ─────────┐
-│ La Belle HOA Gate Pass   │    │                           │
-│ ┌─────────┐              │    │   ┌───────────────────┐   │
-│ │ ▓▓▓▓▓▓▓ │ Visitor Pass │    │   │                   │   │
-│ │ ▓ QR  ▓ │              │    │   │   📷 Camera Feed   │   │
-│ │ ▓▓▓▓▓▓▓ │              │    │   │   [scanning...]    │   │
-│ └─────────┘              │    │   └───────────────────┘   │
-│ Name: Juan Visitor       │    │                           │
-│ Visiting: B3 L12         │    │   ✅ VALID PASS           │
-│ Host: Maria Santos       │    │   Name: Juan Visitor      │
-│ Valid: Apr 10, 2026      │    │   Property: B3 L12        │
-│ Type: Visitor             │    │   Host: Maria Santos     │
-│ Pass#: GP-2026-0089      │    │   Valid until: 11:59 PM   │
-│                          │    │   [✓ Allow Entry]         │
-└──────────────────────────┘    └───────────────────────────┘`,
-        dep: 'QR generation (qrcode.js — free), scanner (ZXing.js — free)'
+        mockup: `â”Œâ”€â”€ Gate Pass â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”    â”Œâ”€â”€ Guard Scanner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚ La Belle HOA Gate Pass   â”‚    â”‚                           â”‚
+â”‚ â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”              â”‚    â”‚   â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”   â”‚
+â”‚ â”‚ â–“â–“â–“â–“â–“â–“â–“ â”‚ Visitor Pass â”‚    â”‚   â”‚                   â”‚   â”‚
+â”‚ â”‚ â–“ QR  â–“ â”‚              â”‚    â”‚   â”‚   ðŸ“· Camera Feed   â”‚   â”‚
+â”‚ â”‚ â–“â–“â–“â–“â–“â–“â–“ â”‚              â”‚    â”‚   â”‚   [scanning...]    â”‚   â”‚
+â”‚ â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜              â”‚    â”‚   â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜   â”‚
+â”‚ Name: Juan Visitor       â”‚    â”‚                           â”‚
+â”‚ Visiting: B3 L12         â”‚    â”‚   âœ… VALID PASS           â”‚
+â”‚ Host: Maria Santos       â”‚    â”‚   Name: Juan Visitor      â”‚
+â”‚ Valid: Apr 10, 2026      â”‚    â”‚   Property: B3 L12        â”‚
+â”‚ Type: Visitor             â”‚    â”‚   Host: Maria Santos     â”‚
+â”‚ Pass#: GP-2026-0089      â”‚    â”‚   Valid until: 11:59 PM   â”‚
+â”‚                          â”‚    â”‚   [âœ“ Allow Entry]         â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜    â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜`,
+        dep: 'QR generation (qrcode.js â€” free), scanner (ZXing.js â€” free)'
     },
     {
         id: 40, cat: 'Community & Security', icon: 'hammer', status: 'done', effort: '-',
@@ -1772,10 +1777,10 @@ const ROADMAP_DATA = [
         capabilities: [
             'Permit application form (type, description, contractor, start/end date, worker list)',
             'Document upload: construction plans, contractor license, insurance, bonds',
-            'Approval workflow: Submitted → Under Review → President Approved / Rejected → Bond Collected → In Progress → Inspection → Completed',
+            'Approval workflow: Submitted â†’ Under Review â†’ President Approved / Rejected â†’ Bond Collected â†’ In Progress â†’ Inspection â†’ Completed',
             'President-only approval gate (permission-based, not hardcoded)',
             'Construction bond/deposit collection and refund tracking',
-            'Auto-generate individual Workers Permits (PDF) upon approval — one per listed worker',
+            'Auto-generate individual Workers Permits (PDF) upon approval â€” one per listed worker',
             'Auto-generate Construction Gate Passes (QR-coded) for each worker',
             'Gate pass validation endpoint for guard portal scanner',
             'Pass expiration tied to permit end date',
@@ -1784,7 +1789,7 @@ const ROADMAP_DATA = [
             'Admin dashboard: active permits, pending approvals, expiring soon',
             'Portal: homeowner can submit application, upload docs, track status, view permits'
         ],
-        howTo: 'Create `construction_permits` table (id, property_id, type, description, contractor_name, contractor_license, start_date, end_date, bond_amount, bond_status, status, submitted_by, reviewed_by, approved_at, notes, created_at). Create `construction_workers` table (id, permit_id, worker_name, id_number, role, permit_pdf_path, gate_pass_code, gate_pass_expires). Create `construction_documents` table (id, permit_id, doc_type, file_path, uploaded_by, uploaded_at). Add portal submission form with multi-file upload. President approval endpoint checks permission. On approval → loop workers list → generate PDF permit per worker + QR gate pass code. Guard portal validates gate pass QR via API.',
+        howTo: 'Create `construction_permits` table (id, property_id, type, description, contractor_name, contractor_license, start_date, end_date, bond_amount, bond_status, status, submitted_by, reviewed_by, approved_at, notes, created_at). Create `construction_workers` table (id, permit_id, worker_name, id_number, role, permit_pdf_path, gate_pass_code, gate_pass_expires). Create `construction_documents` table (id, permit_id, doc_type, file_path, uploaded_by, uploaded_at). Add portal submission form with multi-file upload. President approval endpoint checks permission. On approval â†’ loop workers list â†’ generate PDF permit per worker + QR gate pass code. Guard portal validates gate pass QR via API.',
         niceToHave: ['Photo progress documentation per inspection', 'Auto-generate violation if work extends past end_date', 'Contractor blacklist/rating system', 'Neighbor notification of upcoming construction', 'Worker attendance tracking via gate pass scans', 'Auto-revoke passes on permit cancellation'],
         impactedModules: ['Portal', 'Guard Portal', 'Bond Refunds', 'Violations', 'Documents', 'Gate Pass System (#39)'],
         businessRules: [
@@ -1796,7 +1801,7 @@ const ROADMAP_DATA = [
             'Gate pass QR contains unique code validated by guard scanner endpoint',
             'Gate passes expire automatically on permit end_date',
             'Maximum construction period: 90 days (extendable with re-approval)',
-            'Construction hours: 8 AM – 5 PM weekdays only (configurable in settings)',
+            'Construction hours: 8 AM â€“ 5 PM weekdays only (configurable in settings)',
             'Bond refunded after final inspection sign-off and clean-up verification',
             'Only one active construction permit per property at a time',
             'Cancelled permit revokes all associated gate passes immediately'
@@ -1806,32 +1811,32 @@ const ROADMAP_DATA = [
             'President receives notification and can approve/reject with notes',
             'Approved permit auto-generates Workers Permit PDFs for each worker',
             'Each worker gets a unique QR-coded gate pass',
-            'Guard scans QR → sees worker name, property, valid dates, and permit status',
+            'Guard scans QR â†’ sees worker name, property, valid dates, and permit status',
             'Expired or cancelled passes show DENIED on scan',
             'Bond collection and refund tracked end-to-end',
             'Status changes trigger email to homeowner',
             'Admin dashboard shows pending/active/completed permits'
         ],
-        mockup: `┌── Construction Bond Approval ────────────────────────┐
-│ PENDING APPROVAL (3)  ACTIVE (5)  COMPLETED (12)    │
-├──────┬──────────┬──────────┬────────────┬───────────┤
-│ ID   │ Property │ Type     │ Contractor │ Status    │
-│ CP-01│ B3-L12   │ Renov.   │ JD Builders│ ⏳Review  │
-│ CP-02│ B1-L05   │ Paint    │ ColorPro   │ ✅Active  │
-└──────┴──────────┴──────────┴────────────┴───────────┘
-  ┌── Permit CP-01 ────────────────────────────────────┐
-  │ Property: B3 L12 (Juan Dela Cruz)                  │
-  │ Type: Renovation  │ Bond: ₱10,000 (Pending)        │
-  │ Period: Apr 15 – Jul 13, 2026                      │
-  │ Contractor: JD Builders (Lic# 12345)               │
-  │ Documents: ✅Plan.pdf  ✅License.pdf  ✅Insurance   │
-  │ Workers (3):                                       │
-  │   Pedro Santos — Foreman   [📄Permit] [🎫Pass]    │
-  │   Maria Garcia — Mason     [📄Permit] [🎫Pass]    │
-  │   Jose Reyes  — Electrician[📄Permit] [🎫Pass]    │
-  │ ─────────────────────────────────────────────────  │
-  │ [✅ Approve (President)]  [❌ Reject]  [📧 Email]  │
-  └────────────────────────────────────────────────────┘`,
+        mockup: `â”Œâ”€â”€ Construction Bond Approval â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚ PENDING APPROVAL (3)  ACTIVE (5)  COMPLETED (12)    â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ ID   â”‚ Property â”‚ Type     â”‚ Contractor â”‚ Status    â”‚
+â”‚ CP-01â”‚ B3-L12   â”‚ Renov.   â”‚ JD Buildersâ”‚ â³Review  â”‚
+â”‚ CP-02â”‚ B1-L05   â”‚ Paint    â”‚ ColorPro   â”‚ âœ…Active  â”‚
+â””â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+  â”Œâ”€â”€ Permit CP-01 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+  â”‚ Property: B3 L12 (Juan Dela Cruz)                  â”‚
+  â”‚ Type: Renovation  â”‚ Bond: â‚±10,000 (Pending)        â”‚
+  â”‚ Period: Apr 15 â€“ Jul 13, 2026                      â”‚
+  â”‚ Contractor: JD Builders (Lic# 12345)               â”‚
+  â”‚ Documents: âœ…Plan.pdf  âœ…License.pdf  âœ…Insurance   â”‚
+  â”‚ Workers (3):                                       â”‚
+  â”‚   Pedro Santos â€” Foreman   [ðŸ“„Permit] [ðŸŽ«Pass]    â”‚
+  â”‚   Maria Garcia â€” Mason     [ðŸ“„Permit] [ðŸŽ«Pass]    â”‚
+  â”‚   Jose Reyes  â€” Electrician[ðŸ“„Permit] [ðŸŽ«Pass]    â”‚
+  â”‚ â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€  â”‚
+  â”‚ [âœ… Approve (President)]  [âŒ Reject]  [ðŸ“§ Email]  â”‚
+  â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜`,
         dep: 'New construction_permits + construction_workers + construction_documents tables; TCPDF for permit/pass generation'
     },
     {
@@ -1856,7 +1861,7 @@ const ROADMAP_DATA = [
         complexity: 'Medium',
         desc: 'Mobile-first web scanner for guards to scan QR gate passes and car sticker QR codes using phone camera.',
         capabilities: ['HTML5 camera access', 'QR code scanning (ZXing.js)', 'Instant validation response (valid/invalid/expired)', 'Vehicle plate recognition (QR on sticker)', 'Offline fallback with sync-when-online', 'Scan history log'],
-        howTo: 'Build dedicated mobile-optimized page in guard portal. Use navigator.mediaDevices.getUserMedia for camera. Decode QR via ZXing-js library. On decode → API call to validate_gate_pass endpoint. Display result with large green/red indicator. Log scan to gate_pass_scans table.',
+        howTo: 'Build dedicated mobile-optimized page in guard portal. Use navigator.mediaDevices.getUserMedia for camera. Decode QR via ZXing-js library. On decode â†’ API call to validate_gate_pass endpoint. Display result with large green/red indicator. Log scan to gate_pass_scans table.',
         niceToHave: ['NFC tag support for stickers', 'Auto-log vehicle entry on successful scan', 'Scan analytics dashboard (peak hours, rejection rate)'],
         impactedModules: ['Guard Portal', 'Gate Pass System (#39)'],
         businessRules: [
@@ -1875,9 +1880,9 @@ const ROADMAP_DATA = [
         ],
         dep: 'HTML5 Camera API + ZXing.js (free); requires Gate Pass System (#39)'
     },
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     // AMENITIES & UTILITIES
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     {
         id: 44, cat: 'Amenities & Utilities', icon: 'trophy', status: 'done', effort: '-',
         name: 'Facility/Amenity Management',
@@ -1924,45 +1929,45 @@ const ROADMAP_DATA = [
         name: 'Water Metering (Tiered Billing)',
         complexity: 'High',
         desc: 'Sub-metered water billing system with meter reading entry, tiered rate calculation, and integration into monthly invoicing.',
-        capabilities: ['Water meter registry (meter ID per property)', 'Monthly reading entry (previous + current)', 'Consumption calculation (current - previous)', 'Tiered rate structure (first 10m³ = rate A, next 20m³ = rate B, etc.)', 'Auto-generate water charge in arrears/invoicing', 'Reading history per property', 'Consumption analytics and charts', 'Bulk reading entry (all meters at once)', 'Abnormal consumption alerts'],
+        capabilities: ['Water meter registry (meter ID per property)', 'Monthly reading entry (previous + current)', 'Consumption calculation (current - previous)', 'Tiered rate structure (first 10mÂ³ = rate A, next 20mÂ³ = rate B, etc.)', 'Auto-generate water charge in arrears/invoicing', 'Reading history per property', 'Consumption analytics and charts', 'Bulk reading entry (all meters at once)', 'Abnormal consumption alerts'],
         howTo: 'Create `water_meters` table (id, property_id, meter_number, install_date, is_active) + `water_readings` table (id, meter_id, period, previous_reading, current_reading, consumption, amount, read_by, read_date). Create `water_rates` settings (tier brackets and rates). Build reading entry page + consumption report. Integrate with billing to auto-add water charges.',
         niceToHave: ['Photo of meter reading for verification', 'QR code on meters for quick entry', 'Leak detection (consumption spike alert)', 'Water usage comparison between similar properties', 'Homeowner portal view of water consumption'],
         impactedModules: ['Billing/Invoicing', 'Property Details', 'Portal SOA', 'Reports'],
         businessRules: [
-            'Tiered rate example: 0-10m³ = ₱15/m³, 11-30m³ = ₱25/m³, 31+ m³ = ₱40/m³',
-            'Minimum charge: ₱150 (even if consumption is 0)',
+            'Tiered rate example: 0-10mÂ³ = â‚±15/mÂ³, 11-30mÂ³ = â‚±25/mÂ³, 31+ mÂ³ = â‚±40/mÂ³',
+            'Minimum charge: â‚±150 (even if consumption is 0)',
             'Reading must be >= previous reading (negative consumption not allowed)',
-            'Abnormal consumption alert if current > 3× average of last 6 months',
+            'Abnormal consumption alert if current > 3Ã— average of last 6 months',
             'Water charge is a separate line item from HOA dues',
             'Missing reading for a month: estimated based on 6-month average'
         ],
         acceptanceCriteria: [
-            'Admin enters reading of 150 (prev: 130) → consumption = 20m³',
-            'Charge calculated: 10×₱15 + 10×₱25 = ₱400',
+            'Admin enters reading of 150 (prev: 130) â†’ consumption = 20mÂ³',
+            'Charge calculated: 10Ã—â‚±15 + 10Ã—â‚±25 = â‚±400',
             'Charge appears as separate arrear/invoice line for the property',
             'Bulk entry page allows entering readings for all meters in one screen',
             'Abnormal consumption triggers a warning badge',
             'History chart shows 12-month consumption trend per property'
         ],
-        mockup: `┌── Water Reading Entry: March 2026 ───────────────────┐
-│ [Bulk Entry Mode]  [Single Property Mode]            │
-├──────────┬────────┬──────┬──────┬──────┬─────────────┤
-│ Property │ Meter# │ Prev │ Curr │ m³   │ Amount      │
-├──────────┼────────┼──────┼──────┼──────┼─────────────┤
-│ B1 L01   │ WM-001 │  130 │[150] │  20  │ ₱400.00     │
-│ B1 L02   │ WM-002 │  245 │[260] │  15  │ ₱275.00     │
-│ B2 L05   │ WM-005 │   80 │[180] │ 100  │⚠₱3,150.00  │
-│ B3 L12   │ WM-012 │  520 │[___] │  --  │ --          │
-├──────────┴────────┴──────┴──────┴──────┴─────────────┤
-│ ⚠ B2 L05: Consumption 100m³ is 5× the 6-month avg   │
-│ Rate Tiers: 0-10m³=₱15 │ 11-30m³=₱25 │ 31+m³=₱40   │
-│                                     [Save All Readings]│
-└──────────────────────────────────────────────────────┘`,
+        mockup: `â”Œâ”€â”€ Water Reading Entry: March 2026 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚ [Bulk Entry Mode]  [Single Property Mode]            â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ Property â”‚ Meter# â”‚ Prev â”‚ Curr â”‚ mÂ³   â”‚ Amount      â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ B1 L01   â”‚ WM-001 â”‚  130 â”‚[150] â”‚  20  â”‚ â‚±400.00     â”‚
+â”‚ B1 L02   â”‚ WM-002 â”‚  245 â”‚[260] â”‚  15  â”‚ â‚±275.00     â”‚
+â”‚ B2 L05   â”‚ WM-005 â”‚   80 â”‚[180] â”‚ 100  â”‚âš â‚±3,150.00  â”‚
+â”‚ B3 L12   â”‚ WM-012 â”‚  520 â”‚[___] â”‚  --  â”‚ --          â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚ âš  B2 L05: Consumption 100mÂ³ is 5Ã— the 6-month avg   â”‚
+â”‚ Rate Tiers: 0-10mÂ³=â‚±15 â”‚ 11-30mÂ³=â‚±25 â”‚ 31+mÂ³=â‚±40   â”‚
+â”‚                                     [Save All Readings]â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜`,
         dep: 'New water_meters + water_readings + water_rates tables'
     },
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     // ADMINISTRATION & AI
-    // ═══════════════════════════════════════════════════════════════════════
+    // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     {
         id: 48, cat: 'Administration & AI', icon: 'person-gear', status: 'done', effort: '-',
         name: 'Staff Account Management',
@@ -2015,25 +2020,25 @@ const ROADMAP_DATA = [
         id: 54, cat: 'Administration & AI', icon: 'soundwave', status: 'todo', effort: 'Large',
         name: 'AI Meeting Transcription',
         complexity: 'High',
-        desc: 'Upload audio → get AI-generated transcript + summary + action items. Same backend as Meeting Minutes (#38) but with enhanced AI analysis.',
+        desc: 'Upload audio â†’ get AI-generated transcript + summary + action items. Same backend as Meeting Minutes (#38) but with enhanced AI analysis.',
         capabilities: ['Speech-to-text transcription', 'AI-generated meeting summary', 'Action item extraction with assignees', 'Decision tracking', 'Keyword search across all meetings', 'Integration with Meeting Minutes storage'],
-        howTo: 'Use OpenAI Whisper API for transcription, GPT-4 for summarization. Upload audio → store in /uploads/meetings/ → send to Whisper → receive transcript → send transcript to GPT with prompt to extract summary, decisions, action items → store results.',
+        howTo: 'Use OpenAI Whisper API for transcription, GPT-4 for summarization. Upload audio â†’ store in /uploads/meetings/ â†’ send to Whisper â†’ receive transcript â†’ send transcript to GPT with prompt to extract summary, decisions, action items â†’ store results.',
         niceToHave: ['Speaker identification', 'Sentiment analysis per topic', 'Auto-assign action items to staff accounts', 'Follow-up tracking for action items'],
         impactedModules: ['Meeting Minutes (#38)', 'Documents'],
         businessRules: [
             'Audio format: MP3, WAV, M4A, OGG supported',
             'Max file size: 500MB',
-            'Estimated cost: ₱0.35/minute of audio',
+            'Estimated cost: â‚±0.35/minute of audio',
             'Transcript review required before publishing',
             'Action items must have assignee and due date'
         ],
         acceptanceCriteria: [
-            'Upload a 30-minute MP3 → receive transcript within 3 minutes',
+            'Upload a 30-minute MP3 â†’ receive transcript within 3 minutes',
             'Summary contains 3-5 key points accurately reflected from audio',
             'At least 80% of action items correctly identified',
             'Transcript searchable by keyword'
         ],
-        dep: '3rd Party: OpenAI Whisper ($0.006/min ≈ ₱0.35/min) + GPT-4 for summarization'
+        dep: '3rd Party: OpenAI Whisper ($0.006/min â‰ˆ â‚±0.35/min) + GPT-4 for summarization'
     },
     {
         id: 55, cat: 'Administration & AI', icon: 'robot', status: 'todo', effort: 'Large',
@@ -2041,13 +2046,13 @@ const ROADMAP_DATA = [
         complexity: 'High',
         desc: 'Context-aware AI chatbot that can answer questions about HOA data, generate reports on demand, and assist with common administrative tasks.',
         capabilities: ['Natural language queries ("How many delinquent properties?", "Show me B3 L12\'s balance")', 'Report generation on demand ("Generate aging report")', 'HOA rules Q&A (trained on HOA bylaws/rules)', 'Billing inquiries ("Why was B3 L12 flagged delinquent?")', 'Suggested actions ("Which accounts need follow-up?")', 'Chat-style interface with message history'],
-        howTo: 'Use OpenAI GPT-4 API with function calling. Define functions the AI can call (get_property_details, get_delinquent_list, get_collection_stats, etc.). Build chat interface in admin panel. Send user query + available functions to GPT → GPT decides which function(s) to call → execute → return results to GPT → GPT formats human-readable response.',
-        niceToHave: ['Voice input (speech-to-text → query → text-to-speech response)', 'Homeowner-facing chatbot on portal (limited scope)', 'Train on HOA bylaws PDF for rules Q&A', 'Proactive insights ("You have 5 accounts that may become delinquent next month")'],
+        howTo: 'Use OpenAI GPT-4 API with function calling. Define functions the AI can call (get_property_details, get_delinquent_list, get_collection_stats, etc.). Build chat interface in admin panel. Send user query + available functions to GPT â†’ GPT decides which function(s) to call â†’ execute â†’ return results to GPT â†’ GPT formats human-readable response.',
+        niceToHave: ['Voice input (speech-to-text â†’ query â†’ text-to-speech response)', 'Homeowner-facing chatbot on portal (limited scope)', 'Train on HOA bylaws PDF for rules Q&A', 'Proactive insights ("You have 5 accounts that may become delinquent next month")'],
         impactedModules: ['All modules (read access)', 'Dashboard'],
         businessRules: [
             'AI has read-only access to data; cannot modify records',
             'Responses must cite source data (e.g., "Based on 3 unpaid months...")',
-            'Cost: ~₱0.50-1.50 per query depending on complexity',
+            'Cost: ~â‚±0.50-1.50 per query depending on complexity',
             'Rate limit: 50 queries per user per day',
             'Conversation history retained for context (last 10 messages)',
             'Sensitive data (passwords, full payment amounts) redacted from responses'
@@ -2059,33 +2064,33 @@ const ROADMAP_DATA = [
             'Chatbot does not reveal sensitive data (passwords, other accounts)',
             'Response time under 5 seconds for typical queries'
         ],
-        mockup: `┌── AI Assistant ──────────────────────────────────────┐
-│ 🤖 HOA Assistant                         [Clear Chat]│
-│ ──────────────────────────────────────────────────── │
-│ 👤 How many properties are delinquent?               │
-│                                                      │
-│ 🤖 There are currently 12 delinquent properties      │
-│    (4+ months unpaid). The total outstanding          │
-│    balance is ₱234,100.                              │
-│    Top 3 by balance:                                 │
-│    1. B2 L05 — ₱48,000 (8 months)                   │
-│    2. B5 L22 — ₱36,000 (6 months)                   │
-│    3. B3 L08 — ₱28,800 (5 months)                   │
-│    💡 Suggestion: Send reminder letters to the       │
-│       top 5 accounts this week.                      │
-│                                                      │
-│ 👤 What were our total collections last month?        │
-│                                                      │
-│ 🤖 March 2026 collections: ₱187,400                  │
-│    • Monthly Dues: ₱168,000 (89.6%)                  │
-│    • Membership Fees: ₱12,000 (6.4%)                 │
-│    • Penalties: ₱4,200 (2.2%)                        │
-│    • Other: ₱3,200 (1.7%)                            │
-│    📈 Up 4.2% from February (₱179,800).              │
-│ ──────────────────────────────────────────────────── │
-│ [Ask anything about your HOA data...        ] [Send] │
-└──────────────────────────────────────────────────────┘`,
-        dep: '3rd Party: OpenAI GPT-4 (~₱0.50-1.50/query)'
+        mockup: `â”Œâ”€â”€ AI Assistant â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚ ðŸ¤– HOA Assistant                         [Clear Chat]â”‚
+â”‚ â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ â”‚
+â”‚ ðŸ‘¤ How many properties are delinquent?               â”‚
+â”‚                                                      â”‚
+â”‚ ðŸ¤– There are currently 12 delinquent properties      â”‚
+â”‚    (4+ months unpaid). The total outstanding          â”‚
+â”‚    balance is â‚±234,100.                              â”‚
+â”‚    Top 3 by balance:                                 â”‚
+â”‚    1. B2 L05 â€” â‚±48,000 (8 months)                   â”‚
+â”‚    2. B5 L22 â€” â‚±36,000 (6 months)                   â”‚
+â”‚    3. B3 L08 â€” â‚±28,800 (5 months)                   â”‚
+â”‚    ðŸ’¡ Suggestion: Send reminder letters to the       â”‚
+â”‚       top 5 accounts this week.                      â”‚
+â”‚                                                      â”‚
+â”‚ ðŸ‘¤ What were our total collections last month?        â”‚
+â”‚                                                      â”‚
+â”‚ ðŸ¤– March 2026 collections: â‚±187,400                  â”‚
+â”‚    â€¢ Monthly Dues: â‚±168,000 (89.6%)                  â”‚
+â”‚    â€¢ Membership Fees: â‚±12,000 (6.4%)                 â”‚
+â”‚    â€¢ Penalties: â‚±4,200 (2.2%)                        â”‚
+â”‚    â€¢ Other: â‚±3,200 (1.7%)                            â”‚
+â”‚    ðŸ“ˆ Up 4.2% from February (â‚±179,800).              â”‚
+â”‚ â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ â”‚
+â”‚ [Ask anything about your HOA data...        ] [Send] â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜`,
+        dep: '3rd Party: OpenAI GPT-4 (~â‚±0.50-1.50/query)'
     },
     {
         id: 56, cat: 'Administration & AI', icon: 'book', status: 'partial', effort: 'Large',
@@ -2093,11 +2098,11 @@ const ROADMAP_DATA = [
         complexity: 'Medium',
         desc: 'Create a dedicated HTML tutorial/guide page for every module with step-by-step instructions, visual mockups showing what the UI looks like, and real-world examples with sample data.',
         capabilities: ['Dedicated HTML guide per module (standalone, no framework dependency)', 'CSS-rendered visual mockups of actual UI screens with sample data', 'Step-by-step workflows with numbered instructions', 'Annotated examples (journal entries, payments, invoices, reports)', 'In-app help bars on each page linking to the relevant guide section', 'Print-friendly layout for offline reference', 'Account code / field reference tables', 'FAQ & troubleshooting per module'],
-        howTo: 'Create resources/{module}-guide.html for each module. Use the accounting-guide.html as the template — same CSS framework, mockup components, and layout patterns. Add inline help alert bars to each module page linking to the guide. Each guide should cover: overview, key concepts, page walkthrough with visual mockups, step-by-step workflows, common scenarios, and FAQ.',
-        niceToHave: ['Video walkthroughs embedded (YouTube/Loom)', 'Interactive tutorials (guided click-through)', 'Search across all guides', 'Multi-language support (Filipino / English)', 'Context-sensitive help (click ? icon → opens guide at relevant section)'],
+        howTo: 'Create resources/{module}-guide.html for each module. Use the accounting-guide.html as the template â€” same CSS framework, mockup components, and layout patterns. Add inline help alert bars to each module page linking to the guide. Each guide should cover: overview, key concepts, page walkthrough with visual mockups, step-by-step workflows, common scenarios, and FAQ.',
+        niceToHave: ['Video walkthroughs embedded (YouTube/Loom)', 'Interactive tutorials (guided click-through)', 'Search across all guides', 'Multi-language support (Filipino / English)', 'Context-sensitive help (click ? icon â†’ opens guide at relevant section)'],
         impactedModules: ['All modules'],
         businessRules: [
-            'Accounting guide already done (resources/accounting-guide.html) — use as template',
+            'Accounting guide already done (resources/accounting-guide.html) â€” use as template',
             'Properties & Homeowners guide done (resources/properties-guide.html)',
             'Billing & Payments guide done (resources/billing-payments-guide.html)',
             'Expenses & Budget guide done (resources/expenses-guide.html)',
@@ -2107,7 +2112,7 @@ const ROADMAP_DATA = [
             'Each guide must include visual mockups, not just text',
             'Guides must work in both light and dark mode',
             'All examples must use realistic HOA data in Philippine Pesos',
-            'Guides are standalone HTML — no backend dependency'
+            'Guides are standalone HTML â€” no backend dependency'
         ],
         acceptanceCriteria: [
             'Every module has a dedicated guide HTML file in resources/',
@@ -2117,19 +2122,19 @@ const ROADMAP_DATA = [
             'Step-by-step instructions cover all CRUD operations for the module'
         ],
         mockup: `Modules needing guides:
-─────────────────────────────────
-✅ Financial Accounting (done)
-✅ Properties & Homeowners (done)
-✅ Billing & Payments (done)
-✅ Expenses & Budget (done)
-✅ Concerns & Announcements (done)
-✅ Guard Portal (done)
-❌ Homeowner Portal
-❌ User Management & Permissions
-❌ Settings & Module Management
-❌ Documents & File Manager
-❌ Vehicle Stickers & Tenants`,
-        dep: 'None — pure HTML/CSS'
+â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+âœ… Financial Accounting (done)
+âœ… Properties & Homeowners (done)
+âœ… Billing & Payments (done)
+âœ… Expenses & Budget (done)
+âœ… Concerns & Announcements (done)
+âœ… Guard Portal (done)
+âŒ Homeowner Portal
+âŒ User Management & Permissions
+âŒ Settings & Module Management
+âŒ Documents & File Manager
+âŒ Vehicle Stickers & Tenants`,
+        dep: 'None â€” pure HTML/CSS'
     },
     {
         id: 57, cat: 'Administration & AI', icon: 'magic', status: 'done', effort: '-',
@@ -2141,10 +2146,10 @@ const ROADMAP_DATA = [
     },
     {
         id: 58, cat: 'Administration & AI', icon: 'globe', status: 'done', effort: '-',
-        name: 'Demo Access & Live Neighborhood Map',
-        desc: 'Self-guided demo access for HOA System/Portal/Guard with shared credentials and live lot-status map integration.',
-        capabilities: ['Public demo credentials', 'Live lot status data on map', 'Local DB fallback when upstream unavailable'],
-        impactedModules: ['Landing Page', 'Demo Site'],
+        name: 'Tenant Subdomains',
+        desc: 'Each HOA is served at {slug}.hoaph.site. The public demo hostname has been removed.',
+        capabilities: ['Tenant subdomains only', 'Reserved slugs cannot be provisioned'],
+        impactedModules: ['Landing Page', 'Tenant Resolver'],
         dep: ''
     },
     {
@@ -2213,8 +2218,8 @@ const ROADMAP_DATA = [
     },
     {
         id: 67, cat: 'Administration & AI', icon: 'palette', status: 'partial', effort: 'Large',
-        name: 'UI/UX Refresh — App Shell & Module Overlay',
-        desc: 'Adopt reference design tokens (rounded cards, hover lift, soft shadows, Figtree typography), collapsible sidebar with flyout submenus, dark mode, and sidebar search. Visual overlay only — backend untouched. Rolling out one module at a time.',
+        name: 'UI/UX Refresh â€” App Shell & Module Overlay',
+        desc: 'Adopt reference design tokens (rounded cards, hover lift, soft shadows, Figtree typography), collapsible sidebar with flyout submenus, dark mode, and sidebar search. Visual overlay only â€” backend untouched. Rolling out one module at a time.',
         capabilities: ['Design token system extension', 'Shell-agnostic dashboard module (done)', 'Sidebar collapse + flyout submenus', 'Dark mode toggle', 'Sidebar nav search', 'Per-module overlay rollout'],
         impactedModules: ['All admin modules'],
         dep: ''
@@ -2245,7 +2250,7 @@ const ROADMAP_DATA = [
     },
     {
         id: 71, cat: 'Administration & AI', icon: 'credit-card-2-front', status: 'done', effort: 'Small',
-        name: 'UI/UX Refresh — Payments Module',
+        name: 'UI/UX Refresh â€” Payments Module',
         desc: 'Visual overlay for the Payments page introducing scoped .pay-shell wrapper, polished header card with brand-green CTA, KPI strip with hover-lift, sunken table card with sticky uppercase thead, brand-tinted reconciliation badges, and softened empty/loading states. Backend untouched.',
         capabilities: ['Scoped .pay-shell wrapper', 'Brand-green New Payment pill CTA', 'Hover-lift KPI cards', 'Sticky uppercase table headers', 'Brand-green Grand Total in tfoot', 'Softened empty/loading states', 'Reduced-motion + print-aware'],
         impactedModules: ['Payments'],
@@ -2253,7 +2258,7 @@ const ROADMAP_DATA = [
     },
     {
         id: 72, cat: 'Administration & AI', icon: 'receipt', status: 'done', effort: 'Small',
-        name: 'UI/UX Refresh — Invoices Module',
+        name: 'UI/UX Refresh â€” Invoices Module',
         desc: 'Visual overlay for the Invoice Management page introducing scoped .inv-shell wrapper, brand-green Create CTA, hover-lift status summary strip, polished filter bar, and sunken sticky table card with brand-green invoice links. Mounts the per-module setup guide. Backend untouched.',
         capabilities: ['Scoped .inv-shell wrapper', 'Brand-green Create Invoice CTA', 'Hover-lift status summary cards', 'Polished filter bar', 'Sunken sticky table headers', 'Brand-green invoice links', 'Mobile card view styling', 'Mounts MODULE_GUIDES.invoices guide'],
         impactedModules: ['Invoices'],
@@ -2261,7 +2266,7 @@ const ROADMAP_DATA = [
     },
     {
         id: 73, cat: 'Administration & AI', icon: 'credit-card', status: 'done', effort: 'Small',
-        name: 'UI/UX Refresh — Point of Sale Module',
+        name: 'UI/UX Refresh â€” Point of Sale Module',
         desc: 'Visual overlay for the POS page introducing scoped .pos-shell wrapper, polished step cards (Step 1 collapsible with brand-tinted summary), brand-green primary submit, and consistent form-control treatments across Step 2/Step 3 transaction selection and pos-form. Mounts the per-module setup guide. Backend untouched.',
         capabilities: ['Scoped .pos-shell wrapper', 'Polished collapsible Step 1 card', 'Brand-tinted selected-property summary', 'Pill-shaped Change button', 'Brand-green primary submit', 'Consistent form-control focus rings', 'Mounts MODULE_GUIDES.pos guide'],
         impactedModules: ['POS', 'Payments'],
@@ -2269,7 +2274,7 @@ const ROADMAP_DATA = [
     },
     {
         id: 74, cat: 'Property & Resident Management', icon: 'buildings', status: 'done', effort: 'Small',
-        name: 'UI/UX Refresh — Properties Module',
+        name: 'UI/UX Refresh â€” Properties Module',
         desc: 'Visual overlay for the Property Management page introducing scoped .prop-shell wrapper, brand-green Add Property CTA pill, polished filter panel, hover-lift summary strip, and sunken sticky uppercase table headers. Mounts the per-module setup guide with heuristic-based onboarding steps (add first property, register owners, set status & membership, review payment standing). Backend untouched.',
         capabilities: ['Scoped .prop-shell wrapper', 'Brand-green Add Property pill', 'List/Map view toggle styling', 'Polished filter & grouping panel', 'Hover-lift summary strip', 'Sunken sticky table headers', 'Brand-tinted active pagination', 'Mounts MODULE_GUIDES.properties guide'],
         impactedModules: ['Properties'],
@@ -2277,7 +2282,7 @@ const ROADMAP_DATA = [
     },
     {
         id: 75, cat: 'Property & Resident Management', icon: 'people', status: 'done', effort: 'Small',
-        name: 'UI/UX Refresh — Homeowners Module',
+        name: 'UI/UX Refresh â€” Homeowners Module',
         desc: 'Visual overlay for the Homeowner Management page introducing scoped .own-shell wrapper, brand-green Add New CTA pill, sunken sticky uppercase table headers, brand-tinted linked-property pill badges, and polished owner edit modal. Mounts the per-module setup guide with heuristic-based onboarding steps (add first owner, link to property, capture contacts, review unlinked). Backend untouched.',
         capabilities: ['Scoped .own-shell wrapper', 'Brand-green Add New pill', 'Sunken sticky table headers', 'Brand-tinted property pill badges', 'Polished owner modal with rounded inputs', 'Brand-tinted active pagination', 'Mounts MODULE_GUIDES.owners guide'],
         impactedModules: ['Homeowners'],
@@ -2285,7 +2290,7 @@ const ROADMAP_DATA = [
     },
     {
         id: 76, cat: 'Administration & AI', icon: 'sliders', status: 'done', effort: 'Small',
-        name: 'UI/UX Refresh — Generic Data Toolbar (Search & Filters)',
+        name: 'UI/UX Refresh â€” Generic Data Toolbar (Search & Filters)',
         desc: 'Shared, token-driven redesign of the search/sort/filter/column-toggle strip rendered by App.renderGenericCRUD(). Wraps the toolbar card in .data-toolbar, pagination row in .data-pagebar, and any module-supplied custom-header sub-row in .data-toolbar-custom. Pill-shaped search with brand-green focus ring, soft pill selects, brand-outline Filters pill with brand-green badge, dashed-divider advanced filters and bulk-action panels, and brand-tinted active pagination. One change cascades to every module using the generic CRUD list (Owners, Tenants, Properties, Users, Inventory, Payments, Invoices, Bookings, Concerns, Bonds, etc.). Backend untouched.',
         capabilities: ['Shared .data-toolbar wrapper', 'Pill search input with brand-green focus', 'Pill-shaped sort + filter selects', 'Brand-outline Filters pill with brand badge', 'Polished column-toggle dropdown', '.data-toolbar-custom inline secondary filters', 'Dashed-divider advanced filters & bulk panels', 'Brand-tinted .data-pagebar pagination'],
         impactedModules: ['All list modules (via renderGenericCRUD)', 'Owners', 'Tenants', 'Properties', 'Users', 'Inventory', 'Payments', 'Invoices', 'Bookings', 'Concerns', 'Bonds'],
@@ -2293,7 +2298,7 @@ const ROADMAP_DATA = [
     },
     {
         id: 77, cat: 'Administration & AI', icon: 'house-door', status: 'done', effort: 'Small',
-        name: 'UI/UX Refresh — Tenants Module',
+        name: 'UI/UX Refresh â€” Tenants Module',
         desc: 'Scoped overlay for the Tenant / Renter Management page. Wraps the page in .tnt-shell, adds a brand-green pill Add New CTA inside a dashed-divider page header, sunken sticky uppercase table headers, brand-tinted property pill badges with hover-invert, polished status pills, polished tenants modal with rounded inputs and brand-green pill submit. Mounts MODULE_GUIDES.tenants (Add First Tenant -> Assign Property -> Capture Contacts -> Review Expired Leases). Inherits the shared .data-toolbar styling for search/sort/filter. Backend untouched.',
         capabilities: ['Scoped .tnt-shell wrapper', 'Brand-green Add New pill', 'Sunken sticky uppercase table headers', 'Brand-tinted property pill badges', 'Polished tenants modal', 'Mounts MODULE_GUIDES.tenants', 'Inherits .data-toolbar redesign'],
         impactedModules: ['Tenants'],
@@ -2301,7 +2306,7 @@ const ROADMAP_DATA = [
     },
     {
         id: 78, cat: 'Community & Security', icon: 'chat-square-text', status: 'done', effort: 'Medium',
-        name: 'Concerns / Tickets Module — first frontend',
+        name: 'Concerns / Tickets Module â€” first frontend',
         desc: 'Backend already shipped; this is the first complete admin UI. Scoped .cnc-shell overlay with brand-green pill CTA, dashed-divider header, clickable per-status summary chips, search + status filter, sunken sticky table. Cross-module deep-link pills connect each ticket back to its Property (#/property/{id}), Reporter (Owners), and Assignee (User). Polished form modal for create/edit and a detail modal with status-update controls, conversation thread, comment composer, and RBAC-gated edit/delete. Mounts MODULE_GUIDES.concerns (Log First -> Link Property -> Assign Owner -> Clear Backlog).',
         capabilities: ['Scoped .cnc-shell wrapper', 'Brand-green New Concern pill', 'Per-status summary chips (clickable filter)', 'Sunken sticky table', 'Cross-module deep-links: Property / Reporter / Assignee', 'Form modal (title/priority/property/category/description/status)', 'Detail modal with status update + conversation', 'Comment composer + RBAC delete', 'Mounts MODULE_GUIDES.concerns'],
         impactedModules: ['Concerns', 'Owners', 'Properties', 'Users'],
@@ -2318,15 +2323,15 @@ const ROADMAP_DATA = [
     {
         id: 80, cat: 'Billing & Invoicing', icon: 'shield-lock-fill', status: 'done', effort: 'Medium',
         name: 'System-protected Products & Services + grid UX polish + new module guides',
-        desc: 'Adds an `is_system` flag (migration 017) to products_services so the seven seeded items (MONTHLY_DUES, MEMBERSHIP_FEE, BOND_INTERIOR, BOND_EXTERIOR, BOND_NR_INTERIOR, BOND_NR_EXTERIOR, CAR_STICKER) are immutably tagged as System on every new HOA instance via both setup_wizard.php and saas_wizard.php seed paths. Backend delete + toggle-status guards now key off the column (with a fallback to the legacy PROTECTED_PRODUCT_CODES constant). UI replaces the bare ★ glyph with an explicit shield "System" pill, adds a brand-green info banner above the table explaining the protection rule, and tightens tooltips. New MODULE_GUIDES entries seeded for Bonds, Bookings, and Maintenance ready for incremental wiring.',
-        capabilities: ['Migration 017 is_system column + idx_ps_is_system', 'Backfilled 7 system codes across all tenant DBs', 'Wizard seeds set is_system=1 on every new HOA', 'Backend delete/toggle guard uses is_system flag', 'Shield "System" pill replaces ★ in P&S grid', 'Info banner explaining system-item protection', 'New MODULE_GUIDES: bonds, bookings, maintenance'],
+        desc: 'Adds an `is_system` flag (migration 017) to products_services so the seven seeded items (MONTHLY_DUES, MEMBERSHIP_FEE, BOND_INTERIOR, BOND_EXTERIOR, BOND_NR_INTERIOR, BOND_NR_EXTERIOR, CAR_STICKER) are immutably tagged as System on every new HOA instance via both setup_wizard.php and saas_wizard.php seed paths. Backend delete + toggle-status guards now key off the column (with a fallback to the legacy PROTECTED_PRODUCT_CODES constant). UI replaces the bare â˜… glyph with an explicit shield "System" pill, adds a brand-green info banner above the table explaining the protection rule, and tightens tooltips. New MODULE_GUIDES entries seeded for Bonds, Bookings, and Maintenance ready for incremental wiring.',
+        capabilities: ['Migration 017 is_system column + idx_ps_is_system', 'Backfilled 7 system codes across all tenant DBs', 'Wizard seeds set is_system=1 on every new HOA', 'Backend delete/toggle guard uses is_system flag', 'Shield "System" pill replaces â˜… in P&S grid', 'Info banner explaining system-item protection', 'New MODULE_GUIDES: bonds, bookings, maintenance'],
         impactedModules: ['Products & Services', 'Setup Wizard', 'SaaS Wizard', 'Bonds', 'Bookings', 'Maintenance'],
         dep: '#79'
     },
     {
         id: 81, cat: 'Administration & AI', icon: 'toggles', status: 'done', effort: 'Large',
         name: 'Real Module On/Off + 5 Pilot Behavior Wirings',
-        desc: 'Turns Module Management from a vapor settings page into a real control panel. The sidebar filter and isModuleEnabled() router gate already consumed module_<path>_enabled flags end-to-end — only missing pieces were a save-settings whitelist and a UI to toggle them. Module Management now has tabs: an Enable Modules grid (33 modules across 5 groups, with locked Core badges) and Behavior & Defaults cards where every setting is tagged Wired (server-enforced) or UI-only. Five backend handlers now actually consume their settings: payments enforces require_reference for electronic methods + allow_backdate + max_backdate_days; bookings enforces advance_days + allow_same_day + min_advance_hours + max_duration_hours and writes status=pending when auto_approve is off; violations enforces require_photo on new entries; gate passes enforces validity_hours cap. Settings whitelist extended with all 33 module enables + every new behavior key. 52-assertion test suite (tests/test_module_settings.php) plus regression on payments/bookings/violations/gate_passes/settings — all green. Migration 018 seeds defaults across all 4 tenant DBs.',
+        desc: 'Turns Module Management from a vapor settings page into a real control panel. The sidebar filter and isModuleEnabled() router gate already consumed module_<path>_enabled flags end-to-end â€” only missing pieces were a save-settings whitelist and a UI to toggle them. Module Management now has tabs: an Enable Modules grid (33 modules across 5 groups, with locked Core badges) and Behavior & Defaults cards where every setting is tagged Wired (server-enforced) or UI-only. Five backend handlers now actually consume their settings: payments enforces require_reference for electronic methods + allow_backdate + max_backdate_days; bookings enforces advance_days + allow_same_day + min_advance_hours + max_duration_hours and writes status=pending when auto_approve is off; violations enforces require_photo on new entries; gate passes enforces validity_hours cap. Settings whitelist extended with all 33 module enables + every new behavior key. 52-assertion test suite (tests/test_module_settings.php) plus regression on payments/bookings/violations/gate_passes/settings â€” all green. Migration 018 seeds defaults across all 4 tenant DBs.',
         capabilities: ['Module Management tabbed UI', 'Enable/Disable grid (33 modules, 5 groups, Core lock)', 'Wired vs UI-only badges on every setting', 'Auto-reload on enable-flag change', 'Payments: require_reference + backdate window enforced', 'Bookings: advance window + duration + same-day + auto_approve enforced', 'Violations: require_photo enforced', 'Gate passes: validity_hours cap enforced', 'Settings whitelist covers all module_*_enabled + mod_* keys', '52-assertion test suite, no regressions'],
         impactedModules: ['Module Management', 'Settings', 'Payments', 'Bookings', 'Violations', 'Gate Passes'],
         dep: '#80'
@@ -2334,7 +2339,7 @@ const ROADMAP_DATA = [
     {
         id: 82, cat: 'Administration & AI', icon: 'sliders', status: 'done', effort: 'Medium',
         name: 'PH-Specific HOA Behavior Settings (UI-only foundation)',
-        desc: 'Adds Philippine-HOA-specific configurability to Module Management: Arrears & Billing (grace period, late-fee mode flat/percentage/none, late-fee amount, monthly compounding, invoice due day, auto-generation day); Construction Permits & Bonds (max permit duration with 180-day default per typical PH HOA, neighbor consent requirement, allowed working hours for quiet-hours enforcement, bond refund eligibility window, final-inspection requirement); Homeowner Portal & Standing (show balance toggle, online payment toggle, max arrears months for good standing); plus extended Bookings (cancellation window, quiet hours) and Payments OR-numbering (prefix + zero-pad width). All defaults seeded via migration 018; settings whitelist accepts them. Currently UI-only — backend enforcement targets identified for Phase 2 wiring (arrears engine, invoice generator, portal renderer, permits handler).',
+        desc: 'Adds Philippine-HOA-specific configurability to Module Management: Arrears & Billing (grace period, late-fee mode flat/percentage/none, late-fee amount, monthly compounding, invoice due day, auto-generation day); Construction Permits & Bonds (max permit duration with 180-day default per typical PH HOA, neighbor consent requirement, allowed working hours for quiet-hours enforcement, bond refund eligibility window, final-inspection requirement); Homeowner Portal & Standing (show balance toggle, online payment toggle, max arrears months for good standing); plus extended Bookings (cancellation window, quiet hours) and Payments OR-numbering (prefix + zero-pad width). All defaults seeded via migration 018; settings whitelist accepts them. Currently UI-only â€” backend enforcement targets identified for Phase 2 wiring (arrears engine, invoice generator, portal renderer, permits handler).',
         capabilities: ['Arrears: grace period + late-fee mode/amount + compounding', 'Invoices: due day + auto-generate day', 'Permits: max duration + neighbor consent + working hours', 'Bonds: refund-eligible window + inspection requirement', 'Portal: show balance + online payment + good-standing threshold', 'Bookings: cancellation window + quiet hours', 'Payments: OR prefix + pad width', 'All keys seeded via migration 018'],
         impactedModules: ['Module Management', 'Settings', 'Arrears', 'Invoices', 'Construction Permits', 'Bonds', 'Homeowner Portal'],
         dep: '#81'
@@ -2580,17 +2585,17 @@ const STATUS_CFG = {
 };
 
 const EFFORT_CFG = {
-    'Small':  { color:'#28a745', label:'S', tip:'1–2 days' },
-    'Medium': { color:'#fd7e14', label:'M', tip:'3–5 days' },
-    'Large':  { color:'#dc3545', label:'L', tip:'1–2 weeks' },
-    '-':      { color:'#6c757d', label:'—', tip:'Already built' }
+    'Small':  { color:'#28a745', label:'S', tip:'1â€“2 days' },
+    'Medium': { color:'#fd7e14', label:'M', tip:'3â€“5 days' },
+    'Large':  { color:'#dc3545', label:'L', tip:'1â€“2 weeks' },
+    '-':      { color:'#6c757d', label:'â€”', tip:'Already built' }
 };
 
 const COMPLEXITY_COLORS = { 'Low':'#28a745', 'Medium':'#fd7e14', 'High':'#dc3545' };
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Render Feature Roadmap Page — Detailed view with expandable cards
-// ═══════════════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// Render Feature Roadmap Page â€” Detailed view with expandable cards
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 App.renderFeatureRoadmapPage = async function(container) {
     if (!this.hasAccess('feature_roadmap')) return this.renderAccessDenied(container);
 
@@ -2649,7 +2654,7 @@ App.renderFeatureRoadmapPage = async function(container) {
     <div class="d-flex flex-wrap justify-content-between align-items-center pt-3 pb-2 mb-3 gap-2">
         <div>
             <h1 class="h3 mb-1"><i class="bi bi-map me-2"></i>Feature Roadmap</h1>
-            <p class="text-muted mb-0" style="font-size:.85rem">Development progress tracker — ${total} features across ${cats.length} categories</p>
+            <p class="text-muted mb-0" style="font-size:.85rem">Development progress tracker â€” ${total} features across ${cats.length} categories</p>
         </div>
         <span class="badge bg-primary-subtle text-primary fs-6"><i class="bi bi-calendar3 me-1"></i>Updated April 2026</span>
     </div>
@@ -2707,9 +2712,9 @@ App.renderFeatureRoadmapPage = async function(container) {
         <div class="card-body py-2 px-3" style="font-size:.78rem">
             <div class="d-flex flex-wrap gap-4 align-items-center mb-1">
                 <span class="fw-bold">Effort Scale:</span>
-                <span><span class="rm-effort-pill d-inline-flex" style="background:#28a745;width:20px;height:20px;font-size:.6rem">S</span> Small (1–2 days)</span>
-                <span><span class="rm-effort-pill d-inline-flex" style="background:#fd7e14;width:20px;height:20px;font-size:.6rem">M</span> Medium (3–5 days)</span>
-                <span><span class="rm-effort-pill d-inline-flex" style="background:#dc3545;width:20px;height:20px;font-size:.6rem">L</span> Large (1–2 weeks)</span>
+                <span><span class="rm-effort-pill d-inline-flex" style="background:#28a745;width:20px;height:20px;font-size:.6rem">S</span> Small (1â€“2 days)</span>
+                <span><span class="rm-effort-pill d-inline-flex" style="background:#fd7e14;width:20px;height:20px;font-size:.6rem">M</span> Medium (3â€“5 days)</span>
+                <span><span class="rm-effort-pill d-inline-flex" style="background:#dc3545;width:20px;height:20px;font-size:.6rem">L</span> Large (1â€“2 weeks)</span>
             </div>
             <div class="d-flex flex-wrap gap-4 align-items-center">
                 <span class="fw-bold">Complexity:</span>
@@ -2722,7 +2727,7 @@ App.renderFeatureRoadmapPage = async function(container) {
         </div>
     </div>`;
 
-    // ── Render categories ──
+    // â”€â”€ Render categories â”€â”€
     const bodyEl = document.getElementById('rm-body');
 
     cats.forEach(cat => {
@@ -2816,7 +2821,7 @@ App.renderFeatureRoadmapPage = async function(container) {
         bodyEl.appendChild(section);
     });
 
-    // ── Feature detail expand/collapse ──
+    // â”€â”€ Feature detail expand/collapse â”€â”€
     bodyEl.querySelectorAll('.rm-feat-header').forEach(hdr => {
         const detail = hdr.nextElementSibling;
         if (!detail || !detail.classList.contains('rm-feat-detail')) return;
@@ -2832,7 +2837,7 @@ App.renderFeatureRoadmapPage = async function(container) {
         });
     });
 
-    // ── Category collapse toggles ──
+    // â”€â”€ Category collapse toggles â”€â”€
     bodyEl.querySelectorAll('[data-toggle-cat]').forEach(hdr => {
         hdr.addEventListener('click', () => {
             const features = hdr.nextElementSibling;
@@ -2847,7 +2852,7 @@ App.renderFeatureRoadmapPage = async function(container) {
         });
     });
 
-    // ── Expand All Planned toggle ──
+    // â”€â”€ Expand All Planned toggle â”€â”€
     let allExpanded = false;
     document.getElementById('rm-toggle-all')?.addEventListener('click', function() {
         allExpanded = !allExpanded;
@@ -2865,7 +2870,7 @@ App.renderFeatureRoadmapPage = async function(container) {
             : '<i class="bi bi-arrows-expand me-1"></i>Expand All Planned';
     });
 
-    // ── Filter buttons ──
+    // â”€â”€ Filter buttons â”€â”€
     const filterBtns = container.querySelectorAll('.rm-filter-btn');
     const applyFilter = () => {
         const active = container.querySelector('.rm-filter-btn.active');
