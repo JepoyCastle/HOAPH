@@ -294,6 +294,327 @@ function handle_backfill_invoices_for_open_arrears(PDO $pdo, array $data, int $u
     ];
 }
 
+/** @return list<string> */
+function invoice_history_mode_values(): array
+{
+    return ['from_now_on', 'leave_as_is', 'backfill'];
+}
+
+function get_invoice_history_mode(PDO $pdo): string
+{
+    $raw = '';
+    try {
+        $val = get_setting($pdo, 'invoice_history_mode');
+        $raw = is_string($val) ? $val : '';
+    } catch (\Throwable $e) {
+        $raw = '';
+    }
+    $raw = strtolower(trim($raw));
+    return in_array($raw, invoice_history_mode_values(), true) ? $raw : 'from_now_on';
+}
+
+function set_invoice_history_mode(PDO $pdo, string $mode): void
+{
+    $mode = strtolower(trim($mode));
+    if (!in_array($mode, invoice_history_mode_values(), true)) {
+        throw new \InvalidArgumentException('Invalid invoice history mode.');
+    }
+    $pdo->prepare(
+        "INSERT INTO settings (setting_key, setting_value) VALUES ('invoice_history_mode', ?)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)"
+    )->execute([$mode]);
+}
+
+/**
+ * Best-effort: ensure invoice docs for arrears missing them (any status), then
+ * FIFO-map historical monthly_dues payments onto those invoices.
+ * Does not change arrears amounts/status. Arrears+FIFO remain source of truth.
+ *
+ * @return array{
+ *   dry_run:bool,
+ *   docs_created:int,
+ *   links_created:int,
+ *   amount_linked:string,
+ *   properties:int,
+ *   skipped_payments:int,
+ *   details:list<array>
+ * }
+ */
+function backfill_historical_dues_payment_links(
+    PDO $pdo,
+    int $user_id = 0,
+    bool $dry_run = true,
+    ?int $property_id = null
+): array {
+    // 1) Ensure invoice docs for any arrear (open or paid) missing a line
+    $docSql = "SELECT a.id, a.property_id, a.amount, a.month, a.year, a.type, a.notes, a.status
+               FROM arrears a
+               LEFT JOIN invoice_items ii ON ii.arrear_id = a.id
+               WHERE ii.id IS NULL
+                 AND a.type IN ('dues', 'penalty', 'fine')
+                 AND a.amount >= 0.01";
+    $docParams = [];
+    if ($property_id !== null && $property_id > 0) {
+        $docSql .= " AND a.property_id = ?";
+        $docParams[] = $property_id;
+    }
+    $docStmt = $pdo->prepare($docSql);
+    $docStmt->execute($docParams);
+    $missingDocs = $docStmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $docsCreated = 0;
+    if (!$dry_run) {
+        foreach ($missingDocs as $row) {
+            if (ensure_invoice_for_arrear($pdo, $row, $user_id)) {
+                $docsCreated++;
+            }
+        }
+    } else {
+        $docsCreated = count($missingDocs);
+    }
+
+    // 2) Properties with dues history
+    $propSql = "SELECT DISTINCT property_id FROM payments WHERE payment_type = 'monthly_dues'";
+    $propParams = [];
+    if ($property_id !== null && $property_id > 0) {
+        $propSql .= " AND property_id = ?";
+        $propParams[] = $property_id;
+    }
+    $propSql .= " ORDER BY property_id ASC";
+    $propStmt = $pdo->prepare($propSql);
+    $propStmt->execute($propParams);
+    $propertyIds = array_map('intval', $propStmt->fetchAll(PDO::FETCH_COLUMN));
+
+    $linksCreated = 0;
+    $amountLinked = '0.00';
+    $skippedPayments = 0;
+    $details = [];
+    $maxDetails = 100;
+
+    $arrearStmt = $pdo->prepare(
+        "SELECT a.id, a.amount, a.month, a.year, a.type, a.notes, a.status,
+                ii.invoice_id
+         FROM arrears a
+         LEFT JOIN invoice_items ii ON ii.arrear_id = a.id
+         WHERE a.property_id = ?
+           AND a.type IN ('dues', 'penalty')
+         ORDER BY a.year ASC, a.month ASC,
+                  FIELD(a.type, 'penalty', 'dues') ASC, a.id ASC"
+    );
+    $payStmt = $pdo->prepare(
+        "SELECT id, amount, payment_date
+         FROM payments
+         WHERE property_id = ? AND payment_type = 'monthly_dues'
+         ORDER BY payment_date ASC, id ASC"
+    );
+    $appliedOnInv = $pdo->prepare(
+        "SELECT COALESCE(SUM(amount_applied), 0) FROM invoice_payments WHERE invoice_id = ?"
+    );
+    $appliedOnPay = $pdo->prepare(
+        "SELECT COALESCE(SUM(amount_applied), 0) FROM invoice_payments WHERE payment_id = ?"
+    );
+
+    foreach ($propertyIds as $pid) {
+        $arrearStmt->execute([$pid]);
+        $arrears = $arrearStmt->fetchAll(PDO::FETCH_ASSOC);
+        if ($arrears === []) {
+            continue;
+        }
+
+        // Remaining charge per arrear after existing invoice_payments
+        $remaining = [];
+        $invoiceByArrear = [];
+        foreach ($arrears as $a) {
+            $aid = (int)$a['id'];
+            $invId = (int)($a['invoice_id'] ?? 0);
+            $charge = bcadd(str_replace(',', '', (string)($a['amount'] ?? '0')), '0', 2);
+            if ($invId <= 0 && !$dry_run) {
+                $invId = (int)(ensure_invoice_for_arrear($pdo, $a, $user_id) ?: 0);
+            }
+            if ($invId <= 0 && $dry_run && $charge >= 0.01) {
+                // Doc would be created in apply pass — treat full charge as open for preview
+                $remaining[$aid] = $charge;
+                $invoiceByArrear[$aid] = 0;
+                continue;
+            }
+            if ($invId <= 0) {
+                continue;
+            }
+            $invoiceByArrear[$aid] = $invId;
+            $appliedOnInv->execute([$invId]);
+            $already = bcadd((string)$appliedOnInv->fetchColumn(), '0', 2);
+            $rem = bcsub($charge, $already, 2);
+            if (bccomp($rem, '0.01', 2) >= 0) {
+                $remaining[$aid] = $rem;
+            }
+        }
+
+        $payStmt->execute([$pid]);
+        $payments = $payStmt->fetchAll(PDO::FETCH_ASSOC);
+        $attemptedPairs = [];
+
+        foreach ($payments as $pay) {
+            $paymentId = (int)$pay['id'];
+            $payAmt = bcadd(str_replace(',', '', (string)$pay['amount']), '0', 2);
+            $appliedOnPay->execute([$paymentId]);
+            $alreadyPay = bcadd((string)$appliedOnPay->fetchColumn(), '0', 2);
+            $payLeft = bcsub($payAmt, $alreadyPay, 2);
+            if (bccomp($payLeft, '0.01', 2) < 0) {
+                $skippedPayments++;
+                continue;
+            }
+
+            foreach ($remaining as $aid => $rem) {
+                if (bccomp($payLeft, '0.01', 2) < 0) {
+                    break;
+                }
+                if (bccomp($rem, '0.01', 2) < 0) {
+                    continue;
+                }
+                $applyAmt = bccomp($payLeft, $rem, 2) < 0 ? $payLeft : $rem;
+                $invId = (int)($invoiceByArrear[$aid] ?? 0);
+                $pairKey = $paymentId . ':' . $invId . ':' . $aid;
+                if (isset($attemptedPairs[$pairKey])) {
+                    continue;
+                }
+                $attemptedPairs[$pairKey] = true;
+
+                if ($dry_run) {
+                    $linksCreated++;
+                    $amountLinked = bcadd($amountLinked, $applyAmt, 2);
+                    if (count($details) < $maxDetails) {
+                        $details[] = [
+                            'property_id' => $pid,
+                            'payment_id'  => $paymentId,
+                            'arrear_id'   => $aid,
+                            'invoice_id'  => $invId,
+                            'amount'      => $applyAmt,
+                        ];
+                    }
+                    $remaining[$aid] = bcsub($rem, $applyAmt, 2);
+                    $payLeft = bcsub($payLeft, $applyAmt, 2);
+                    continue;
+                }
+
+                if ($invId <= 0) {
+                    continue;
+                }
+                $core = apply_payment_to_invoice_core($pdo, $invId, $paymentId, $applyAmt, $user_id);
+                if ($core === null || !empty($core['skipped'])) {
+                    continue;
+                }
+                $linksCreated++;
+                $amountLinked = bcadd($amountLinked, $applyAmt, 2);
+                if (count($details) < $maxDetails) {
+                    $details[] = [
+                        'property_id' => $pid,
+                        'payment_id'  => $paymentId,
+                        'arrear_id'   => $aid,
+                        'invoice_id'  => $invId,
+                        'amount'      => $applyAmt,
+                    ];
+                }
+                $remaining[$aid] = bcsub($rem, $applyAmt, 2);
+                $payLeft = bcsub($payLeft, $applyAmt, 2);
+            }
+        }
+    }
+
+    return [
+        'dry_run'          => $dry_run,
+        'docs_created'     => $docsCreated,
+        'links_created'    => $linksCreated,
+        'amount_linked'    => $amountLinked,
+        'properties'       => count($propertyIds),
+        'skipped_payments' => $skippedPayments,
+        'details'          => $details,
+    ];
+}
+
+function handle_get_invoice_history_preference(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $mode = get_invoice_history_mode($pdo);
+    $appliedAt = '';
+    try {
+        $v = get_setting($pdo, 'invoice_history_backfill_at');
+        $appliedAt = is_string($v) ? $v : '';
+    } catch (\Throwable $e) {
+        $appliedAt = '';
+    }
+    return [
+        'status' => 'success',
+        'data'   => [
+            'mode'        => $mode,
+            'default'     => 'from_now_on',
+            'options'     => invoice_history_mode_values(),
+            'backfill_at' => $appliedAt !== '' && $appliedAt !== false ? $appliedAt : null,
+        ],
+    ];
+}
+
+function handle_save_invoice_history_preference(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $mode = strtolower(trim((string)($data['mode'] ?? '')));
+    if (!in_array($mode, invoice_history_mode_values(), true)) {
+        http_response_code(400);
+        return [
+            'status'  => 'error',
+            'message' => 'Choose from_now_on, leave_as_is, or backfill.',
+        ];
+    }
+
+    set_invoice_history_mode($pdo, $mode);
+
+    $dryRun = !empty($data['dry_run']);
+    $apply  = !empty($data['apply_backfill']);
+    $propertyId = isset($data['property_id']) ? (int)$data['property_id'] : null;
+    if ($propertyId !== null && $propertyId <= 0) {
+        $propertyId = null;
+    }
+
+    $backfill = null;
+    if ($mode === 'backfill' && ($apply || $dryRun)) {
+        $backfill = backfill_historical_dues_payment_links(
+            $pdo,
+            $user_id,
+            $dryRun || !$apply,
+            $propertyId
+        );
+        if ($apply && !$dryRun) {
+            $pdo->prepare(
+                "INSERT INTO settings (setting_key, setting_value) VALUES ('invoice_history_backfill_at', ?)
+                 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)"
+            )->execute([date('Y-m-d H:i:s')]);
+        }
+    }
+
+    $msg = 'Invoice history preference saved: ' . $mode . '.';
+    if ($backfill !== null) {
+        $msg .= $backfill['dry_run']
+            ? sprintf(
+                ' Preview: ~%d invoice docs, ~%d payment links (₱%s).',
+                $backfill['docs_created'],
+                $backfill['links_created'],
+                $backfill['amount_linked']
+            )
+            : sprintf(
+                ' Applied: %d invoice docs, %d payment links (₱%s).',
+                $backfill['docs_created'],
+                $backfill['links_created'],
+                $backfill['amount_linked']
+            );
+    }
+
+    return [
+        'status'  => 'success',
+        'message' => $msg,
+        'data'    => [
+            'mode'     => $mode,
+            'backfill' => $backfill,
+        ],
+    ];
+}
+
 // ── Get Invoices ─────────────────────────────────────────────────────────────
 
 function handle_get_invoices(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {

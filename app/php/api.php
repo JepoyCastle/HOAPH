@@ -622,6 +622,8 @@ try {
         'apply_payment_to_invoice'                => 'invoices_edit',
         'remove_payment_from_invoice'             => 'invoices_edit',
         'backfill_invoices_for_open_arrears'      => 'invoices_edit',
+        'get_invoice_history_preference'          => 'invoices',
+        'save_invoice_history_preference'         => 'invoices_edit',
         // Property Services
         'get_property_services'                   => 'property_services',
         'assign_property_service'                 => 'property_services_edit',
@@ -1239,6 +1241,8 @@ function get_module_routes(): array {
         'apply_payment_to_invoice'    => ['invoices.php', 'handle_apply_payment_to_invoice'],
         'remove_payment_from_invoice' => ['invoices.php', 'handle_remove_payment_from_invoice'],
         'backfill_invoices_for_open_arrears' => ['invoices.php', 'handle_backfill_invoices_for_open_arrears'],
+        'get_invoice_history_preference'  => ['invoices.php', 'handle_get_invoice_history_preference'],
+        'save_invoice_history_preference' => ['invoices.php', 'handle_save_invoice_history_preference'],
 
         // ── Property Services ────────────────────────────────────────
         'get_property_services'       => ['property_services.php', 'handle_get_property_services'],
@@ -1576,6 +1580,8 @@ function get_action_module_map(): array {
         'apply_payment_to_invoice'    => 'module_invoices_enabled',
         'remove_payment_from_invoice' => 'module_invoices_enabled',
         'backfill_invoices_for_open_arrears' => 'module_invoices_enabled',
+        'get_invoice_history_preference'  => 'module_invoices_enabled',
+        'save_invoice_history_preference' => 'module_invoices_enabled',
         // Chart of Accounts
         'get_chart_of_accounts'       => 'module_chart_of_accounts_enabled',
         'save_account'                => 'module_chart_of_accounts_enabled',

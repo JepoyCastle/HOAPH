@@ -60,6 +60,49 @@ App.renderInvoicesPage = async function(container) {
             </div>
         </header>
 
+    ${canEdit ? `
+    <div class="card border-0 shadow-sm mb-3" id="invoice-history-pref-card">
+        <div class="card-body">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+                <div>
+                    <h2 class="h6 mb-1"><i class="bi bi-clock-history me-1"></i>Historical payments &amp; invoices</h2>
+                    <p class="text-muted small mb-0">Arrears + FIFO stay the billing source of truth. Choose how this HOA treats invoice records for past payments.</p>
+                </div>
+                <span class="badge text-bg-light border" id="inv-hist-mode-badge">Loading…</span>
+            </div>
+            <div class="row g-2" id="inv-hist-options">
+                <div class="col-md-4">
+                    <label class="border rounded p-3 h-100 w-100 d-block" style="cursor:pointer">
+                        <input type="radio" name="inv-hist-mode" value="from_now_on" class="form-check-input me-2">
+                        <strong>Recommended — from now on</strong>
+                        <div class="small text-muted mt-1">New charges/payments create invoice links going forward. Leave past payments on the arrears ledger only.</div>
+                    </label>
+                </div>
+                <div class="col-md-4">
+                    <label class="border rounded p-3 h-100 w-100 d-block" style="cursor:pointer">
+                        <input type="radio" name="inv-hist-mode" value="leave_as_is" class="form-check-input me-2">
+                        <strong>Leave historical as-is</strong>
+                        <div class="small text-muted mt-1">Do not map or rewrite past payments onto invoices. Forward dual-write still applies for new activity.</div>
+                    </label>
+                </div>
+                <div class="col-md-4">
+                    <label class="border rounded p-3 h-100 w-100 d-block" style="cursor:pointer">
+                        <input type="radio" name="inv-hist-mode" value="backfill" class="form-check-input me-2">
+                        <strong>Best-effort backfill</strong>
+                        <div class="small text-muted mt-1">Create missing invoice docs and estimate how past monthly dues payments map to them (FIFO). Preview before applying.</div>
+                    </label>
+                </div>
+            </div>
+            <div class="d-flex flex-wrap gap-2 align-items-center mt-3">
+                <button type="button" class="btn btn-sm btn-primary" id="btn-save-inv-hist-mode"><i class="bi bi-check-lg me-1"></i>Save preference</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="btn-preview-inv-hist-backfill"><i class="bi bi-eye me-1"></i>Preview backfill</button>
+                <button type="button" class="btn btn-sm btn-warning d-none" id="btn-apply-inv-hist-backfill"><i class="bi bi-lightning me-1"></i>Apply backfill</button>
+                <span class="small text-muted" id="inv-hist-status"></span>
+            </div>
+            <pre class="small bg-light border rounded p-2 mt-2 mb-0 d-none" id="inv-hist-preview" style="max-height:180px;overflow:auto"></pre>
+        </div>
+    </div>` : ''}
+
     <!-- Summary Cards -->
     <div class="d-flex flex-wrap gap-2 mb-3" id="invoice-summary-cards">
         <div class="card shadow-sm border-0 text-center px-3 py-2 flex-fill" style="min-width:100px">
@@ -311,6 +354,7 @@ App._bindInvoiceEvents = function(container, canEdit, canDelete) {
                 if (btn) btn.disabled = false;
             }
         });
+        self._wireInvoiceHistoryPreference(container);
     }
 
     container.addEventListener('click', (e) => {
@@ -328,6 +372,148 @@ App._bindInvoiceEvents = function(container, canEdit, canDelete) {
 
         const voidBtn = e.target.closest('.inv-void-btn');
         if (voidBtn && canEdit) { self._voidInvoice(parseInt(voidBtn.dataset.id), container); return; }
+    });
+};
+
+App._invoiceHistoryModeLabel = function(mode) {
+    const map = {
+        from_now_on: 'Recommended — from now on',
+        leave_as_is: 'Leave historical as-is',
+        backfill: 'Best-effort backfill',
+    };
+    return map[mode] || mode || 'Recommended — from now on';
+};
+
+App._wireInvoiceHistoryPreference = async function(container) {
+    const self = this;
+    const badge = container.querySelector('#inv-hist-mode-badge');
+    const statusEl = container.querySelector('#inv-hist-status');
+    const previewEl = container.querySelector('#inv-hist-preview');
+    const previewBtn = container.querySelector('#btn-preview-inv-hist-backfill');
+    const applyBtn = container.querySelector('#btn-apply-inv-hist-backfill');
+    const saveBtn = container.querySelector('#btn-save-inv-hist-mode');
+
+    const syncBackfillButtons = () => {
+        const mode = container.querySelector('input[name="inv-hist-mode"]:checked')?.value || 'from_now_on';
+        const show = mode === 'backfill';
+        previewBtn?.classList.toggle('d-none', !show);
+        applyBtn?.classList.toggle('d-none', !show);
+    };
+
+    const setModeUi = (mode, backfillAt) => {
+        const radio = container.querySelector(`input[name="inv-hist-mode"][value="${mode}"]`);
+        if (radio) radio.checked = true;
+        if (badge) {
+            badge.textContent = self._invoiceHistoryModeLabel(mode);
+            if (backfillAt) badge.title = 'Last backfill: ' + backfillAt;
+        }
+        syncBackfillButtons();
+    };
+
+    try {
+        const pref = await self.api('get_invoice_history_preference', {}, 'GET');
+        if (pref?.status === 'success' && pref.data) {
+            setModeUi(pref.data.mode || 'from_now_on', pref.data.backfill_at);
+        } else {
+            setModeUi('from_now_on');
+        }
+    } catch (err) {
+        setModeUi('from_now_on');
+        if (statusEl) statusEl.textContent = 'Could not load preference.';
+    }
+
+    container.querySelectorAll('input[name="inv-hist-mode"]').forEach((el) => {
+        el.addEventListener('change', syncBackfillButtons);
+    });
+
+    const selectedMode = () =>
+        container.querySelector('input[name="inv-hist-mode"]:checked')?.value || 'from_now_on';
+
+    saveBtn?.addEventListener('click', async () => {
+        saveBtn.disabled = true;
+        if (statusEl) statusEl.textContent = 'Saving…';
+        try {
+            const mode = selectedMode();
+            const result = await self.api('save_invoice_history_preference', { mode }, 'POST');
+            if (result?.status === 'success') {
+                setModeUi(mode);
+                if (statusEl) statusEl.textContent = 'Saved.';
+                self.showNotification(result.message || 'Preference saved.', 'success');
+            } else {
+                if (statusEl) statusEl.textContent = 'Save failed.';
+                self.showNotification(result?.message || 'Save failed.', 'danger');
+            }
+        } catch (err) {
+            if (statusEl) statusEl.textContent = 'Save failed.';
+            self.showNotification(err?.message || 'Save failed.', 'danger');
+        } finally {
+            saveBtn.disabled = false;
+        }
+    });
+
+    previewBtn?.addEventListener('click', async () => {
+        previewBtn.disabled = true;
+        if (statusEl) statusEl.textContent = 'Previewing…';
+        try {
+            const result = await self.api('save_invoice_history_preference', {
+                mode: 'backfill',
+                dry_run: true,
+                apply_backfill: true,
+            }, 'POST');
+            const bf = result?.data?.backfill;
+            if (result?.status === 'success' && bf) {
+                if (previewEl) {
+                    previewEl.classList.remove('d-none');
+                    previewEl.textContent = JSON.stringify({
+                        docs_created: bf.docs_created,
+                        links_created: bf.links_created,
+                        amount_linked: bf.amount_linked,
+                        properties: bf.properties,
+                        sample: (bf.details || []).slice(0, 10),
+                    }, null, 2);
+                }
+                if (statusEl) {
+                    statusEl.textContent = `Preview: ~${bf.docs_created} docs, ~${bf.links_created} links (₱${bf.amount_linked}).`;
+                }
+                self.showNotification(result.message || 'Preview ready.', 'info');
+            } else {
+                self.showNotification(result?.message || 'Preview failed.', 'danger');
+            }
+        } catch (err) {
+            self.showNotification(err?.message || 'Preview failed.', 'danger');
+        } finally {
+            previewBtn.disabled = false;
+        }
+    });
+
+    applyBtn?.addEventListener('click', async () => {
+        if (!confirm('Apply best-effort historical payment links? This does not change arrears balances. Preview first if you have not.')) {
+            return;
+        }
+        applyBtn.disabled = true;
+        if (statusEl) statusEl.textContent = 'Applying…';
+        try {
+            const result = await self.api('save_invoice_history_preference', {
+                mode: 'backfill',
+                dry_run: false,
+                apply_backfill: true,
+            }, 'POST');
+            const bf = result?.data?.backfill;
+            if (result?.status === 'success') {
+                setModeUi('backfill', new Date().toISOString().slice(0, 19).replace('T', ' '));
+                if (statusEl && bf) {
+                    statusEl.textContent = `Applied: ${bf.docs_created} docs, ${bf.links_created} links (₱${bf.amount_linked}).`;
+                }
+                self.showNotification(result.message || 'Backfill applied.', 'success');
+                self.renderInvoicesPage(container);
+            } else {
+                self.showNotification(result?.message || 'Apply failed.', 'danger');
+            }
+        } catch (err) {
+            self.showNotification(err?.message || 'Apply failed.', 'danger');
+        } finally {
+            applyBtn.disabled = false;
+        }
     });
 };
 

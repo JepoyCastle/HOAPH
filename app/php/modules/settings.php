@@ -51,6 +51,7 @@ function handle_save_settings(PDO $pdo, array $data, int $user_id, string $role,
         'overdue_reminder_frequency', 'enable_collection_tracking',
         'auto_recalculate_arrears', 'auto_normalize_arrears', 'auto_gap_fill',
         'recurring_invoices_enabled', 'recurring_invoice_day', 'recurring_invoice_status',
+        'invoice_history_mode', 'invoice_history_backfill_at',
         // Legal templates
         'legal_soa_disclaimer', 'legal_delinquency_notice',
         'legal_email_confidentiality', 'legal_dpa_notice',
@@ -151,6 +152,12 @@ function handle_save_settings(PDO $pdo, array $data, int $user_id, string $role,
         // Checkbox fields: if present, force '1'
         if (in_array($key, $checkboxKeys, true)) {
             $value = '1';
+        }
+        if ($key === 'smtp_pass') {
+            $value = (string)$value;
+            if ($value === '' || str_starts_with($value, '•') || $value === '********') {
+                continue;
+            }
         }
         $pdo->prepare(
             "INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)
@@ -605,7 +612,7 @@ function handle_import_data(PDO $pdo, array $data, int $user_id, string $role, b
         $pdo->rollBack();
         error_log("Import error: " . $e->getMessage());
         http_response_code(500);
-        return ['status' => 'error', 'message' => 'Import failed: ' . $e->getMessage()];
+        return ['status' => 'error', 'message' => 'Import failed. Please check the file and try again.'];
     }
 }
 
@@ -753,7 +760,7 @@ function handle_auto_check_arrears(PDO $pdo, array $data, int $user_id, string $
     try {
         $result = auto_generate_arrears_if_needed($pdo, $user_id);
     } catch (\RuntimeException $e) {
-        return ['status' => 'success', 'message' => 'Skipped: ' . $e->getMessage(), 'generated' => 0];
+        return ['status' => 'success', 'message' => 'Skipped: arrears could not be generated.', 'generated' => 0];
     }
     return ['status' => 'success', 'message' => 'Arrears check complete.', 'generated' => $result['generated'] ?? 0];
 }
@@ -793,6 +800,7 @@ function handle_send_bulk_reminders(PDO $pdo, array $data, int $user_id, string 
         return ['status' => 'error', 'message' => 'Permission denied.'];
     }
     $settings = get_all_settings($pdo);
+    $settings = array_merge($settings, get_effective_smtp_settings($pdo));
     if (empty($settings['smtp_host'])) {
         return ['status' => 'error', 'message' => 'SMTP not configured.'];
     }
@@ -813,6 +821,10 @@ function handle_send_bulk_reminders(PDO $pdo, array $data, int $user_id, string 
         $pdf_path = generate_soa_pdf($soa, $settings);
 
         try {
+            if (!ensure_phpmailer()) {
+                $errors[] = "Email library unavailable for property #{$pid}";
+                continue;
+            }
             $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
             $mail->setFrom($settings['smtp_user'], $settings['company_name'] ?? 'HOA');
             $mail->addAddress($prop['email'], $prop['owner_name']);
@@ -844,6 +856,7 @@ function handle_send_individual_reminder(PDO $pdo, array $data, int $user_id, st
     $pid = (int)($data['property_id'] ?? 0);
     if (!$pid) { return ['status' => 'error', 'message' => 'Property ID required.']; }
     $settings = get_all_settings($pdo);
+    $settings = array_merge($settings, get_effective_smtp_settings($pdo));
     if (empty($settings['smtp_host'])) {
         return ['status' => 'error', 'message' => 'SMTP not configured.'];
     }
@@ -860,6 +873,9 @@ function handle_send_individual_reminder(PDO $pdo, array $data, int $user_id, st
     $pdf_path = generate_soa_pdf($soa, $settings);
 
     try {
+        if (!ensure_phpmailer()) {
+            return ['status' => 'error', 'message' => 'Email library is not available on this server.'];
+        }
         $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
         $mail->setFrom($settings['smtp_user'], $settings['company_name'] ?? 'HOA');
         $mail->addAddress($prop['email'], $prop['owner_name']);
@@ -874,7 +890,8 @@ function handle_send_individual_reminder(PDO $pdo, array $data, int $user_id, st
         $pdo->prepare("INSERT INTO overdue_reminders (property_id, sent_by, sent_at) VALUES (?,?,NOW())")->execute([$pid, $user_id]);
         log_action($pdo, $user_id, 'INDIVIDUAL_REMINDER_SENT', "Sent SOA reminder to {$prop['email']} (property #{$pid})");
     } catch (\Throwable $e) {
-        return ['status' => 'error', 'message' => 'Mail error: ' . $e->getMessage()];
+        error_log('individual reminder failed: ' . $e->getMessage());
+        return ['status' => 'error', 'message' => 'Could not send the reminder email. Please try again.'];
     }
     if ($pdf_path && file_exists($pdf_path)) { @unlink($pdf_path); }
     return ['status' => 'success', 'message' => "Reminder sent to {$prop['email']}."];
