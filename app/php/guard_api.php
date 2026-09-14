@@ -21,9 +21,8 @@ header('X-Content-Type-Options: nosniff');
 header('X-XSS-Protection: 1; mode=block');
 header('Referrer-Policy: no-referrer');
 header('Cache-Control: no-store, no-cache, must-revalidate');
-// Content-Security-Policy (Report-Only) — OBSERVE ONLY, does not block.
-// Mirrors the SPA baseline so guard-portal responses report under the same policy.
-header("Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob: https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; connect-src 'self'; frame-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
+// Content-Security-Policy (enforcing) — mirrors the SPA soak policy.
+header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob: https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; connect-src 'self'; frame-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
 if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
     header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
 }
@@ -65,18 +64,7 @@ try {
     exit;
 }
 
-// ── Plan gate: Guard Portal requires Professional plan or above ────────────
-$plan_check = $pdo->query("SELECT setting_value FROM settings WHERE setting_key = 'saas_plan' LIMIT 1");
-$tenant_plan = $plan_check ? ($plan_check->fetchColumn() ?: 'community') : 'community';
-$plan_levels = ['standard' => 2, 'professional' => 2, 'enterprise' => 2, 'trial' => 2, 'community' => 2];
-if (($plan_levels[$tenant_plan] ?? 2) < 1) {
-    http_response_code(403);
-    echo json_encode([
-        'status'  => 'error',
-        'message' => 'The Guard Portal is included with the Community plan. Please contact your HOA administrator if access remains blocked.',
-    ]);
-    exit;
-}
+require_once __DIR__ . '/modules/email.php';
 
 function resp(array $d, int $c = 200): never { http_response_code($c); echo json_encode($d, JSON_UNESCAPED_UNICODE); exit; }
 
@@ -86,13 +74,17 @@ function guard_rate_check(PDO $pdo, string $action): void {
     $limits = ['login' => ['max' => 8, 'window' => 900]]; // 8 attempts per 15 min
     if (!isset($limits[$action])) return;
     $l = $limits[$action];
-    $pdo->exec("CREATE TABLE IF NOT EXISTS guard_rate_limits (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        ip VARCHAR(45) NOT NULL,
-        action VARCHAR(30) NOT NULL,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        INDEX idx_ip_action (ip, action, created_at)
-    )");
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS guard_rate_limits (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            ip VARCHAR(45) NOT NULL,
+            action VARCHAR(30) NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_ip_action (ip, action, created_at)
+        )");
+    } catch (\PDOException $e) {
+        error_log('guard_rate_check: ' . $e->getMessage());
+    }
     $pdo->prepare("DELETE FROM guard_rate_limits WHERE created_at < DATE_SUB(NOW(), INTERVAL ? SECOND)")->execute([$l['window']]);
     $stmt = $pdo->prepare("SELECT COUNT(*) FROM guard_rate_limits WHERE ip=? AND action=?");
     $stmt->execute([$ip, $action]);
@@ -716,22 +708,28 @@ case 'request_otp':
     require_once __DIR__ . '/../PHPMailer/PHPMailer.php';
     require_once __DIR__ . '/../PHPMailer/SMTP.php';
     require_once __DIR__ . '/../PHPMailer/Exception.php';
-    $cfg_mail = require __DIR__ . '/tenant_resolver.php';
+    // Was reading tenant_resolver.php's DB-credential return value (never has
+    // smtp_* keys, so this always silently fell back to blank creds against
+    // smtp.gmail.com). Use the real settings-backed helper instead, which also
+    // falls back to the platform's shared SMTP account when the tenant hasn't
+    // configured their own.
+    $cfg_mail = get_effective_smtp_settings($pdo);
     $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
     try {
         $mail->isSMTP();
-        $mail->Host       = $cfg_mail['smtp_host'] ?? 'smtp.gmail.com';
+        $mail->Host       = $cfg_mail['smtp_host'] ?: 'smtp.gmail.com';
         $mail->SMTPAuth   = true;
         $mail->Username   = $cfg_mail['smtp_user'] ?? '';
         $mail->Password   = $cfg_mail['smtp_pass'] ?? '';
-        $mail->SMTPSecure = 'tls';
-        $mail->Port       = $cfg_mail['smtp_port'] ?? 587;
-        $mail->setFrom($cfg_mail['smtp_from'] ?? $cfg_mail['smtp_user'], 'Greenfield Heights HOA - Guard Portal');
+        $mail->SMTPSecure = $cfg_mail['smtp_secure'] ?? 'tls';
+        $mail->Port       = (int)($cfg_mail['smtp_port'] ?? 587);
+        $hoaName = get_setting($pdo, 'company_name', 'HOA');
+        $mail->setFrom($cfg_mail['smtp_user'], $hoaName . ' - Guard Portal');
         $mail->addAddress($email);
-        $mail->Subject = 'Your OTP Code — Greenfield Heights HOA Guard Portal';
+        $mail->Subject = 'Your OTP Code — ' . $hoaName . ' Guard Portal';
         $mail->isHTML(true);
         $mail->Body = "<div style='font-family:sans-serif;max-width:400px;margin:0 auto;text-align:center'>
-            <h2 style='color:#7B4F2E'>Greenfield Heights HOA</h2>
+            <h2 style='color:#7B4F2E'>" . htmlspecialchars($hoaName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "</h2>
             <p>Your one-time password is:</p>
             <div style='font-size:2rem;font-weight:bold;letter-spacing:8px;color:#e67e22;padding:1rem;background:#f8f9fa;border-radius:8px'>{$otp}</div>
             <p style='color:#999;font-size:.85rem'>Valid for 10 minutes. Do not share this code.</p>

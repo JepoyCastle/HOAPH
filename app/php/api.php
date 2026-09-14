@@ -29,24 +29,8 @@ require_once __DIR__ . '/middleware/csrf_guard.php';
 
 apply_security_headers();
 
-use PHPMailer\PHPMailer\PHPMailer;
-use PHPMailer\PHPMailer\Exception as PHPMailerException;
-
 try {
-    // External libraries
-    if (file_exists(__DIR__ . '/../tcpdf/config/tcpdf_config.php')) {
-        require_once __DIR__ . '/../tcpdf/config/tcpdf_config.php';
-    }
-    if (file_exists(__DIR__ . '/../tcpdf/tcpdf.php')) {
-        require_once __DIR__ . '/../tcpdf/tcpdf.php';
-    }
-    if (file_exists(__DIR__ . '/../PHPMailer/Exception.php')) {
-        require __DIR__ . '/../PHPMailer/Exception.php';
-        require __DIR__ . '/../PHPMailer/PHPMailer.php';
-        require __DIR__ . '/../PHPMailer/SMTP.php';
-    }
-
-    // Core modules
+    // Core modules (TCPDF / PHPMailer are loaded on demand via ensure_tcpdf / ensure_phpmailer)
     require_once __DIR__ . '/modules/billing_catalog.php';
     require_once __DIR__ . '/database.php';
     require_once __DIR__ . '/modules/helpers.php';
@@ -106,7 +90,7 @@ try {
     }
 
     if ($action === 'get_settings') {
-        $all_settings = get_all_settings($pdo);
+        $all_settings = redact_settings_for_client(get_all_settings($pdo));
         if (!isset($_SESSION['user_id'])) {
             $safe_keys = [
                 'hoa_name', 'hoa_address', 'hoa_phone', 'session_timeout_minutes',
@@ -148,31 +132,30 @@ try {
     $response     = ['status' => 'error', 'message' => 'You do not have permission to perform this action.'];
 
     // ═══════════════════════════════════════════════════════════════════════
-    // PLAN-BASED FEATURE GATE
+    // FORCE-LOGOUT ENFORCEMENT (session epoch)
     // ═══════════════════════════════════════════════════════════════════════
-    // The unified Community plan grants every feature, so the gate is a no-op
-    // for current tenants. We still resolve the saas_plan setting so legacy
-    // rows (standard/professional/enterprise) and trials map cleanly.
-    // ═══════════════════════════════════════════════════════════════════════
-
-    $plan_gate = get_action_plan_gate();
-    if (isset($plan_gate[$action])) {
-        $all_settings = get_all_settings($pdo);
-        $tenant_plan  = $all_settings['saas_plan'] ?? 'community';
-        // Community + trial unlock all features. Only deny if the saas_plan
-        // setting is explicitly missing AND we cannot resolve a community row.
-        $unrestricted = ['community', 'trial', 'professional', 'enterprise', 'standard'];
-        if (!in_array($tenant_plan, $unrestricted, true)) {
-            http_response_code(403);
-            echo json_encode([
-                'status'           => 'error',
-                'message'          => 'This feature is not available on your current plan.',
-                'upgrade_required' => true,
-                'current_plan'     => $tenant_plan,
-            ]);
-            exit;
+    // A superadmin "force logout" bumps the user's DB session_epoch. If this
+    // session was stamped (at login) with an older epoch, end it now. Fail open
+    // on any error so a bug can never lock out a legitimate user.
+    try {
+        if (isset($_SESSION['session_epoch']) && function_exists('get_user_session_epoch')) {
+            $db_epoch = get_user_session_epoch($pdo, $user_id);
+            if ($db_epoch > (int)$_SESSION['session_epoch']) {
+                session_destroy();
+                http_response_code(403);
+                echo json_encode([
+                    'status'  => 'error',
+                    'message' => 'Your session was ended by an administrator. Please sign in again.',
+                ]);
+                exit;
+            }
         }
+    } catch (\Throwable $e) {
+        // fail open — never lock out on an unexpected error
     }
+
+    // Community is the only sold plan and includes every officer feature.
+    // Feature access is permission/role based, not a leftover Starter/Pro/Enterprise matrix.
 
     // ═══════════════════════════════════════════════════════════════════════
     // PERMISSION SYSTEM
@@ -350,6 +333,14 @@ try {
     $action_permission_map = [
         // Global Search (G8) — any authenticated user with dashboard access
         'search_global'                           => 'dashboard',
+        // Lookup values — needed by POS and most forms
+        'get_lookup_values'                       => 'dashboard',
+        'get_all_lookup_values'                   => 'dashboard',
+        'get_reference_data_summary'              => 'settings',
+        'save_lookup_value'                       => 'lookup_manager',
+        'delete_lookup_value'                     => 'lookup_manager',
+        'reorder_lookup_values'                   => 'lookup_manager',
+        'seed_lookup_category'                    => 'lookup_manager',
         // Tenant Health (G9) — admin-equivalent operators
         'get_tenant_health'                       => 'tenant_health',
         // Approval Inbox (G7) — cross-module pending queue
@@ -385,9 +376,11 @@ try {
         'reject_workflow'                         => 'workflow_engine_edit',
         'list_workflow_instances'                 => 'workflow_engine',
         // Owners
+        'get_owners'                              => ['owners', 'pos'],
         'save_owner'                              => 'owners_edit',
         'delete_owner'                            => 'owners_delete',
         // Payments
+        'get_payments'                            => 'payments',
         'save_payment'                            => 'payments_edit',
         'process_payment'                         => ['payments_edit', 'pos'],
         'process_service_payment'                 => ['payments_edit', 'pos'],
@@ -395,27 +388,35 @@ try {
         'reconcile_payments'                      => 'payments_edit',
         'bulk_update_payments'                    => 'payments_edit',
         // Expenses
+        'get_expenses'                            => 'expenses',
         'save_expense'                            => 'expenses_edit',
         'void_expense'                            => 'expenses_delete',
         // Budget
+        'get_budgets'                             => 'budget',
         'save_budget'                             => 'budget_edit',
         'delete_budget'                           => 'budget_delete',
         // Inventory
+        'get_inventory'                           => 'inventory',
         'save_inventory'                          => 'inventory_edit',
         'delete_inventory'                        => 'inventory_delete',
         'bulk_update_inventory'                   => 'inventory_edit',
         'rent_equipment'                          => 'inventory_edit',
         'return_equipment'                        => 'inventory_edit',
         // Properties
+        'get_properties'                          => ['properties', 'pos'],
+        'get_property'                            => ['properties', 'property', 'pos'],
         'add_property'                            => 'properties_edit',
         'save_property'                           => 'properties_edit',
         'bulk_update_properties'                  => 'properties_edit',
         'preview_property_arrears'                => 'properties_edit',
+        'import_properties_csv'                   => 'properties_edit',
         // Announcements
+        'get_announcements'                       => 'announcements',
         'save_announcement'                       => 'announcements_edit',
         'delete_announcement'                     => 'announcements_delete',
         'recall_announcement'                     => 'announcements_edit',
         // Events
+        'get_events'                              => 'events',
         'save_event'                              => 'events_edit',
         'delete_event'                            => 'events_delete',
         'get_event_rsvps'                         => 'events',
@@ -427,48 +428,71 @@ try {
         'get_property_standing_history'           => 'reports',
         'get_standing_trend'                      => 'reports',
         'print_delinquency_snapshot_pdf'          => 'reports',
+        'get_delinquents_list'                    => 'reports',
+        'generate_bulk_delinquent_pdf'            => 'reports',
+        'generate_bulk_delinquent_letters_pdf'    => 'reports',
+        'get_delinquent_recipients'               => 'reports',
+        'send_delinquent_letter_email'            => 'reports',
+        'generate_delinquent_letter_pdf'          => 'reports',
+        'get_reports'                             => 'reports',
         'budget_vs_actual'                        => 'reports',
         // Audit / Event Log — gated through audit_log permission
         'get_audit_log'                           => 'audit_log',
         'get_event_log'                           => 'audit_log',
         'get_event_log_detail'                    => 'audit_log',
         // Violations
+        'get_violations'                          => 'violations',
         'save_violation'                          => 'violations_edit',
         'delete_violation'                        => 'violations_delete',
         'bulk_update_violations'                  => 'violations_edit',
         // Documents
+        // authz fix: gate the read path so low-privilege roles (e.g. auditor)
+        // cannot list private (is_public=0) documents or their file paths.
+        'get_documents'                           => 'documents',
         'save_document'                           => 'documents_edit',
         'delete_document'                         => 'documents_delete',
         // Stickers
+        'get_stickers'                            => 'stickers',
         'save_sticker'                            => 'stickers_edit',
         'delete_sticker'                          => 'stickers_edit',
         // Users
+        'get_users'                               => 'users',
         'save_user'                               => 'users_edit',
         'delete_user'                             => 'users_delete',
         'toggle_user_otp'                         => 'users_edit',
         'unlock_user'                             => 'users_edit',
         'reset_user_password'                     => 'users_edit',
         'bulk_update_users'                       => 'users_edit',
+        'change_password'                         => 'profile',
+        'update_profile'                          => 'profile',
+        'upload_avatar'                           => 'profile',
         // Bookings
+        'get_bookings'                            => 'bookings',
         'save_booking'                            => 'bookings_edit',
         'delete_booking'                          => 'bookings_delete',
         'cancel_booking'                          => 'bookings_edit',
         // Maintenance
+        'get_maintenance_list'                    => 'maintenance',
         'create_maintenance_request'              => 'maintenance_edit',
         'update_maintenance_request'              => 'maintenance_edit',
         // Fines
+        'get_fines_data'                          => 'fines',
         'create_fine'                             => 'fines_edit',
         'update_fine_status'                      => 'fines_edit',
         'delete_fine'                             => 'fines_delete',
         // Collection tracking
+        'get_collection_logs'                     => 'collection-tracking',
         'log_collection_attempt'                  => 'collection-tracking_edit',
         'delete_collection_log'                   => 'collection-tracking_delete',
         // Tenants
         'add_tenant_record'                       => 'tenant-management_edit',
         'delete_tenant_record'                    => 'tenant-management_delete',
+        'get_tenants'                             => 'tenants',
         'save_tenant'                             => 'tenants_edit',
         'delete_tenant'                           => 'tenants_delete',
         // Arrears
+        'get_arrears'                             => 'property-arrears',
+        'get_billing_period_default'              => 'property-arrears',
         'save_arrear'                             => 'property-arrears_edit',
         'delete_arrear'                           => 'property-arrears_delete',
         'void_arrear'                             => 'property-arrears_edit',
@@ -495,6 +519,14 @@ try {
         'apply_arrears_event'                     => 'settings_edit',
         'import_data'                             => 'settings_edit',
         'save_module_config'                      => 'settings_edit',
+        // Integrations / API keys (handlers additionally enforce superadmin)
+        'get_integrations'                        => 'settings',
+        'save_integration'                        => 'settings_edit',
+        'test_integration'                        => 'settings_edit',
+        // Admin console — sessions & activity (handlers enforce superadmin)
+        'get_active_sessions'                     => 'settings',
+        'get_admin_activity'                      => 'audit_log',
+        'force_logout_user'                       => 'users_edit',
         // SOA Templates
         'get_soa_templates'                       => 'settings',
         'save_soa_template'                       => 'settings_edit',
@@ -537,6 +569,11 @@ try {
         'get_gate_shift_notes'                    => 'guard_accounts',
         'get_gate_watchlist'                      => 'guard_accounts',
         'get_gate_messages'                       => 'guard_accounts',
+        // Guard-account writes: gate the create/reset (edit) and delete paths so
+        // low-privilege roles cannot mint or remove gate credentials (authz fix).
+        'save_guard_account'                      => 'guard_accounts_edit',
+        'delete_guard_account'                    => 'guard_accounts_delete',
+        'get_guard_accounts'                      => 'guard_accounts',
         'get_maintenance_list'                    => 'maintenance',
         'get_tenant_records'                      => 'tenant-management',
         'get_fines_data'                          => 'fines',
@@ -584,6 +621,7 @@ try {
         'update_invoice_status'                   => 'invoices_edit',
         'apply_payment_to_invoice'                => 'invoices_edit',
         'remove_payment_from_invoice'             => 'invoices_edit',
+        'backfill_invoices_for_open_arrears'      => 'invoices_edit',
         // Property Services
         'get_property_services'                   => 'property_services',
         'assign_property_service'                 => 'property_services_edit',
@@ -623,6 +661,7 @@ try {
         'get_aging_report'                        => 'financial_reports',
         'get_daily_expenses'                      => 'financial_reports',
         // Dashboard
+        'get_dashboard_data'                      => 'dashboard',
         'get_notifications'                       => 'dashboard',
         'get_overdue_summary'                     => 'dashboard',
         'get_billing_cron_status'                 => 'dashboard',
@@ -647,7 +686,7 @@ try {
         'confirm_permit_payment'                  => 'construction_approve',
         'complete_permit'                         => 'construction_permits_edit',
         'release_permit_bond'                     => 'construction_approve',
-        'scan_worker_permit'                      => 'construction_permits',
+        'scan_worker_permit'                      => 'construction_permits_edit',
         'save_damage_ticket'                      => 'construction_permits_edit',
         'delete_damage_ticket'                    => 'construction_permits_delete',
         'get_document_requirements'               => 'construction_permits',
@@ -658,18 +697,6 @@ try {
         'reorder_permit_workflow'                 => 'settings_edit',
         'reset_permit_workflow'                   => 'settings_delete',
         'validate_permit_workflow'                => 'settings_edit',
-        // Setup Wizard
-        'get_setup_wizard'                        => 'settings',
-        'save_setup_wizard'                       => 'settings_edit',
-        'complete_setup_wizard'                   => 'settings_edit',
-        'skip_setup_wizard'                       => 'settings_edit',
-        'test_wizard_smtp'                        => 'settings_edit',
-        // Setup Wizard v2 extensions (#98)
-        'get_wizard_extension_data'               => 'settings',
-        'invite_admin_user'                       => 'users_edit',
-        'seed_chart_of_accounts'                  => 'chart_of_accounts_edit',
-        'import_properties_csv'                   => 'properties_edit',
-        'accept_terms_and_dpa'                    => 'settings_edit',
         // HOA Officers / Board
         'get_hoa_officers'                        => 'settings',
         'save_hoa_officer'                        => 'settings_edit',
@@ -800,6 +827,16 @@ try {
             }
             $custom_perm_grants_access = true;
         }
+    } elseif (isset(get_module_routes()[$action])) {
+        // Fail closed: every routed action must be in the permission map.
+        http_response_code(403);
+        echo json_encode(['status' => 'error', 'message' => 'You do not have permission to perform this action.']);
+        exit;
+    }
+
+    $request_method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    if ($request_method === 'GET') {
+        session_write_close();
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -875,146 +912,6 @@ try {
               . ' in ' . $e->getFile() . ':' . $e->getLine());
     http_response_code(500);
     echo json_encode(['status' => 'error', 'message' => 'An internal server error occurred.']);
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// PLAN-BASED FEATURE GATE TABLE
-// ═══════════════════════════════════════════════════════════════════════════
-
-/**
- * Returns action => minimum plan level required.
- * 1 = Professional, 2 = Enterprise.
- * Actions NOT listed here are available to all plans (Starter/standard).
- *
- * @return array<string, int>
- */
-function get_action_plan_gate(): array {
-    return [
-        // ── Professional (level 1) ────────────────────────────────────
-        // Concerns
-        'get_concerns' => 1, 'get_concern_detail' => 1, 'get_concern_summary' => 1,
-        'save_concern' => 1, 'update_concern_status' => 1, 'assign_concern' => 1,
-        'add_concern_comment' => 1, 'delete_concern' => 1,
-        // Violations
-        'get_violations' => 1, 'save_violation' => 1, 'delete_violation' => 1,
-        'bulk_update_violations' => 1,
-        // Expenses
-        'get_expenses' => 1, 'save_expense' => 1, 'void_expense' => 1,
-        // Stickers
-        'get_stickers' => 1, 'save_sticker' => 1, 'delete_sticker' => 1,
-        // Guard Accounts
-        'get_guard_accounts' => 1, 'save_guard_account' => 1,
-        'delete_guard_account' => 1, 'get_gate_log' => 1,
-        'get_gate_vehicle_logs' => 1, 'get_gate_visitors' => 1,
-        'get_gate_incidents' => 1,
-        'get_gate_warnings' => 1, 'get_gate_shift_notes' => 1,
-        'get_gate_watchlist' => 1, 'get_gate_messages' => 1,
-        // Letter Templates
-        'get_letter_templates' => 1, 'save_letter_template' => 1,
-        'delete_letter_template' => 1, 'get_letter_homeowners' => 1,
-        'send_single_letter_email' => 1, 'generate_bulk_letters' => 1,
-        'get_portal_migration_recipients' => 1,
-        'send_single_portal_migration_email' => 1,
-        // Gate Passes
-        'create_gate_pass' => 1, 'get_gate_passes' => 1,
-        'get_gate_pass_detail' => 1, 'approve_gate_pass' => 1,
-        'revoke_gate_pass' => 1, 'scan_gate_pass' => 1,
-        'get_gate_pass_log' => 1, 'get_gate_pass_qr' => 1,
-        // Fines
-        'get_fines_data' => 1, 'create_fine' => 1,
-        'update_fine_status' => 1, 'delete_fine' => 1,
-        // Collection Tracking
-        'get_collection_logs' => 1, 'log_collection_attempt' => 1,
-        'delete_collection_log' => 1,
-        // Financial Reports (basic — aging & daily expenses)
-        'get_aging_report' => 1, 'get_daily_expenses' => 1,
-        // Delinquency (snapshots, history, PDFs)
-        'get_delinquency_snapshot_dates' => 1, 'get_delinquency_snapshot' => 1,
-        'generate_delinquency_snapshot' => 1, 'get_property_standing_history' => 1,
-        'get_standing_trend' => 1, 'print_delinquency_snapshot_pdf' => 1,
-        'generate_bulk_delinquent_pdf' => 1,
-        'generate_bulk_delinquent_letters_pdf' => 1,
-        'get_delinquent_recipients' => 1, 'send_delinquent_letter_email' => 1,
-        'generate_delinquent_letter_pdf' => 1,
-        // Audit Log
-        'get_audit_log' => 1,
-        // Event Log (H1)
-        'get_event_log' => 1, 'get_event_log_detail' => 1,
-        // Portal Editor
-        'save_portal_settings' => 1,
-
-        // ── Enterprise (level 2) ──────────────────────────────────────
-        // Chart of Accounts
-        'get_chart_of_accounts' => 2, 'save_account' => 2, 'delete_account' => 2,
-        // Journal Entries
-        'get_journal_entries' => 2, 'get_journal_entry_detail' => 2,
-        'save_journal_entry' => 2, 'post_journal_entry' => 2,
-        'reverse_journal_entry' => 2, 'delete_journal_entry' => 2,
-        // Fund Transfers
-        'get_fund_transfers' => 2, 'save_fund_transfer' => 2,
-        // Transaction History
-        'get_transaction_history' => 2, 'get_account_ledger' => 2,
-        'get_trial_balance' => 2,
-        // Advanced Financial Reports
-        'get_profit_loss' => 2, 'get_balance_sheet' => 2,
-        'get_cash_flow' => 2, 'budget_vs_actual' => 2,
-        // Budget
-        'get_budgets' => 2, 'save_budget' => 2, 'delete_budget' => 2,
-        // Construction Permits
-        'get_construction_permits' => 2, 'get_construction_permit' => 2,
-        'save_construction_permit' => 2, 'delete_construction_permit' => 2,
-        'update_permit_status' => 2, 'approve_permit' => 2,
-        'reject_permit' => 2, 'request_permit_revision' => 2,
-        'upload_construction_doc' => 2, 'delete_construction_doc' => 2,
-        'add_permit_comment' => 2, 'save_construction_worker' => 2,
-        'delete_construction_worker' => 2, 'assign_permit' => 2,
-        'submit_permit' => 2, 'verify_permit_docs' => 2,
-        'confirm_permit_payment' => 2, 'complete_permit' => 2,
-        'release_permit_bond' => 2, 'scan_worker_permit' => 2,
-        'save_damage_ticket' => 2, 'delete_damage_ticket' => 2,
-        'get_document_requirements' => 2, 'update_neighbor_consent' => 2,
-        'get_permit_workflow' => 2, 'save_permit_workflow_step' => 2,
-        'delete_permit_workflow_step' => 2, 'reorder_permit_workflow' => 2,
-        'reset_permit_workflow' => 2, 'validate_permit_workflow' => 2,
-        // Refunds
-        'get_all_refunds' => 2, 'get_refund_data' => 2,
-        'process_refund' => 2, 'update_refund' => 2,
-        // Bonds (management — basic bond payments via POS remain Starter)
-        'list_bond_types' => 2, 'save_bond_type' => 2,
-        'delete_bond_type' => 2, 'toggle_bond_type_status' => 2,
-        'forfeit_bond' => 2,
-        // Inventory
-        'get_inventory' => 2, 'save_inventory' => 2,
-        'delete_inventory' => 2, 'bulk_update_inventory' => 2,
-        'rent_equipment' => 2, 'return_equipment' => 2, 'get_rental_data' => 2,
-        // Bookings & Facilities
-        'get_bookings' => 2, 'save_booking' => 2, 'delete_booking' => 2,
-        'cancel_booking' => 2, 'get_booking_statistics' => 2,
-        'get_facilities' => 2, 'manage_facility' => 2,
-        'block_facility_dates' => 2, 'check_booking_availability' => 2,
-        'get_calendar_events' => 2,
-        // Maintenance
-        'get_maintenance_list' => 2, 'create_maintenance_request' => 2,
-        'update_maintenance_request' => 2, 'get_maintenance_board' => 2,
-        'get_maintenance_stats' => 2, 'assign_maintenance' => 2,
-        'update_maintenance_status' => 2, 'add_maintenance_activity' => 2,
-        'rate_maintenance' => 2, 'get_maintenance_timeline' => 2,
-        'escalate_maintenance' => 2, 'get_maintenance_sla_report' => 2,
-        // Property Transfers
-        'transfer_property' => 2, 'get_transfers' => 2, 'delete_transfer' => 2,
-        // DHSUD Reports
-        'generate_dhsud_report' => 2, 'get_dhsud_reports' => 2,
-        'get_dhsud_report_detail' => 2, 'review_dhsud_report' => 2,
-        'submit_dhsud_report' => 2, 'download_dhsud_report' => 2,
-        'get_dhsud_coa_mapping' => 2, 'update_dhsud_coa_mapping' => 2,
-        // Audit Center
-        'audit_dashboard_data' => 2, 'audit_collections_detail' => 2,
-        'audit_expenses_detail' => 2, 'audit_budget_variance' => 2,
-        'audit_reconciliation_history' => 2, 'audit_bond_refunds_detail' => 2,
-        'audit_delinquency_analysis' => 2, 'audit_save_report' => 2,
-        'audit_get_reports' => 2, 'audit_get_report_detail' => 2,
-        'audit_delete_report' => 2,
-    ];
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1268,6 +1165,16 @@ function get_module_routes(): array {
         'import_data'                 => ['settings.php', 'handle_import_data'],
         'save_module_config'          => ['settings.php', 'handle_save_module_config'],
 
+        // ── Integrations / API keys ──────────────────────────────────
+        'get_integrations'            => ['integrations.php', 'handle_get_integrations'],
+        'save_integration'            => ['integrations.php', 'handle_save_integration'],
+        'test_integration'            => ['integrations.php', 'handle_test_integration'],
+
+        // ── Admin console (sessions & activity) ───────────────────────
+        'get_active_sessions'         => ['admin_console.php', 'handle_get_active_sessions'],
+        'get_admin_activity'          => ['admin_console.php', 'handle_get_admin_activity'],
+        'force_logout_user'           => ['admin_console.php', 'handle_force_logout_user'],
+
         // ── SOA Templates ────────────────────────────────────────────
         'get_soa_templates'           => ['soa_templates.php', 'handle_get_soa_templates'],
         'save_soa_template'           => ['soa_templates.php', 'handle_save_soa_template'],
@@ -1331,6 +1238,7 @@ function get_module_routes(): array {
         'update_invoice_status'       => ['invoices.php', 'handle_update_invoice_status'],
         'apply_payment_to_invoice'    => ['invoices.php', 'handle_apply_payment_to_invoice'],
         'remove_payment_from_invoice' => ['invoices.php', 'handle_remove_payment_from_invoice'],
+        'backfill_invoices_for_open_arrears' => ['invoices.php', 'handle_backfill_invoices_for_open_arrears'],
 
         // ── Property Services ────────────────────────────────────────
         'get_property_services'       => ['property_services.php', 'handle_get_property_services'],
@@ -1431,20 +1339,6 @@ function get_module_routes(): array {
         'reset_permit_workflow'       => ['construction_permits.php', 'handle_reset_permit_workflow'],
         'validate_permit_workflow'    => ['construction_permits.php', 'handle_validate_permit_workflow'],
 
-        // ── Setup Wizard ─────────────────────────────────────────────
-        'get_setup_wizard'            => ['setup_wizard.php', 'handle_get_setup_wizard'],
-        'save_setup_wizard'           => ['setup_wizard.php', 'handle_save_setup_wizard'],
-        'complete_setup_wizard'       => ['setup_wizard.php', 'handle_complete_setup_wizard'],
-        'skip_setup_wizard'           => ['setup_wizard.php', 'handle_skip_setup_wizard'],
-        'test_wizard_smtp'            => ['setup_wizard.php', 'handle_test_wizard_smtp'],
-
-        // ── Setup Wizard v2 extensions (#98 onboarding overhaul) ────
-        'get_wizard_extension_data'   => ['setup_wizard_ext.php', 'handle_get_wizard_extension_data'],
-        'invite_admin_user'           => ['setup_wizard_ext.php', 'handle_invite_admin_user'],
-        'seed_chart_of_accounts'      => ['setup_wizard_ext.php', 'handle_seed_chart_of_accounts'],
-        'import_properties_csv'       => ['setup_wizard_ext.php', 'handle_import_properties_csv'],
-        'accept_terms_and_dpa'        => ['setup_wizard_ext.php', 'handle_accept_terms_and_dpa'],
-
         // ── HOA Officers / Board ─────────────────────────────────────
         'get_hoa_officers'            => ['hoa_officers.php', 'handle_get_hoa_officers'],
         'save_hoa_officer'            => ['hoa_officers.php', 'handle_save_hoa_officer'],
@@ -1479,6 +1373,7 @@ function get_module_routes(): array {
         'check_payment_term_reminders' => ['properties.php', 'handle_check_payment_term_reminders'],
         'get_payment_term_reminders'  => ['properties.php', 'handle_get_payment_term_reminders'],
         'get_property_tenant'         => ['properties.php', 'handle_get_property_tenant'],
+        'import_properties_csv'      => ['properties.php', 'handle_import_properties_csv'],
 
         // ── Users additions ───────────────────────────────────────────
         'remove_avatar'               => ['users.php', 'handle_remove_avatar'],
@@ -1680,6 +1575,7 @@ function get_action_module_map(): array {
         'update_invoice_status'       => 'module_invoices_enabled',
         'apply_payment_to_invoice'    => 'module_invoices_enabled',
         'remove_payment_from_invoice' => 'module_invoices_enabled',
+        'backfill_invoices_for_open_arrears' => 'module_invoices_enabled',
         // Chart of Accounts
         'get_chart_of_accounts'       => 'module_chart_of_accounts_enabled',
         'save_account'                => 'module_chart_of_accounts_enabled',

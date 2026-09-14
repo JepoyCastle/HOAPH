@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('tenant-app', 'saas-platform', 'labelle-production', 'all')]
+    [ValidateSet('tenant-app', 'saas-platform', 'all')]
     [string[]]$Scope = @('tenant-app'),
     [string]$RemoteHost = 'root@159.198.41.23',
     [string]$KeyPath = (Join-Path $HOME '.ssh/vps_key'),
@@ -11,6 +11,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $timestamp = Get-Date -Format 'yyyyMMddHHmmss'
+# Pre-change snapshots go OUTSIDE any web-served docroot (never /var/www/...).
+# Mirrors the full remote path under here so restores are a plain `cp -a` back.
+# /root/deploy-backups already has retention enforced by /opt/hoa_disk_janitor.sh.
+$backupRoot = "/root/deploy-backups/$timestamp"
 
 function Assert-LocalPath {
     param(
@@ -39,6 +43,15 @@ function Get-RemoteParentPath {
     }
 
     return $normalized.Substring(0, $lastSlash)
+}
+
+function Get-RemoteBackupPath {
+    param([string]$Path)
+
+    # Mirror the absolute remote path (e.g. /var/www/hoaph-app/index.html) under
+    # $backupRoot, so a restore is just `cp -a <backup> <original path>`.
+    $normalized = $Path.TrimEnd('/')
+    return "$backupRoot$normalized"
 }
 
 function Invoke-Remote {
@@ -102,11 +115,15 @@ function Get-TenantAppMappings {
     return @(
         (New-Mapping -LocalRelativePath 'app/index.html' -RemotePath "$RemoteRoot/index.html" -Type 'file'),
         (New-Mapping -LocalRelativePath 'app/index.php' -RemotePath "$RemoteRoot/index.php" -Type 'file'),
+        (New-Mapping -LocalRelativePath 'app/.htaccess' -RemotePath "$RemoteRoot/.htaccess" -Type 'file'),
         (New-Mapping -LocalRelativePath 'app/sw.js' -RemotePath "$RemoteRoot/sw.js" -Type 'file'),
         (New-Mapping -LocalRelativePath 'app/manifest.json' -RemotePath "$RemoteRoot/manifest.json" -Type 'file'),
         (New-Mapping -LocalRelativePath 'app/css' -RemotePath "$RemoteRoot/css" -Type 'dir'),
         (New-Mapping -LocalRelativePath 'app/js' -RemotePath "$RemoteRoot/js" -Type 'dir'),
-        (New-Mapping -LocalRelativePath 'app/php' -RemotePath "$RemoteRoot/php" -Type 'dir')
+        (New-Mapping -LocalRelativePath 'app/php' -RemotePath "$RemoteRoot/php" -Type 'dir'),
+        # Vendor UI libs (Bootstrap, icons, FullCalendar, TinyMCE, Chart.js).
+        # Missing this dir breaks tabs/modals/d-none and leaves the email-queue widget stuck visible.
+        (New-Mapping -LocalRelativePath 'app/resources' -RemotePath "$RemoteRoot/resources" -Type 'dir')
     )
 }
 
@@ -119,9 +136,12 @@ function Deploy-File {
     $remoteParent = Get-RemoteParentPath -Path $remotePath
     $escapedRemotePath = Escape-RemotePath -Path $remotePath
     $escapedRemoteParent = Escape-RemotePath -Path $remoteParent
+    $backupPath = Get-RemoteBackupPath -Path $remotePath
+    $escapedBackupPath = Escape-RemotePath -Path $backupPath
+    $escapedBackupParent = Escape-RemotePath -Path (Get-RemoteParentPath -Path $backupPath)
 
     Invoke-Remote -Command "mkdir -p '$escapedRemoteParent'"
-    Invoke-Remote -Command "if [ -e '$escapedRemotePath' ]; then cp -a '$escapedRemotePath' '$escapedRemotePath.bak.$timestamp'; fi"
+    Invoke-Remote -Command "if [ -e '$escapedRemotePath' ]; then mkdir -p '$escapedBackupParent'; cp -a '$escapedRemotePath' '$escapedBackupPath'; fi"
     Invoke-ScpCopy -LocalPath $Mapping.Local -RemotePath $remotePath
 }
 
@@ -134,10 +154,50 @@ function Deploy-Directory {
     $remoteParent = Get-RemoteParentPath -Path $remotePath
     $escapedRemotePath = Escape-RemotePath -Path $remotePath
     $escapedRemoteParent = Escape-RemotePath -Path $remoteParent
+    $backupPath = Get-RemoteBackupPath -Path $remotePath
+    $escapedBackupPath = Escape-RemotePath -Path $backupPath
+    $escapedBackupParent = Escape-RemotePath -Path (Get-RemoteParentPath -Path $backupPath)
 
-    Invoke-Remote -Command "mkdir -p '$escapedRemoteParent'"
-    Invoke-Remote -Command "if [ -d '$escapedRemotePath' ]; then cp -a '$escapedRemotePath' '$escapedRemotePath.bak.$timestamp'; rm -rf '$escapedRemotePath'; fi"
-    Invoke-ScpCopy -LocalPath $Mapping.Local -RemotePath $remoteParent -Recursive
+    # Pack locally into a single archive first. Many small files over `scp -r`
+    # has proven unreliable/slow on this connection — a run that got interrupted
+    # mid-transfer once left a docroot half-deleted, half-copied (real incident,
+    # ~6 min of downtime — see NEXT_SESSION_HOAPH.md). A single-stream tar
+    # transfer is faster, and extraction happens in a staging dir with an atomic
+    # `mv` swap at the end, so an interruption anywhere before the final `mv`
+    # leaves the live directory completely untouched instead of half-written.
+    $localParent = Split-Path $Mapping.Local -Parent
+    $localName = Split-Path $Mapping.Local -Leaf
+    $tempTar = Join-Path $env:TEMP "deploy_$([guid]::NewGuid().ToString('N')).tar.gz"
+    $remoteTar = "/tmp/$(Split-Path $tempTar -Leaf)"
+    $stagingPath = "$escapedRemotePath.__deploy_staging"
+
+    if (-not $DryRun) {
+        & tar -czf $tempTar -C $localParent $localName
+        if ($LASTEXITCODE -ne 0) { throw "Local tar of '$($Mapping.Local)' failed with exit code $LASTEXITCODE." }
+    }
+
+    try {
+        Invoke-Remote -Command "mkdir -p '$escapedRemoteParent'"
+        Invoke-Remote -Command "if [ -d '$escapedRemotePath' ]; then mkdir -p '$escapedBackupParent'; cp -a '$escapedRemotePath' '$escapedBackupPath'; fi"
+        Invoke-ScpCopy -LocalPath $tempTar -RemotePath $remoteTar
+        Invoke-Remote -Command "rm -rf '$stagingPath' && mkdir -p '$stagingPath' && tar -xzf '$remoteTar' -C '$stagingPath' --strip-components=1 && rm -f '$remoteTar' && rm -rf '$escapedRemotePath' && mv '$stagingPath' '$escapedRemotePath'"
+    } finally {
+        if (-not $DryRun -and (Test-Path -LiteralPath $tempTar)) {
+            Remove-Item -LiteralPath $tempTar -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    if (-not $DryRun) {
+        $localCount = (Get-ChildItem -LiteralPath $Mapping.Local -Recurse -File | Measure-Object).Count
+        $remoteCountRaw = & ssh -i $KeyPath $RemoteHost "find '$escapedRemotePath' -type f | wc -l"
+        $remoteCount = [int]($remoteCountRaw | Select-Object -Last 1)
+        # >= not == : some dirs (php/) gain extra vendor files (PHPMailer/tcpdf)
+        # in a later step, so remote can legitimately end up with more than local.
+        if ($remoteCount -lt $localCount) {
+            throw "Post-deploy verification FAILED for $escapedRemotePath : local has $localCount files, remote only has $remoteCount. Remote directory may be incomplete - check before proceeding (backup is at $backupPath)."
+        }
+        Write-Host "  [verify] $escapedRemotePath : $remoteCount files (local: $localCount) OK"
+    }
 }
 
 Assert-LocalPath -Path $KeyPath -Label 'SSH key'
@@ -146,15 +206,19 @@ $targetMappings = [ordered]@{
     'tenant-app' = Get-TenantAppMappings -RemoteRoot '/var/www/hoaph-app'
     'saas-platform' = @(
         (New-Mapping -LocalRelativePath 'index.html' -RemotePath '/var/www/hoaph/index.html' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'pricing.html' -RemotePath '/var/www/hoaph/pricing.html' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'roadmap.html' -RemotePath '/var/www/hoaph/roadmap.html' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'contact.html' -RemotePath '/var/www/hoaph/contact.html' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'status.html' -RemotePath '/var/www/hoaph/status.html' -Type 'file'),
+        (New-Mapping -LocalRelativePath '.htaccess' -RemotePath '/var/www/hoaph/.htaccess' -Type 'file'),
         (New-Mapping -LocalRelativePath 'js' -RemotePath '/var/www/hoaph/js' -Type 'dir'),
         (New-Mapping -LocalRelativePath 'php' -RemotePath '/var/www/hoaph/php' -Type 'dir'),
         (New-Mapping -LocalRelativePath 'admin' -RemotePath '/var/www/hoaph/admin' -Type 'dir')
     )
-    'labelle-production' = Get-TenantAppMappings -RemoteRoot '/var/www/html'
 }
 
 $selectedScopes = if ($Scope -contains 'all') {
-    @('saas-platform', 'tenant-app', 'labelle-production')
+    @('saas-platform', 'tenant-app')
 } else {
     $Scope
 }
@@ -166,12 +230,12 @@ foreach ($selectedScope in $selectedScopes) {
     $maintenancePaths = @{
         'tenant-app'         = '/var/www/hoaph-app/maintenance.flag'
         'saas-platform'      = '/var/www/hoaph/maintenance.flag'
-        'labelle-production' = '/var/www/html/maintenance.flag'
     }
     $maintenanceFlagPath = $maintenancePaths[$selectedScope]
     if ($maintenanceFlagPath) {
+        $maintenanceParent = Get-RemoteParentPath -Path $maintenanceFlagPath
         Write-Host "  [maintenance] Enabling maintenance mode..."
-        Invoke-Remote -Command "touch '$maintenanceFlagPath'"
+        Invoke-Remote -Command "mkdir -p '$maintenanceParent' && touch '$maintenanceFlagPath'"
     }
 
     try {
@@ -182,6 +246,19 @@ foreach ($selectedScope in $selectedScopes) {
             } else {
                 Deploy-File -Mapping $mapping
             }
+        }
+        if ($selectedScope -eq 'tenant-app') {
+            Write-Host "  [libs] Restoring PHPMailer/TCPDF if missing..."
+            Invoke-Remote -Command @'
+ARCHIVE=/var/www/hoaph/_legacy_archives/hoaph-demo_after_shared_cutover_20260419223241
+if [ ! -f /var/www/hoaph-app/php/PHPMailer/PHPMailer.php ]; then
+  cp -a "$ARCHIVE/PHPMailer" /var/www/hoaph-app/php/PHPMailer
+fi
+if [ ! -f /var/www/hoaph-app/php/tcpdf/tcpdf.php ]; then
+  if [ -d /var/www/hoaph/tcpdf ]; then cp -a /var/www/hoaph/tcpdf /var/www/hoaph-app/php/tcpdf; else cp -a "$ARCHIVE/tcpdf" /var/www/hoaph-app/php/tcpdf; fi
+fi
+chown -R www-data:www-data /var/www/hoaph-app/php/PHPMailer /var/www/hoaph-app/php/tcpdf 2>/dev/null || true
+'@
         }
     } finally {
         # ── Always lift maintenance mode, even if deployment fails ─────────

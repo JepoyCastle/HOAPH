@@ -24,9 +24,8 @@ header('X-Content-Type-Options: nosniff');
 header('X-XSS-Protection: 1; mode=block');
 header('Referrer-Policy: no-referrer');
 header('Cache-Control: no-store, no-cache, must-revalidate');
-// Content-Security-Policy (Report-Only) — OBSERVE ONLY, does not block.
-// Mirrors the SPA baseline so portal responses report under the same policy.
-header("Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob: https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; connect-src 'self'; frame-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
+// Content-Security-Policy (enforcing) — mirrors the SPA soak policy.
+header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob: https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; connect-src 'self'; frame-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
 if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
     header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
 }
@@ -79,19 +78,6 @@ try {
     exit;
 }
 
-// ── Plan gate: Homeowner Portal requires Professional plan or above ────────
-$plan_check = $pdo->query("SELECT setting_value FROM settings WHERE setting_key = 'saas_plan' LIMIT 1");
-$tenant_plan = $plan_check ? ($plan_check->fetchColumn() ?: 'community') : 'community';
-$plan_levels = ['standard' => 2, 'professional' => 2, 'enterprise' => 2, 'trial' => 2, 'community' => 2];
-if (($plan_levels[$tenant_plan] ?? 2) < 1) {
-    http_response_code(403);
-    echo json_encode([
-        'status'  => 'error',
-        'message' => 'The Homeowner Portal is included with the Community plan. Please contact your HOA administrator if access remains blocked.',
-    ]);
-    exit;
-}
-
 // ── Helper: respond ────────────────────────────────────────────────────────
 function resp(array $data, int $code = 200): never {
     http_response_code($code);
@@ -111,20 +97,11 @@ function normalize_name(string $s): string {
 // ── Helper: token management ───────────────────────────────────────────────
 const SESSION_LIFETIME = 3600 * 4; // 4 hours
 
-// ── PHPMailer (optional, no hard dependency) ──────────────────────────────
-if (file_exists(__DIR__ . '/../PHPMailer/Exception.php')) {
-    require_once __DIR__ . '/../PHPMailer/Exception.php';
-    require_once __DIR__ . '/../PHPMailer/PHPMailer.php';
-    require_once __DIR__ . '/../PHPMailer/SMTP.php';
-}
-
-// ── TCPDF + SOA helpers (for auto SOA PDF generation) ─────────────────────
-if (file_exists(__DIR__ . '/../tcpdf/tcpdf.php')) {
-    if (file_exists(__DIR__ . '/../tcpdf/config/tcpdf_config.php')) require_once __DIR__ . '/../tcpdf/config/tcpdf_config.php';
-    require_once __DIR__ . '/../tcpdf/tcpdf.php';
-}
+require_once __DIR__ . '/modules/helpers.php';
 require_once __DIR__ . '/modules/calculations.php';
-require_once __DIR__ . '/pdf_generators.php';
+require_once __DIR__ . '/modules/pdf_generators.php';
+require_once __DIR__ . '/modules/soa_templates.php';
+require_once __DIR__ . '/modules/email.php';
 // H3: audit hash chain helper (provides audit_chain_insert).
 require_once __DIR__ . '/audit_chain.php';
 
@@ -219,12 +196,6 @@ function require_auth(PDO $pdo): array {
             $token = substr($auth, 7);
         }
     }
-    // G4: Allow ?imp=<token> query string for the initial bootstrap call so
-    // the officer's "View as Homeowner" link can mint a portal session
-    // without first asking for a header. Subsequent calls use X-Portal-Token.
-    if (!$token && !empty($_GET['imp']) && preg_match('/^[a-f0-9]{64}$/', (string)$_GET['imp'])) {
-        $token = (string)$_GET['imp'];
-    }
     $account = $token ? validate_token($pdo, $token) : null;
     if (!$account) {
         resp(['status' => 'error', 'message' => 'Session expired. Please log in again.', 'auth_error' => true], 401);
@@ -259,6 +230,66 @@ function require_auth(PDO $pdo): array {
         }
     }
     return $account;
+}
+
+// ── Helper: server-side enforcement of a renter's visible_modules allow-list.
+// The owner-set module list was previously only advisory (client-side), so a
+// renter could call financial endpoints the owner deliberately hid. This maps
+// each module-scoped action to the module key it requires and denies renters
+// (403) that lack it. Owners (account_type !== 'renter') are unaffected.
+function renter_module_for_action(string $action): ?string {
+    static $map = [
+        'request_soa'            => 'soa',
+        'get_my_invoices'        => 'invoices',
+        'get_my_invoice_detail'  => 'invoices',
+        'submit_payment_proof'   => 'payment_proofs',
+        'get_my_payment_proofs'  => 'payment_proofs',
+        'delete_payment_proof'   => 'payment_proofs',
+    ];
+    return $map[$action] ?? null;
+}
+
+function enforce_renter_modules(array $account, string $action): void {
+    if (($account['account_type'] ?? 'owner') !== 'renter') return;
+    $required = renter_module_for_action($action);
+    if ($required === null) return; // action is not module-scoped
+    $allowed = $account['visible_modules_arr'] ?? [];
+    if (!is_array($allowed) || !in_array($required, $allowed, true)) {
+        resp(['status' => 'error', 'message' => 'This section is not available for your account.'], 403);
+    }
+}
+
+// L7 parity: app/php/api.php gates these same features tenant-wide via
+// get_action_module_map() + a 423 response when module_*_enabled='0'. That
+// gate never applied to the homeowner portal, so a tenant-disabled module
+// (e.g. Concerns) stayed reachable for homeowners even while staff saw it as
+// off. Only modules with an unambiguous portal action are listed here.
+function portal_action_module_map(): array {
+    static $map = [
+        // Announcements
+        'get_announcements'   => 'module_announcements_enabled',
+        // Events
+        'get_events'          => 'module_events_enabled',
+        'submit_rsvp'         => 'module_events_enabled',
+        // Bookings / Facilities
+        'get_my_bookings'     => 'module_bookings_enabled',
+        'submit_booking'      => 'module_bookings_enabled',
+        'cancel_booking'      => 'module_bookings_enabled',
+        // Concerns
+        'get_my_concerns'     => 'module_concerns_enabled',
+        'get_concern_detail'  => 'module_concerns_enabled',
+        'submit_concern'      => 'module_concerns_enabled',
+        'add_concern_comment' => 'module_concerns_enabled',
+    ];
+    return $map;
+}
+
+function enforce_module_enabled(PDO $pdo, string $action): void {
+    $flag = portal_action_module_map()[$action] ?? null;
+    if ($flag === null) return; // core / always-available action
+    if (get_setting($pdo, $flag, '1') === '0') {
+        resp(['status' => 'error', 'message' => 'This module is currently disabled. Contact your HOA administrator.', 'module' => $flag], 423);
+    }
 }
 
 // ── Helper: Build login/session account response ──────────────────────────
@@ -367,21 +398,25 @@ function get_setting(PDO $pdo, string $key, string $default = ''): string {
 
 // ── Helper: send portal email via SMTP (best-effort, errors logged only) ──
 function portal_send_email(PDO $pdo, string $toEmail, string $toName, string $subject, string $htmlBody): bool {
-    if (!class_exists('PHPMailer\PHPMailer\PHPMailer')) return false;
-    $host = get_setting($pdo, 'smtp_host');
-    $user = get_setting($pdo, 'smtp_user');
-    $pass = get_setting($pdo, 'smtp_pass');
+    if (!ensure_phpmailer()) return false;
+    // Falls back to the platform's shared SMTP account when the tenant hasn't
+    // configured their own, so portal OTP/registration/password-reset email
+    // keeps working instead of silently failing.
+    $smtp = get_effective_smtp_settings($pdo);
+    $host = $smtp['smtp_host'];
+    $user = $smtp['smtp_user'];
+    $pass = $smtp['smtp_pass'];
     if (!$host || !$user || !$pass) return false;
     try {
         $mail = new PHPMailer\PHPMailer\PHPMailer(true);
-        $hoaName = get_setting($pdo, 'company_name', 'Greenfield Heights HOA');
+        $hoaName = get_setting($pdo, 'company_name', 'HOA');
         $mail->isSMTP();
         $mail->Host       = $host;
         $mail->SMTPAuth   = true;
         $mail->Username   = $user;
         $mail->Password   = $pass;
-        $mail->SMTPSecure = get_setting($pdo, 'smtp_secure', 'tls');
-        $mail->Port       = (int)get_setting($pdo, 'smtp_port', '587');
+        $mail->SMTPSecure = $smtp['smtp_secure'];
+        $mail->Port       = (int)$smtp['smtp_port'];
         $mail->SMTPOptions = ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false, 'allow_self_signed' => true]];
         $mail->CharSet = 'UTF-8';
         $mail->setFrom($user, $hoaName);
@@ -415,7 +450,7 @@ function send_otp(PDO $pdo, string $email, string $purpose, ?int $accountId = nu
         ->execute([$accountId, $email, $hash, $purpose, $expires]);
 
     $purposeLabel = $purpose === 'registration' ? 'Registration Verification' : 'Login Verification';
-    $hoaName = get_setting($pdo, 'company_name', 'Greenfield Heights HOA');
+    $hoaName = get_setting($pdo, 'company_name', 'HOA');
     $body = "
     <div style='font-family:Inter,system-ui,sans-serif;max-width:480px;margin:0 auto;'>
         <div style='background:linear-gradient(135deg,#4f46e5,#6366f1);padding:1.5rem;border-radius:1rem 1rem 0 0;text-align:center;'>
@@ -455,7 +490,7 @@ function password_hash_verify_otp(string $code, string $hash): bool {
 function send_login_notification(PDO $pdo, array $account): void {
     $email = $account['email'] ?? '';
     if (!$email) return;
-    $hoaName = get_setting($pdo, 'company_name', 'Greenfield Heights HOA');
+    $hoaName = get_setting($pdo, 'company_name', 'HOA');
     $ip = $_SERVER['REMOTE_ADDR'] ?? 'Unknown';
     $ua = $_SERVER['HTTP_USER_AGENT'] ?? 'Unknown';
     $browser = 'Unknown Browser';
@@ -502,25 +537,32 @@ function billing_property_id(PDO $pdo, int $propertyId): int {
 
 // ── Helper: balance summary ────────────────────────────────────────────────
 function get_balance(PDO $pdo, int $billingPid): array {
-    $charges = $pdo->prepare("SELECT COALESCE(SUM(amount),0) AS total FROM arrears WHERE property_id=? AND status NOT IN ('voided','waived','cancelled','writeoff')");
-    $charges->execute([$billingPid]);
-    $totalCharges = (float)$charges->fetchColumn();
+    if (!function_exists('get_property_billing_balance')) {
+        require_once __DIR__ . '/modules/calculations.php';
+    }
+    $bal = get_property_billing_balance($pdo, $billingPid);
 
-    $paymentsQ = $pdo->prepare("SELECT COALESCE(SUM(amount),0) AS total FROM payments WHERE property_id=? AND payment_type='monthly_dues'");
-    $paymentsQ->execute([$billingPid]);
-    $totalPaid = (float)$paymentsQ->fetchColumn();
+    $totalCharges = '0.00';
+    $totalPaid    = '0.00';
+    foreach ($bal['ledger'] as $row) {
+        $totalCharges = bcadd($totalCharges, (string)$row['amount'], 2);
+        $totalPaid    = bcadd($totalPaid, (string)$row['amount_paid'], 2);
+    }
+    // Advance credit is prepaid beyond charged months — count as paid for display.
+    if (bccomp((string)$bal['advance_credit'], '0', 2) > 0) {
+        $totalPaid = bcadd($totalPaid, (string)$bal['advance_credit'], 2);
+    }
 
-    $unpaidQ = $pdo->prepare("SELECT COUNT(*) FROM arrears WHERE property_id=? AND status IN ('unpaid','partial')");
-    $unpaidQ->execute([$billingPid]);
-    $unpaidMonths = (int)$unpaidQ->fetchColumn();
-
-    $outstanding = max(0.0, $totalCharges - $totalPaid);
-    $isDelinquent = $unpaidMonths >= 4 && $outstanding > 0.01;
+    $outstanding  = (float)$bal['total_due'];
+    $unpaidMonths = (int)$bal['unpaid_months'];
+    $threshold    = (int)(get_setting($pdo, 'delinquency_unpaid_months_threshold') ?: 4);
+    $isDelinquent = $unpaidMonths >= $threshold && $outstanding > 0.01;
 
     return [
-        'total_charges'   => $totalCharges,
-        'total_paid'      => $totalPaid,
+        'total_charges'   => (float)$totalCharges,
+        'total_paid'      => (float)$totalPaid,
         'outstanding'     => $outstanding,
+        'advance_credit'  => (float)$bal['advance_credit'],
         'unpaid_months'   => $unpaidMonths,
         'is_delinquent'   => $isDelinquent,
         'standing'        => $isDelinquent ? 'Delinquent' : 'Good Standing',
@@ -868,18 +910,12 @@ case 'restore_remember':
 // ── Check session ──────────────────────────────────────────────────────────
 case 'check_session':
     $token = trim($input['token'] ?? $_SERVER['HTTP_X_PORTAL_TOKEN'] ?? '');
-    // G4: bootstrap an impersonation session from the URL the officer opens.
-    if ($token === '' && !empty($_GET['imp']) && preg_match('/^[a-f0-9]{64}$/', (string)$_GET['imp'])) {
-        $token = (string)$_GET['imp'];
-    }
     if (!$token) resp(['status' => 'error', 'message' => 'No token.'], 200);
     $account = validate_token($pdo, $token);
     if (!$account) resp(['status' => 'error', 'message' => 'Session expired.', 'auth_error' => true], 200);
     resp([
         'status'  => 'success',
         'account' => build_account_payload($account),
-        // Echo the token back when it came from ?imp= so the SPA can persist
-        // it in its own storage (impersonation tokens never appear in cookies).
         'token'   => !empty($account['__impersonated']) ? $token : null,
     ]);
 
@@ -975,7 +1011,7 @@ case 'forgot_username':
     if (!$acct || !$acct['email']) {
         resp(['status' => 'success', 'message' => 'If a matching account exists, the username has been sent to the registered email address.']);
     }
-    $hoaName = get_setting($pdo, 'company_name', 'Greenfield Heights HOA');
+    $hoaName = get_setting($pdo, 'company_name', 'HOA');
     $maskedUser = substr($acct['username'], 0, 2) . str_repeat('*', max(strlen($acct['username']) - 2, 3));
     $body = "
     <div style='font-family:Inter,system-ui,sans-serif;max-width:480px;margin:0 auto;'>
@@ -1004,6 +1040,12 @@ default:
     $accountId  = (int)$account['id'];
     $propertyId = (int)$account['property_id'];
     $billingPid = billing_property_id($pdo, $propertyId);
+
+    // Enforce the owner-set renter module allow-list server-side (was client-only)
+    enforce_renter_modules($account, $action);
+
+    // Enforce tenant-wide module-disabled state (L7 parity with app/php/api.php)
+    enforce_module_enabled($pdo, $action);
 
     switch ($action) {
 
@@ -1072,15 +1114,23 @@ default:
         $stickerQ->execute([$propertyId]);
         $stickers = $stickerQ->fetchAll();
 
+        // For renters, honor the owner-set module allow-list so hidden
+        // financial/delinquency data is not returned (was client-only).
+        $isRenter = (($account['account_type'] ?? 'owner') === 'renter');
+        $renterMods = $account['visible_modules_arr'] ?? [];
+        $renterCan = static function (string $mod) use ($isRenter, $renterMods): bool {
+            return !$isRenter || (is_array($renterMods) && in_array($mod, $renterMods, true));
+        };
+
         resp(['status' => 'success', 'data' => [
             'property'      => $property,
             'primary_property' => $primaryProp,
-            'balance'       => (get_setting($pdo, 'mod_portal_show_balance') === '0') ? null : $balance,
+            'balance'       => (!$renterCan('soa') || get_setting($pdo, 'mod_portal_show_balance') === '0') ? null : $balance,
             'allow_online_payment' => (get_setting($pdo, 'mod_portal_allow_online_payment') === '1'),
-            'payments'      => $payments,
-            'arrears'       => $arrears,
-            'violations'    => $violations,
-            'stickers'      => $stickers,
+            'payments'      => $renterCan('soa') ? $payments : [],
+            'arrears'       => $renterCan('soa') ? $arrears : [],
+            'violations'    => $renterCan('violations') ? $violations : [],
+            'stickers'      => $renterCan('stickers') ? $stickers : [],
         ]]);
 
     // ── Announcements ──────────────────────────────────────────────────────
@@ -1407,7 +1457,7 @@ default:
         $blockLot   = 'Block ' . ($account['block'] ?? '?') . ' Lot ' . ($account['lot'] ?? '?');
         $senderText = $account['username'] . " ($ownerName)";
         $homeEmail  = $account['owner_email'] ?: ($account['email'] ?? '');
-        $hoaName    = get_setting($pdo, 'company_name', 'Greenfield Heights HOA');
+        $hoaName    = get_setting($pdo, 'company_name', 'HOA');
 
         // Log SOA request in audit_log (not in chat) — H3: chained insert.
         audit_chain_insert(
@@ -1427,8 +1477,21 @@ default:
                 // Build settings array for PDF/email
                 $stmtS = $pdo->query("SELECT setting_key, setting_value FROM settings");
                 $settings = $stmtS->fetchAll(PDO::FETCH_KEY_PAIR);
+                // Merge the effective (possibly platform-fallback) SMTP values so the
+                // email template's "Contact us" footer shows a real address instead of
+                // a blank mailto: link when this tenant has no SMTP of their own.
+                $settings = array_merge($settings, get_effective_smtp_settings($pdo));
 
-                $pdfPath = generate_soa_pdf($soaData, $settings);
+                // Apply the admin-configured SOA template (same lookup used by the
+                // staff-side generator), so portal self-service SOAs stay in sync
+                // with whatever custom wording is configured, instead of silently
+                // falling back to the generic hardcoded layout.
+                $soaTemplate = null;
+                if (function_exists('resolve_soa_template')) {
+                    $soaTemplate = resolve_soa_template($pdo, $soaData['property']);
+                }
+
+                $pdfPath = generate_soa_pdf($soaData, $settings, $soaTemplate);
                 if ($pdfPath && file_exists($pdfPath)) {
                     // Build branded email body
                     $salutation = !empty($ownerName) ? "Dear " . htmlspecialchars($ownerName) . "," : "Dear Homeowner,";
@@ -1451,10 +1514,11 @@ default:
                     $htmlEmail = get_email_template($subject, $bodyContent, $settings);
 
                     // Send with PHPMailer + attachment
-                    if (class_exists('PHPMailer\PHPMailer\PHPMailer')) {
-                        $host = get_setting($pdo, 'smtp_host');
-                        $user = get_setting($pdo, 'smtp_user');
-                        $pass = get_setting($pdo, 'smtp_pass');
+                    if (ensure_phpmailer()) {
+                        $smtp = get_effective_smtp_settings($pdo);
+                        $host = $smtp['smtp_host'];
+                        $user = $smtp['smtp_user'];
+                        $pass = $smtp['smtp_pass'];
                         if ($host && $user && $pass) {
                             $mail = new PHPMailer\PHPMailer\PHPMailer(true);
                             $mail->isSMTP();
@@ -1462,8 +1526,8 @@ default:
                             $mail->SMTPAuth   = true;
                             $mail->Username   = $user;
                             $mail->Password   = $pass;
-                            $mail->SMTPSecure = get_setting($pdo, 'smtp_secure', 'tls');
-                            $mail->Port       = (int)get_setting($pdo, 'smtp_port', '587');
+                            $mail->SMTPSecure = $smtp['smtp_secure'];
+                            $mail->Port       = (int)$smtp['smtp_port'];
                             $mail->SMTPOptions = ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false, 'allow_self_signed' => true]];
                             $mail->CharSet = 'UTF-8';
                             $mail->setFrom($user, $hoaName);
@@ -1792,13 +1856,13 @@ default:
                 $accStmt->execute([$accountId]);
                 $acc = $accStmt->fetch(PDO::FETCH_ASSOC);
                 if ($acc && !empty($acc['email'])) {
-                    $hoaName     = get_setting($pdo, 'company_name', 'Greenfield Heights HOA');
+                    $hoaName     = get_setting($pdo, 'company_name', 'HOA');
                     $toName      = $acc['display_name'] ?: $acc['username'] ?: 'Homeowner';
                     $ticketNum   = htmlspecialchars($result['ticket_number']);
                     $ticketTitle = htmlspecialchars($title);
                     $catLabel    = ucwords(str_replace('_', ' ', $category));
                     $priLabel    = ucfirst($priority);
-                    $portalUrl   = 'https://demo.hoaph.site/portal/';
+                    $portalUrl   = tenant_portal_url($pdo);
                     $body = "
                         <p>Dear <strong>" . htmlspecialchars($toName) . "</strong>,</p>
                         <p>Your concern has been received and a ticket has been created. Our team will review it shortly.</p>
@@ -1836,7 +1900,8 @@ default:
 
             resp(['status' => 'success', 'message' => 'Concern submitted successfully.', 'data' => $result]);
         } catch (Exception $e) {
-            resp(['status' => 'error', 'message' => $e->getMessage()], 400);
+            error_log('portal submit_concern failed: ' . $e->getMessage());
+            resp(['status' => 'error', 'message' => 'Could not submit concern. Please try again.'], 400);
         }
 
     // ── Concerns — Add Comment (Homeowner) ────────────────────────────────
@@ -1858,7 +1923,8 @@ default:
             $commentId = add_concern_comment($pdo, $cid, ['comment' => $comment], $accountId, 'homeowner');
             resp(['status' => 'success', 'message' => 'Comment added.', 'data' => ['id' => $commentId]]);
         } catch (Exception $e) {
-            resp(['status' => 'error', 'message' => $e->getMessage()], 400);
+            error_log('portal add_concern_comment failed: ' . $e->getMessage());
+            resp(['status' => 'error', 'message' => 'Could not add comment. Please try again.'], 400);
         }
 
     // ── Invoices — My Invoices ──────────────────────────────────────────────

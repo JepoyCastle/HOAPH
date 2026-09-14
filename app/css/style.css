@@ -291,11 +291,6 @@
     background: var(--border-color);
 }
 
-[data-theme="dark"] #toggle-prop-filters-btn.active {
-    background: var(--accent-color);
-    border-color: var(--accent-color);
-}
-
 /* Dark Mode - Stat cards (maintenance page) */
 [data-theme="dark"] .stat-card {
     background-color: var(--card-bg);
@@ -1610,12 +1605,6 @@ body.sidebar-collapsed .sidebar .sidebar-footer-link {
     width: 1px;
     height: 1rem;
     background: var(--border-color);
-}
-
-#toggle-prop-filters-btn.active {
-    background: var(--primary-color);
-    color: #fff;
-    border-color: var(--primary-color);
 }
 
 /* ==================== REPORTS ==================== */
@@ -3150,6 +3139,10 @@ option {
     overflow: hidden;
     animation: eqSlideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
     transition: box-shadow 0.2s;
+}
+/* Keep Bootstrap .d-none authoritative even if vendor CSS fails to load */
+#email-queue-widget.d-none {
+    display: none !important;
 }
 #email-queue-widget:hover { box-shadow: 0 12px 40px rgba(0,0,0,0.22); }
 

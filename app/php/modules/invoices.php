@@ -47,6 +47,253 @@ function generate_invoice_number(PDO $pdo): string {
     return 'INV-' . $year . '-' . str_pad((string)$counter, 4, '0', STR_PAD_LEFT);
 }
 
+/**
+ * Wave 5 Phase 1 dual-write: ensure an invoice document exists for an arrear.
+ *
+ * Creates invoices + invoice_items linked via invoice_items.arrear_id.
+ * Idempotent — if an invoice_item already exists for that arrear_id, returns
+ * the existing invoice id without creating duplicates.
+ *
+ * Transaction policy:
+ *   - If the caller already has an open transaction, participate (no nested tx).
+ *     On failure: log and return null — do NOT roll back the outer transaction.
+ *   - Otherwise: best-effort own short transaction (invoice + item atomic).
+ *
+ * Invoice failure must never undo a successfully inserted arrear.
+ *
+ * @param array $arrearRow Keys: id, property_id, amount, month, year;
+ *                         optional: type, notes, status
+ * @return int|null Invoice id, or null on skip/failure
+ */
+function ensure_invoice_for_arrear(PDO $pdo, array $arrearRow, int $user_id = 0): ?int
+{
+    $arrear_id   = (int)($arrearRow['id'] ?? 0);
+    $property_id = (int)($arrearRow['property_id'] ?? 0);
+    if ($arrear_id <= 0 || $property_id <= 0) {
+        return null;
+    }
+
+    $amount = bcadd(str_replace(',', '', (string)($arrearRow['amount'] ?? '0')), '0', 2);
+    if (bccomp($amount, '0.01', 2) < 0) {
+        return null;
+    }
+
+    $month = (int)($arrearRow['month'] ?? 0);
+    $year  = (int)($arrearRow['year'] ?? 0);
+    if ($month < 1 || $month > 12 || $year < 1900) {
+        return null;
+    }
+
+    $type = strtolower(trim((string)($arrearRow['type'] ?? 'dues')));
+    if ($type === '') {
+        $type = 'dues';
+    }
+
+    $item_type = match ($type) {
+        'dues'    => 'dues',
+        'penalty' => 'penalty',
+        'fine'    => 'fee',
+        default   => 'other',
+    };
+    // source enum: auto_dues|manual|product_service|auto_recurring — system generators use auto_dues
+    $source = 'auto_dues';
+
+    $period_start = sprintf('%04d-%02d-01', $year, $month);
+    $period_end   = date('Y-m-t', mktime(12, 0, 0, $month, 1, $year));
+    $issue_date   = date('Y-m-d');
+
+    $due_day = 15;
+    try {
+        if (function_exists('get_setting')) {
+            $due_day = (int)(get_setting($pdo, 'mod_invoices_due_day') ?: '15');
+        }
+    } catch (\Throwable $e) {
+        $due_day = 15;
+    }
+    $due_day = max(1, min(31, $due_day));
+    $lastDay = (int)date('t', mktime(12, 0, 0, $month, 1, $year));
+    $due_date = sprintf('%04d-%02d-%02d', $year, $month, min($due_day, $lastDay));
+
+    $monthLabel = date('F Y', mktime(12, 0, 0, $month, 1, $year));
+    $notes = trim((string)($arrearRow['notes'] ?? ''));
+    $description = match ($type) {
+        'dues'    => "Monthly Dues - {$monthLabel}",
+        'penalty' => $notes !== '' ? $notes : "Late fee - {$monthLabel}",
+        'fine'    => $notes !== '' ? $notes : "Violation fine - {$monthLabel}",
+        default   => $notes !== '' ? $notes : "Charge - {$monthLabel}",
+    };
+
+    $needs_own_tx = !$pdo->inTransaction();
+    if ($needs_own_tx) {
+        $pdo->beginTransaction();
+    }
+
+    try {
+        // Idempotency: one invoice line per arrear
+        $existStmt = $pdo->prepare(
+            "SELECT invoice_id FROM invoice_items WHERE arrear_id = ? LIMIT 1"
+        );
+        $existStmt->execute([$arrear_id]);
+        $existingInv = $existStmt->fetchColumn();
+        if ($existingInv !== false && (int)$existingInv > 0) {
+            if ($needs_own_tx) {
+                $pdo->commit();
+            }
+            return (int)$existingInv;
+        }
+
+        $prop_stmt = $pdo->prepare("SELECT owner_id FROM properties WHERE id = ?");
+        $prop_stmt->execute([$property_id]);
+        $owner_id = $prop_stmt->fetchColumn();
+        $owner_id = ($owner_id !== false && $owner_id !== null) ? (int)$owner_id : null;
+
+        $product_service_id = null;
+        if ($type === 'dues' && function_exists('get_active_dues_product')) {
+            try {
+                $duesProduct = get_active_dues_product($pdo);
+                $product_service_id = !empty($duesProduct['id']) ? (int)$duesProduct['id'] : null;
+            } catch (\Throwable $e) {
+                // Catalog optional for dual-write — invoice still created
+            }
+        }
+
+        $invoice_number = generate_invoice_number($pdo);
+        $created_by = $user_id > 0 ? $user_id : null;
+
+        $invStmt = $pdo->prepare(
+            "INSERT INTO invoices
+             (invoice_number, property_id, owner_id, issue_date, due_date,
+              period_start, period_end,
+              subtotal, discount_amount, penalty_amount,
+              total_amount, amount_paid, balance_due,
+              status, source, notes, created_by, sent_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 0, ?, 'sent', ?, ?, ?, NOW())"
+        );
+        $invStmt->execute([
+            $invoice_number,
+            $property_id,
+            $owner_id,
+            $issue_date,
+            $due_date,
+            $period_start,
+            $period_end,
+            $amount,
+            $amount,
+            $amount,
+            $source,
+            $notes !== '' ? $notes : null,
+            $created_by,
+        ]);
+        $invoice_id = (int)$pdo->lastInsertId();
+
+        $pdo->prepare(
+            "INSERT INTO invoice_items
+             (invoice_id, product_service_id, arrear_id, description, item_type,
+              quantity, unit_price, amount, sort_order)
+             VALUES (?, ?, ?, ?, ?, 1, ?, ?, 0)"
+        )->execute([
+            $invoice_id,
+            $product_service_id,
+            $arrear_id,
+            $description,
+            $item_type,
+            $amount,
+            $amount,
+        ]);
+
+        if ($needs_own_tx) {
+            $pdo->commit();
+        }
+        return $invoice_id;
+    } catch (\Throwable $e) {
+        if ($needs_own_tx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        // Participating in an outer tx: do not roll back — arrear must survive.
+        error_log(
+            '[ensure_invoice_for_arrear] failed for arrear_id=' . $arrear_id
+            . ': ' . $e->getMessage()
+        );
+        return null;
+    }
+}
+
+/**
+ * Wave 5 phase 3 — ensure every open (unpaid/partial) arrear has an invoice doc.
+ * Idempotent via ensure_invoice_for_arrear. Does not flip SOA/portal readers.
+ *
+ * @return array{created:int,skipped:int,failed:int,details:list<array>}
+ */
+function backfill_invoices_for_open_arrears(PDO $pdo, ?int $property_id = null, int $user_id = 0): array
+{
+    $sql = "SELECT a.id, a.property_id, a.amount, a.month, a.year, a.type, a.notes, a.status
+            FROM arrears a
+            LEFT JOIN invoice_items ii ON ii.arrear_id = a.id
+            WHERE a.status IN ('unpaid', 'partial')
+              AND ii.id IS NULL";
+    $params = [];
+    if ($property_id !== null && $property_id > 0) {
+        $sql .= " AND a.property_id = ?";
+        $params[] = $property_id;
+    }
+    $sql .= " ORDER BY a.property_id ASC, a.year ASC, a.month ASC, a.id ASC";
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $created = 0;
+    $skipped = 0;
+    $failed  = 0;
+    $details = [];
+
+    foreach ($rows as $row) {
+        $invId = ensure_invoice_for_arrear($pdo, $row, $user_id);
+        if ($invId !== null && $invId > 0) {
+            $created++;
+            $details[] = ['arrear_id' => (int)$row['id'], 'invoice_id' => $invId, 'ok' => true];
+        } elseif (bccomp(bcadd((string)($row['amount'] ?? '0'), '0', 2), '0.01', 2) < 0) {
+            $skipped++;
+        } else {
+            // ensure returned null — either already linked (race) or hard fail
+            $exists = $pdo->prepare("SELECT invoice_id FROM invoice_items WHERE arrear_id = ? LIMIT 1");
+            $exists->execute([(int)$row['id']]);
+            if ((int)$exists->fetchColumn() > 0) {
+                $skipped++;
+            } else {
+                $failed++;
+                $details[] = ['arrear_id' => (int)$row['id'], 'ok' => false];
+            }
+        }
+    }
+
+    return [
+        'created' => $created,
+        'skipped' => $skipped,
+        'failed'  => $failed,
+        'details' => $details,
+    ];
+}
+
+function handle_backfill_invoices_for_open_arrears(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $property_id = isset($data['property_id']) ? (int)$data['property_id'] : null;
+    if ($property_id !== null && $property_id <= 0) {
+        $property_id = null;
+    }
+    $result = backfill_invoices_for_open_arrears($pdo, $property_id, $user_id);
+    return [
+        'status'  => 'success',
+        'message' => sprintf(
+            'Invoice backfill: %d created, %d skipped, %d failed.',
+            $result['created'],
+            $result['skipped'],
+            $result['failed']
+        ),
+        'data'    => $result,
+    ];
+}
+
 // ── Get Invoices ─────────────────────────────────────────────────────────────
 
 function handle_get_invoices(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
@@ -77,13 +324,21 @@ function handle_get_invoices(PDO $pdo, array $data, int $user_id, string $role, 
         $where[] = "i.property_id = ?";
         $params[] = (int)$filters['property_id'];
     }
-    if (!empty($filters['month']) && is_numeric($filters['month'])) {
+    $filterYear  = (!empty($filters['year']) && is_numeric($filters['year'])) ? (int)$filters['year'] : 0;
+    $filterMonth = (!empty($filters['month']) && is_numeric($filters['month'])) ? (int)$filters['month'] : 0;
+    if ($filterYear && $filterMonth) {
+        [$issueFrom, $issueTo] = hoa_month_range($filterYear, $filterMonth);
+        $where[] = "i.issue_date >= ? AND i.issue_date < ?";
+        $params[] = $issueFrom;
+        $params[] = $issueTo;
+    } elseif ($filterYear) {
+        [$issueFrom, $issueTo] = hoa_year_range($filterYear);
+        $where[] = "i.issue_date >= ? AND i.issue_date < ?";
+        $params[] = $issueFrom;
+        $params[] = $issueTo;
+    } elseif ($filterMonth) {
         $where[] = "MONTH(i.issue_date) = ?";
-        $params[] = (int)$filters['month'];
-    }
-    if (!empty($filters['year']) && is_numeric($filters['year'])) {
-        $where[] = "YEAR(i.issue_date) = ?";
-        $params[] = (int)$filters['year'];
+        $params[] = $filterMonth;
     }
     if (!empty($filters['search'])) {
         $where[] = "(i.invoice_number LIKE ? OR o.first_name LIKE ? OR o.last_name LIKE ? OR p.block LIKE ?)";
@@ -185,8 +440,10 @@ function handle_get_invoice_summary(PDO $pdo, array $data, int $user_id, string 
         if (in_array($s, $outstanding_statuses, true)) {
             $stats['total_outstanding'] += (float)$r['total_balance'];
         }
-        if ($s === 'paid') {
-            $stats['total_collected'] = (float)$r['total_paid'];
+        // Collected total must include money received on partial (and any other)
+        // invoices, not just fully-paid ones; accumulate every group's amount_paid.
+        if (!in_array($s, ['void', 'cancelled'], true)) {
+            $stats['total_collected'] += (float)$r['total_paid'];
         }
     }
 
@@ -269,6 +526,15 @@ function handle_save_invoice(PDO $pdo, array $data, int $user_id, string $role, 
             $paid_stmt->execute([$id]);
             $amount_paid = (float)$paid_stmt->fetchColumn();
             $balance_due = round($total_amount - $amount_paid, 2);
+
+            // Editing an already-issued invoice must not silently un-issue it. When
+            // the request omits a status (or the UI, which lacks an 'overdue' option,
+            // sends 'draft'), preserve the existing sent/overdue state instead of
+            // downgrading to draft — which would drop sent_at semantics and make the
+            // collectible invoice deletable.
+            if ($status === 'draft' && in_array($existing_status, ['sent', 'overdue'], true)) {
+                $status = $existing_status;
+            }
 
             if ($status !== 'void' && $status !== 'cancelled') {
                 if ($amount_paid >= $total_amount && $total_amount > 0) {
@@ -442,16 +708,235 @@ function handle_update_invoice_status(PDO $pdo, array $data, int $user_id, strin
 
 // ── Apply Payment to Invoice ─────────────────────────────────────────────────
 
+/**
+ * Core H6 apply — no HTTP status codes, no forced outer transaction.
+ * When $pdo is already in a transaction (POS), participate; otherwise own a short tx.
+ *
+ * Idempotent on (invoice_id, payment_id): returns existing link without adding.
+ * Caps amount with bcmath: min(requested, invoice remaining, payment unallocated).
+ *
+ * @return array{status:string,new_status?:string,amount_paid?:float,balance_due?:float,skipped?:bool,message?:string}|null
+ *         null on hard failure (logged by caller); array always on soft skip/success
+ */
+function apply_payment_to_invoice_core(
+    PDO $pdo,
+    int $invoice_id,
+    int $payment_id,
+    string $amount,
+    int $user_id
+): ?array {
+    $amount = bcadd(str_replace(',', '', $amount), '0', 2);
+    if (bccomp($amount, '0.01', 2) < 0) {
+        return ['status' => 'error', 'message' => 'Payment amount must be positive.'];
+    }
+    if ($invoice_id <= 0 || $payment_id <= 0) {
+        return ['status' => 'error', 'message' => 'Invoice and payment ids are required.'];
+    }
+
+    $inv = $pdo->prepare("SELECT total_amount, amount_paid, status FROM invoices WHERE id = ?");
+    $inv->execute([$invoice_id]);
+    $invoice = $inv->fetch(PDO::FETCH_ASSOC);
+    if (!$invoice) {
+        return ['status' => 'error', 'message' => 'Invoice not found.'];
+    }
+    if (in_array($invoice['status'], ['void', 'cancelled', 'paid'], true)) {
+        return ['status' => 'error', 'message' => "Cannot apply payment to a {$invoice['status']} invoice.", 'skipped' => true];
+    }
+
+    $pay_check = $pdo->prepare("SELECT amount FROM payments WHERE id = ?");
+    $pay_check->execute([$payment_id]);
+    $paymentAmountRaw = $pay_check->fetchColumn();
+    if ($paymentAmountRaw === false) {
+        return ['status' => 'error', 'message' => 'Payment not found.'];
+    }
+    $paymentAmount = bcadd(str_replace(',', '', (string)$paymentAmountRaw), '0', 2);
+
+    $dup_check = $pdo->prepare("SELECT id FROM invoice_payments WHERE invoice_id = ? AND payment_id = ?");
+    $dup_check->execute([$invoice_id, $payment_id]);
+    if ($dup_check->fetchColumn()) {
+        return [
+            'status'  => 'success',
+            'skipped' => true,
+            'message' => 'Already linked.',
+        ];
+    }
+
+    $invoiceRemaining = bcsub(
+        bcadd((string)$invoice['total_amount'], '0', 2),
+        bcadd((string)$invoice['amount_paid'], '0', 2),
+        2
+    );
+    $allocStmt = $pdo->prepare("SELECT COALESCE(SUM(amount_applied), 0) FROM invoice_payments WHERE payment_id = ?");
+    $allocStmt->execute([$payment_id]);
+    $alreadyAllocated = bcadd((string)$allocStmt->fetchColumn(), '0', 2);
+    $paymentRemaining = bcsub($paymentAmount, $alreadyAllocated, 2);
+    $maxApplicable = $invoiceRemaining;
+    if (bccomp($paymentRemaining, $maxApplicable, 2) < 0) {
+        $maxApplicable = $paymentRemaining;
+    }
+    if (bccomp($maxApplicable, '0.01', 2) < 0) {
+        return ['status' => 'error', 'message' => 'Nothing to apply.', 'skipped' => true];
+    }
+    if (bccomp($amount, $maxApplicable, 2) > 0) {
+        $amount = $maxApplicable;
+    }
+
+    $needs_own_tx = !$pdo->inTransaction();
+    if ($needs_own_tx) {
+        $pdo->beginTransaction();
+    }
+
+    try {
+        $lock = $pdo->prepare("SELECT total_amount, amount_paid, status FROM invoices WHERE id = ? FOR UPDATE");
+        $lock->execute([$invoice_id]);
+        $lockedInvoice = $lock->fetch(PDO::FETCH_ASSOC);
+        if (!$lockedInvoice) {
+            if ($needs_own_tx) {
+                $pdo->rollBack();
+            }
+            return ['status' => 'error', 'message' => 'Invoice not found.'];
+        }
+        if (in_array($lockedInvoice['status'], ['void', 'cancelled', 'paid'], true)) {
+            if ($needs_own_tx) {
+                $pdo->rollBack();
+            }
+            return ['status' => 'error', 'message' => "Cannot apply payment to a {$lockedInvoice['status']} invoice.", 'skipped' => true];
+        }
+
+        $dup_recheck = $pdo->prepare("SELECT id FROM invoice_payments WHERE invoice_id = ? AND payment_id = ?");
+        $dup_recheck->execute([$invoice_id, $payment_id]);
+        if ($dup_recheck->fetchColumn()) {
+            if ($needs_own_tx) {
+                $pdo->rollBack();
+            }
+            return ['status' => 'success', 'skipped' => true, 'message' => 'Already linked.'];
+        }
+
+        $invoiceRemaining = bcsub(
+            bcadd((string)$lockedInvoice['total_amount'], '0', 2),
+            bcadd((string)$lockedInvoice['amount_paid'], '0', 2),
+            2
+        );
+        $allocRecheck = $pdo->prepare("SELECT COALESCE(SUM(amount_applied), 0) FROM invoice_payments WHERE payment_id = ?");
+        $allocRecheck->execute([$payment_id]);
+        $paymentRemaining = bcsub($paymentAmount, bcadd((string)$allocRecheck->fetchColumn(), '0', 2), 2);
+        $maxApplicable = $invoiceRemaining;
+        if (bccomp($paymentRemaining, $maxApplicable, 2) < 0) {
+            $maxApplicable = $paymentRemaining;
+        }
+        if (bccomp($maxApplicable, '0.01', 2) < 0) {
+            if ($needs_own_tx) {
+                $pdo->rollBack();
+            }
+            return ['status' => 'error', 'message' => 'Nothing to apply.', 'skipped' => true];
+        }
+        if (bccomp($amount, $maxApplicable, 2) > 0) {
+            $amount = $maxApplicable;
+        }
+
+        $stmt = $pdo->prepare(
+            "INSERT INTO invoice_payments (invoice_id, payment_id, amount_applied, applied_by)
+             VALUES (?, ?, ?, ?)"
+        );
+        $stmt->execute([$invoice_id, $payment_id, $amount, $user_id]);
+
+        $total_paid_stmt = $pdo->prepare(
+            "SELECT COALESCE(SUM(amount_applied), 0) FROM invoice_payments WHERE invoice_id = ?"
+        );
+        $total_paid_stmt->execute([$invoice_id]);
+        $new_amount_paid = bcadd((string)$total_paid_stmt->fetchColumn(), '0', 2);
+        $new_balance = bcsub(bcadd((string)$lockedInvoice['total_amount'], '0', 2), $new_amount_paid, 2);
+        if (bccomp($new_balance, '0', 2) < 0) {
+            $new_balance = '0.00';
+        }
+        $new_status = (bccomp($new_balance, '0.01', 2) <= 0) ? 'paid' : 'partial';
+
+        $paid_at_sql = ($new_status === 'paid') ? 'NOW()' : 'paid_at';
+        $upd = $pdo->prepare(
+            "UPDATE invoices SET amount_paid = ?, balance_due = ?, status = ?, paid_at = {$paid_at_sql}
+             WHERE id = ?"
+        );
+        $upd->execute([(float)$new_amount_paid, (float)$new_balance, $new_status, $invoice_id]);
+
+        if ($needs_own_tx) {
+            $pdo->commit();
+        }
+
+        return [
+            'status'      => 'success',
+            'new_status'  => $new_status,
+            'amount_paid' => (float)$new_amount_paid,
+            'balance_due' => (float)$new_balance,
+        ];
+    } catch (\Throwable $e) {
+        if ($needs_own_tx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('[apply_payment_to_invoice_core] ' . $e->getMessage());
+        return null;
+    }
+}
+
+/**
+ * Wave 5 phase 2 — allocate a monthly_dues payment across invoices linked by arrear_id.
+ * Lazy-creates missing invoice docs via ensure_invoice_for_arrear.
+ *
+ * @param list<array{arrear_id:int,amount:string}> $allocations
+ */
+function allocate_dues_payment_to_invoices(PDO $pdo, int $payment_id, array $allocations, int $user_id): void
+{
+    if ($payment_id <= 0 || $allocations === []) {
+        return;
+    }
+
+    foreach ($allocations as $alloc) {
+        $arrear_id = (int)($alloc['arrear_id'] ?? 0);
+        $amount    = bcadd(str_replace(',', '', (string)($alloc['amount'] ?? '0')), '0', 2);
+        if ($arrear_id <= 0 || bccomp($amount, '0.01', 2) < 0) {
+            continue;
+        }
+
+        try {
+            $linkStmt = $pdo->prepare(
+                "SELECT invoice_id FROM invoice_items WHERE arrear_id = ? LIMIT 1"
+            );
+            $linkStmt->execute([$arrear_id]);
+            $invoice_id = (int)($linkStmt->fetchColumn() ?: 0);
+
+            if ($invoice_id <= 0) {
+                $aStmt = $pdo->prepare(
+                    "SELECT id, property_id, amount, month, year, type, notes, status
+                     FROM arrears WHERE id = ?"
+                );
+                $aStmt->execute([$arrear_id]);
+                $arrear = $aStmt->fetch(PDO::FETCH_ASSOC);
+                if ($arrear) {
+                    $invoice_id = (int)(ensure_invoice_for_arrear($pdo, $arrear, $user_id) ?: 0);
+                }
+            }
+
+            if ($invoice_id <= 0) {
+                continue;
+            }
+
+            apply_payment_to_invoice_core($pdo, $invoice_id, $payment_id, $amount, $user_id);
+        } catch (\Throwable $e) {
+            error_log('[allocate_dues_payment_to_invoices] arrear ' . $arrear_id . ': ' . $e->getMessage());
+        }
+    }
+}
+
 function handle_apply_payment_to_invoice(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
     $invoice_id     = (int)($data['invoice_id'] ?? 0);
     $payment_id     = (int)($data['payment_id'] ?? 0);
-    $amount_applied = round((float)($data['amount_applied'] ?? 0), 2);
+    $amount_applied = bcadd(str_replace(',', '', (string)($data['amount_applied'] ?? '0')), '0', 2);
 
-    if ($amount_applied <= 0) {
+    if (bccomp($amount_applied, '0.01', 2) < 0) {
         http_response_code(400);
         return ['status' => 'error', 'message' => 'Payment amount must be positive.'];
     }
 
+    // Pre-check for HTTP-friendly messages (core also re-validates under lock)
     $inv = $pdo->prepare("SELECT total_amount, amount_paid, status FROM invoices WHERE id = ?");
     $inv->execute([$invoice_id]);
     $invoice = $inv->fetch(PDO::FETCH_ASSOC);
@@ -471,7 +956,6 @@ function handle_apply_payment_to_invoice(PDO $pdo, array $data, int $user_id, st
         http_response_code(404);
         return ['status' => 'error', 'message' => 'Payment not found.'];
     }
-    $paymentAmount = (float)$paymentAmount;
 
     $dup_check = $pdo->prepare("SELECT id FROM invoice_payments WHERE invoice_id = ? AND payment_id = ?");
     $dup_check->execute([$invoice_id, $payment_id]);
@@ -480,59 +964,46 @@ function handle_apply_payment_to_invoice(PDO $pdo, array $data, int $user_id, st
         return ['status' => 'error', 'message' => 'This payment is already linked to this invoice.'];
     }
 
-    // H6: never apply more than the invoice's remaining balance OR the payment's
-    // still-unallocated amount. Prevents over-application (amount_paid > total) and
-    // double-crediting one payment across multiple invoices.
     $invoiceRemaining = round((float)$invoice['total_amount'] - (float)$invoice['amount_paid'], 2);
     $allocStmt = $pdo->prepare("SELECT COALESCE(SUM(amount_applied), 0) FROM invoice_payments WHERE payment_id = ?");
     $allocStmt->execute([$payment_id]);
-    $paymentRemaining = round($paymentAmount - (float)$allocStmt->fetchColumn(), 2);
+    $paymentRemaining = round((float)$paymentAmount - (float)$allocStmt->fetchColumn(), 2);
     $maxApplicable = min($invoiceRemaining, $paymentRemaining);
     if ($maxApplicable <= 0) {
         http_response_code(400);
         return ['status' => 'error', 'message' => 'Nothing to apply — the invoice is already settled or this payment is fully allocated.'];
     }
-    if ($amount_applied > $maxApplicable + 0.001) {
+    if ((float)$amount_applied > $maxApplicable + 0.001) {
         http_response_code(400);
         return ['status' => 'error', 'message' => 'Amount exceeds the applicable maximum of PHP '
             . number_format($maxApplicable, 2) . ' (invoice balance PHP ' . number_format($invoiceRemaining, 2)
             . ', unallocated payment PHP ' . number_format($paymentRemaining, 2) . ').'];
     }
 
-    $pdo->beginTransaction();
-    try {
-        $stmt = $pdo->prepare(
-            "INSERT INTO invoice_payments (invoice_id, payment_id, amount_applied, applied_by)
-             VALUES (?, ?, ?, ?)"
-        );
-        $stmt->execute([$invoice_id, $payment_id, $amount_applied, $user_id]);
-
-        $total_paid_stmt = $pdo->prepare(
-            "SELECT COALESCE(SUM(amount_applied), 0) FROM invoice_payments WHERE invoice_id = ?"
-        );
-        $total_paid_stmt->execute([$invoice_id]);
-        $new_amount_paid = (float)$total_paid_stmt->fetchColumn();
-        $new_balance = round((float)$invoice['total_amount'] - $new_amount_paid, 2);
-        $new_status = ($new_balance <= 0.01) ? 'paid' : 'partial';
-
-        $paid_at_sql = ($new_status === 'paid') ? 'NOW()' : 'paid_at';
-        $upd = $pdo->prepare(
-            "UPDATE invoices SET amount_paid = ?, balance_due = ?, status = ?, paid_at = {$paid_at_sql}
-             WHERE id = ?"
-        );
-        $upd->execute([$new_amount_paid, max(0, $new_balance), $new_status, $invoice_id]);
-
-        $pdo->commit();
-        return [
-            'status'      => 'success',
-            'new_status'  => $new_status,
-            'amount_paid' => $new_amount_paid,
-            'balance_due' => max(0, $new_balance),
-        ];
-    } catch (\Exception $e) {
-        $pdo->rollBack();
-        throw $e;
+    $result = apply_payment_to_invoice_core($pdo, $invoice_id, $payment_id, $amount_applied, $user_id);
+    if ($result === null) {
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Failed to apply payment to invoice.'];
     }
+    if (($result['status'] ?? '') !== 'success') {
+        if (!empty($result['skipped']) && str_contains((string)($result['message'] ?? ''), 'Already')) {
+            http_response_code(409);
+        } else {
+            http_response_code(400);
+        }
+        return ['status' => 'error', 'message' => $result['message'] ?? 'Apply failed.'];
+    }
+    if (!empty($result['skipped'])) {
+        http_response_code(409);
+        return ['status' => 'error', 'message' => 'This payment is already linked to this invoice.'];
+    }
+
+    return [
+        'status'      => 'success',
+        'new_status'  => $result['new_status'] ?? null,
+        'amount_paid' => $result['amount_paid'] ?? null,
+        'balance_due' => $result['balance_due'] ?? null,
+    ];
 }
 
 // ── Remove Payment from Invoice ──────────────────────────────────────────────

@@ -39,11 +39,18 @@ function get_membership_fee_details(PDO $pdo, array $property): array {
     $stmt->execute([$property['id']]);
     $mf = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    $mem_product = get_active_membership_product($pdo);
-    $fee_per_sqm = $mem_product['unit_amount'];
+    $mem_product  = get_active_membership_product($pdo);
+    $unit_amount  = $mem_product['unit_amount'];
+    $mem_pricing  = $mem_product['pricing_type'] ?? 'per_sqm';
 
-    $lot_area     = (string)($property['lot_area'] ?? '0');
-    $required_fee = bcmul($lot_area, $fee_per_sqm, 2);
+    $lot_area = (string)($property['lot_area'] ?? '0');
+    // Bug fix: honor the membership product's pricing_type. A 'fixed' membership
+    // fee is a flat peso amount and must NOT be multiplied by lot area. The old
+    // code always multiplied (lot_area × unit_amount), so a flat fee (e.g. one
+    // seeded by the flat-rate setup wizard) over-charged every lot by its area.
+    $required_fee = ($mem_pricing === 'fixed')
+        ? bcadd($unit_amount, '0', 2)
+        : bcmul($lot_area, $unit_amount, 2);
     $paid_fee     = (string)($mf['total_paid'] ?? '0.00');
     $balance      = bcsub($required_fee, $paid_fee, 2);
     if (bccomp($balance, '0', 2) < 0) {
@@ -53,9 +60,11 @@ function get_membership_fee_details(PDO $pdo, array $property): array {
     if (bccomp($paid_fee, '0', 2) > 0 && bccomp($balance, '0.01', 2) >= 0) {
         $desc = 'Membership Fee Balance — ₱' . number_format((float)$paid_fee, 2)
               . ' already paid, ₱' . number_format((float)$balance, 2) . ' remaining';
+    } elseif ($mem_pricing === 'fixed') {
+        $desc = 'Membership Fee (flat ₱' . number_format((float)$unit_amount, 2) . ')';
     } else {
         $desc = 'Membership Fee (' . number_format((float)$lot_area, 2)
-              . ' sqm × ₱' . number_format((float)$fee_per_sqm, 2) . ')';
+              . ' sqm × ₱' . number_format((float)$unit_amount, 2) . ')';
     }
 
     return [
@@ -87,24 +96,8 @@ function get_full_property_details(PDO $pdo, int $prop_id): ?array {
         return null;
     }
 
-    $payments = get_property_payments($pdo, $prop_id);
-    $arrears  = get_property_arrears($pdo, $prop_id);
-
-    // L3 fix: fetch active (non-reversed) discount credits for this property
-    $discounts = [];
-    try {
-        $dStmt = $pdo->prepare(
-            "SELECT discount_amount, status
-             FROM discount_applications
-             WHERE property_id = ? AND status != 'reversed'"
-        );
-        $dStmt->execute([$prop_id]);
-        $discounts = $dStmt->fetchAll(\PDO::FETCH_ASSOC);
-    } catch (\Throwable $e) {
-        error_log('[build_arrears_ledger] discount fetch failed: ' . $e->getMessage());
-    }
-
-    $ledger_result = build_arrears_ledger($arrears, $payments, $discounts);
+    $payments      = get_property_payments($pdo, $prop_id);
+    $ledger_result = get_property_billing_balance($pdo, $prop_id);
 
     return [
         'property'       => $property,
@@ -116,6 +109,65 @@ function get_full_property_details(PDO $pdo, int $prop_id): ?array {
         'owner_first_name' => $property['owner_first_name'] ?? '',
         'owner_last_name'  => $property['owner_last_name'] ?? '',
     ];
+}
+
+/**
+ * Canonical property billing balance: arrears + payments + applied discounts
+ * via FIFO ledger (build_arrears_ledger).
+ *
+ * Prefer this over ad-hoc SUM(arrears) − SUM(payments) so discounts and
+ * partial coverage stay consistent across officer UI, portal, and standing checks.
+ *
+ * @return array{
+ *   ledger: list<array>,
+ *   total_due: string,
+ *   advance_credit: string,
+ *   unpaid_months: int
+ * }
+ */
+function get_property_billing_balance(PDO $pdo, int $property_id): array {
+    if ($property_id <= 0) {
+        return [
+            'ledger'         => [],
+            'total_due'      => '0.00',
+            'advance_credit' => '0.00',
+            'unpaid_months'  => 0,
+        ];
+    }
+
+    $arrears  = get_property_arrears($pdo, $property_id);
+    $payments = get_property_payments($pdo, $property_id);
+
+    // Only status='applied' is a real, approved credit. pending_approval and
+    // rejected must not reduce the balance.
+    $discounts = [];
+    try {
+        $dStmt = $pdo->prepare(
+            "SELECT discount_amount, status
+             FROM discount_applications
+             WHERE property_id = ? AND status = 'applied'"
+        );
+        $dStmt->execute([$property_id]);
+        $discounts = $dStmt->fetchAll(\PDO::FETCH_ASSOC);
+    } catch (\Throwable $e) {
+        error_log('[get_property_billing_balance] discount fetch failed: ' . $e->getMessage());
+    }
+
+    $ledger_result = build_arrears_ledger($arrears, $payments, $discounts);
+
+    // Count dues months with remaining balance (penalties are not "months").
+    $unpaid_months = 0;
+    foreach ($ledger_result['ledger'] as $row) {
+        if (($row['type'] ?? 'dues') !== 'dues') {
+            continue;
+        }
+        if (bccomp((string)$row['remaining_balance'], '0', 2) > 0) {
+            $unpaid_months++;
+        }
+    }
+    $ledger_result['unpaid_months'] = $unpaid_months;
+
+    return $ledger_result;
 }
 
 /**
@@ -175,10 +227,11 @@ function build_arrears_ledger(array $arrears, array $payments, array $discounts 
         $credit = bcadd($credit, (string)$p['amount'], 2);
     }
 
-    // L3 fix: also pool active (non-reversed) discount credits into the balance
+    // Bug fix: only pool APPROVED ('applied') discount credits. pending_approval
+    // and rejected applications must not reduce the balance (see fetch above).
     foreach ($discounts as $d) {
         $dStatus = strtolower(trim((string)($d['status'] ?? '')));
-        if ($dStatus !== 'reversed') {
+        if ($dStatus === 'applied') {
             $credit = bcadd($credit, (string)($d['discount_amount'] ?? '0'), 2);
         }
     }
@@ -266,11 +319,16 @@ function sync_arrear_statuses(PDO $pdo, int $property_id): array {
         return ['updated' => 0, 'changes' => []];
     }
 
-    $arrears  = get_property_arrears($pdo, $property_id);
-    $payments = get_property_payments($pdo, $property_id);
-    $expected = compute_expected_arrear_statuses($arrears, $payments);
+    $arrears = get_property_arrears($pdo, $property_id);
+    $balance = get_property_billing_balance($pdo, $property_id);
+    $expected = [];
+    foreach ($balance['ledger'] as $row) {
+        if (!empty($row['id'])) {
+            $expected[$row['id']] = $row['status'];
+        }
+    }
 
-    $changes    = [];
+    $changes     = [];
     $update_stmt = $pdo->prepare("UPDATE arrears SET status = ? WHERE id = ?");
 
     foreach ($arrears as $a) {

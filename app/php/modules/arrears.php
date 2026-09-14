@@ -46,10 +46,19 @@ function handle_save_arrear(PDO $pdo, array $data, int $user_id, string $role, b
         return ['status' => 'error', 'message' => 'All fields are required and amount must be a positive number.'];
     }
 
+    // Range-check month/year so out-of-range rows can't become phantom charges
+    // that the SOA ledger excludes (month 1-12 / year >= 1900) yet balances still sum.
+    $monthInt = (int)$data['month'];
+    $yearInt  = (int)$data['year'];
+    if ($monthInt < 1 || $monthInt > 12 || $yearInt < 1900) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Month must be 1-12 and year must be valid.'];
+    }
+
     $params = [
         ':property_id' => (int)$propertyId,
-        ':month'       => (int)$data['month'],
-        ':year'        => (int)$data['year'],
+        ':month'       => $monthInt,
+        ':year'        => $yearInt,
         ':amount'      => $amount,
     ];
 
@@ -64,8 +73,35 @@ function handle_save_arrear(PDO $pdo, array $data, int $user_id, string $role, b
     }
 
     $pdo->prepare($sql)->execute($params);
+
+    // Wave 5 Phase 1: dual-write invoice for new arrears only (not updates)
+    if (!$id) {
+        $newArrearId = (int)$pdo->lastInsertId();
+        if ($newArrearId > 0) {
+            if (!function_exists('ensure_invoice_for_arrear')) {
+                require_once __DIR__ . '/invoices.php';
+            }
+            ensure_invoice_for_arrear($pdo, [
+                'id'          => $newArrearId,
+                'property_id' => (int)$propertyId,
+                'month'       => $monthInt,
+                'year'        => $yearInt,
+                'amount'      => $amount,
+                'type'        => 'dues',
+                'status'      => 'unpaid',
+            ], $user_id);
+        }
+    }
+
     log_action($pdo, $user_id, 'ARREAR_SAVE', $logMsg);
     gsheets_queue_sync($pdo, $user_id, 'arrears', $id ? (int)$id : null, $id ? 'update' : 'insert');
+
+    // Manually adding/editing an arrear (e.g. backfilling a missed month) can shift
+    // which rows the existing payment history now covers under FIFO — resync so the
+    // cached status column (read by the POS/New Payment modal) doesn't go stale.
+    if (function_exists('sync_arrear_statuses')) {
+        sync_arrear_statuses($pdo, (int)$propertyId);
+    }
 
     return ['status' => 'success', 'message' => 'Arrear saved successfully.'];
 }
@@ -83,9 +119,19 @@ function handle_delete_arrear(PDO $pdo, array $data, int $user_id, string $role,
         return ['status' => 'error', 'message' => 'Arrear ID required.'];
     }
 
+    $propRow = $pdo->prepare("SELECT property_id FROM arrears WHERE id = ?");
+    $propRow->execute([$id]);
+    $deletedPropertyId = (int)($propRow->fetchColumn() ?: 0);
+
     $pdo->prepare("DELETE FROM arrears WHERE id = ?")->execute([$id]);
     log_action($pdo, $user_id, 'ARREAR_DELETE', "Deleted arrear ID: {$id}.");
     gsheets_queue_sync($pdo, $user_id, 'arrears', $id, 'delete');
+
+    // Deleting a charge frees up whatever payment credit was tied to it — resync
+    // so remaining arrears reflect the FIFO shift (same reasoning as void_arrear).
+    if ($deletedPropertyId > 0 && function_exists('sync_arrear_statuses')) {
+        sync_arrear_statuses($pdo, $deletedPropertyId);
+    }
 
     return ['status' => 'success', 'message' => 'Arrear has been permanently deleted.'];
 }
@@ -213,6 +259,13 @@ function handle_void_arrear(PDO $pdo, array $data, int $user_id, string $role, b
         $cascade_count = $cascaded->rowCount();
 
         $pdo->commit();
+
+        // Voiding removes this charge from the ledger entirely, which frees up
+        // whatever payment credit was tied to it — that credit must now flow to
+        // the next-oldest arrear under FIFO. Resync so siblings reflect that.
+        if (function_exists('sync_arrear_statuses')) {
+            sync_arrear_statuses($pdo, (int)$arrear['property_id']);
+        }
     } catch (\Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
@@ -297,7 +350,9 @@ function handle_generate_arrears_for_properties(PDO $pdo, array $data, int $user
     $skipped   = 0;
     $targetEnd = date('Y-m-t', mktime(0, 0, 0, $genMonth, 1, $genYear));
 
-    $chkStmt  = $pdo->prepare("SELECT COUNT(*) FROM arrears WHERE property_id = ? AND month = ? AND year = ?");
+    // Only a pre-existing DUES row should suppress dues generation; fine/penalty
+    // rows for the same (month,year) must not skip legitimate dues billing.
+    $chkStmt  = $pdo->prepare("SELECT COUNT(*) FROM arrears WHERE property_id = ? AND month = ? AND year = ? AND type = 'dues'");
     $propStmt = $pdo->prepare("SELECT lot_area, buyers_acceptance_date, consolidated_with_id FROM properties WHERE id = ?");
     $insStmt  = $pdo->prepare("INSERT INTO arrears (property_id, month, year, amount, status) VALUES (?, ?, ?, ?, 'unpaid')");
 
@@ -335,6 +390,21 @@ function handle_generate_arrears_for_properties(PDO $pdo, array $data, int $user
 
         $amount = calculate_dues_amount($pricingType, $unitAmount, (string)($prop['lot_area'] ?? '0'));
         $insStmt->execute([$pid, $genMonth, $genYear, $amount]);
+        $newArrearId = (int)$pdo->lastInsertId();
+        if ($newArrearId > 0) {
+            if (!function_exists('ensure_invoice_for_arrear')) {
+                require_once __DIR__ . '/invoices.php';
+            }
+            ensure_invoice_for_arrear($pdo, [
+                'id'          => $newArrearId,
+                'property_id' => $pid,
+                'month'       => $genMonth,
+                'year'        => $genYear,
+                'amount'      => $amount,
+                'type'        => 'dues',
+                'status'      => 'unpaid',
+            ], $user_id);
+        }
         $generated++;
     }
 
@@ -352,6 +422,15 @@ function handle_generate_arrears_for_properties(PDO $pdo, array $data, int $user
         $r = apply_late_fees_for_property($pdo, (int)$pid);
         $lateFeeCount += $r['added'];
         $lateFeeTotal  = bcadd($lateFeeTotal, $r['fee_total'], 2);
+    }
+
+    // Newly-generated (or newly-penalized) charges can retroactively shift FIFO
+    // application of existing payments — resync so the cached status column
+    // (read by the POS/New Payment modal) stays consistent with the ledger.
+    if (function_exists('sync_arrear_statuses')) {
+        foreach ($propIds as $pid) {
+            sync_arrear_statuses($pdo, (int)$pid);
+        }
     }
 
     $msg = "Generated arrears for {$generated} properties. Skipped {$skipped} (already exist or ineligible).";
@@ -576,6 +655,22 @@ function apply_late_fees_for_property(PDO $pdo, int $property_id, ?string $today
                 $duesYr, $duesMo
             );
             $insStmt->execute([$property_id, $accrualMo, $accrualYr, $feeAmount, $duesId, $note]);
+            $penaltyArrearId = (int)$pdo->lastInsertId();
+            if ($penaltyArrearId > 0) {
+                if (!function_exists('ensure_invoice_for_arrear')) {
+                    require_once __DIR__ . '/invoices.php';
+                }
+                ensure_invoice_for_arrear($pdo, [
+                    'id'          => $penaltyArrearId,
+                    'property_id' => $property_id,
+                    'month'       => $accrualMo,
+                    'year'        => $accrualYr,
+                    'amount'      => $feeAmount,
+                    'type'        => 'penalty',
+                    'status'      => 'unpaid',
+                    'notes'       => $note,
+                ], 0);
+            }
             $added++;
             $feeTotal = bcadd($feeTotal, $feeAmount, 2);
         }
@@ -767,6 +862,13 @@ function backfill_arrears_for_property(PDO $pdo, int $propertyId, int $user_id =
     // Apply any applicable late fees on the newly created arrears
     if ($generated > 0) {
         apply_late_fees_for_property($pdo, $propertyId);
+    }
+
+    // Newly-backfilled months can be earlier than arrears already marked 'paid',
+    // shifting FIFO application of existing payments — resync so the cached
+    // status column (read by the POS/New Payment modal) stays consistent.
+    if ($generated > 0 && function_exists('sync_arrear_statuses')) {
+        sync_arrear_statuses($pdo, $propertyId);
     }
 
     $msg = $generated > 0

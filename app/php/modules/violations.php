@@ -143,6 +143,23 @@ function handle_save_violation(PDO $pdo, array $data, int $user_id, string $role
                     (int)$postData['property_id'], $month, $year, $fineAmount, $note,
                 ]);
             }
+            // Wave 5 Phase 1: dual-write invoice (participates in outer transaction)
+            $fineArrearId = (int)$pdo->lastInsertId();
+            if ($fineArrearId > 0) {
+                if (!function_exists('ensure_invoice_for_arrear')) {
+                    require_once __DIR__ . '/invoices.php';
+                }
+                ensure_invoice_for_arrear($pdo, [
+                    'id'          => $fineArrearId,
+                    'property_id' => (int)$postData['property_id'],
+                    'month'       => $month,
+                    'year'        => $year,
+                    'amount'      => $fineAmount,
+                    'type'        => 'fine',
+                    'status'      => 'unpaid',
+                    'notes'       => $note,
+                ], $user_id);
+            }
             log_property_event($pdo, (int)$postData['property_id'], 'FINE_POSTED',
                 "Fine of ₱{$fineAmount} posted from violation #{$violationId}", $user_id, $fineId);
         }
@@ -155,7 +172,7 @@ function handle_save_violation(PDO $pdo, array $data, int $user_id, string $role
         }
         error_log('save_violation error: ' . $e->getMessage());
         http_response_code(500);
-        return ['status' => 'error', 'message' => 'Failed to save violation: ' . $e->getMessage()];
+        return ['status' => 'error', 'message' => 'Failed to save violation. Please try again.'];
     }
 
     log_action($pdo, $user_id, 'VIOLATION_SAVE', "Saved violation for property ID: {$postData['property_id']}");

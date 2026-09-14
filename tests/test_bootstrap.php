@@ -393,7 +393,9 @@ CREATE TABLE invoice_payments (
     id INT AUTO_INCREMENT PRIMARY KEY,
     invoice_id INT NOT NULL,
     payment_id INT NOT NULL,
-    amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+    amount_applied DECIMAL(12,2) NOT NULL DEFAULT 0,
+    applied_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    applied_by INT DEFAULT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY idx_ip_inv_pay (invoice_id, payment_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -450,14 +452,20 @@ CREATE TABLE fines (
     property_id INT NOT NULL,
     owner_id INT DEFAULT NULL,
     fine_type VARCHAR(100) DEFAULT NULL,
+    description TEXT DEFAULT NULL,
     amount DECIMAL(12,2) NOT NULL DEFAULT 0,
     status VARCHAR(20) DEFAULT 'unpaid',
+    issued_date DATE DEFAULT NULL,
     due_date DATE DEFAULT NULL,
     paid_date DATE DEFAULT NULL,
+    waived_by INT DEFAULT NULL,
+    waived_date DATE DEFAULT NULL,
+    notes TEXT DEFAULT NULL,
     created_by INT DEFAULT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    INDEX idx_fin_prop (property_id)
+    INDEX idx_fin_prop (property_id),
+    INDEX idx_issued_date (issued_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE bookings (
@@ -518,14 +526,17 @@ CREATE TABLE maintenance_requests (
     priority VARCHAR(20) DEFAULT 'medium',
     status VARCHAR(20) DEFAULT 'pending',
     assigned_to INT DEFAULT NULL,
+    assigned_to_user_id INT DEFAULT NULL,
     estimated_cost DECIMAL(12,2) DEFAULT NULL,
     actual_cost DECIMAL(12,2) DEFAULT NULL,
     scheduled_date DATE DEFAULT NULL,
     completed_date DATE DEFAULT NULL,
+    actual_completion_date DATE DEFAULT NULL,
     created_by INT DEFAULT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    INDEX idx_mr_status (status)
+    INDEX idx_mr_status (status),
+    INDEX idx_mr_assignee (assigned_to_user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE announcements (
@@ -1148,6 +1159,24 @@ if (!function_exists('auto_generate_arrears_if_needed')) {
 if (!function_exists('calculate_standing_as_of')) {
     function calculate_standing_as_of(PDO $pdo, string $date): array { return []; }
 }
+if (!function_exists('calculate_standing_for_property')) {
+    function calculate_standing_for_property(PDO $pdo, int $property_id, string $date, ?array $ledger = null): ?array { return null; }
+}
+if (!function_exists('hoa_load_property_standing_ledger')) {
+    function hoa_load_property_standing_ledger(PDO $pdo, int $property_id): ?array { return null; }
+}
+if (!function_exists('hoa_month_range')) {
+    function hoa_month_range(int $year, int $month): array {
+        $month = max(1, min(12, $month));
+        $start = sprintf('%04d-%02d-01', $year, $month);
+        return [$start, date('Y-m-d', strtotime($start . ' +1 month'))];
+    }
+}
+if (!function_exists('hoa_year_range')) {
+    function hoa_year_range(int $year): array {
+        return [sprintf('%04d-01-01', $year), sprintf('%04d-01-01', $year + 1)];
+    }
+}
 if (!function_exists('calculate_standing_trend')) {
     function calculate_standing_trend(PDO $pdo, int $months = 12, ?string $end_date = null): array { return []; }
 }
@@ -1268,6 +1297,32 @@ if (!function_exists('get_email_template')) {
 
 if (!function_exists('send_mail_with_fallback')) {
     function send_mail_with_fallback(string $to, string $subject, string $body, ?string $from = null): bool { return true; }
+}
+
+// Mirrors app/php/modules/email.php's "tenant has their own config" branch
+// only — the platform-fallback branch (@include /etc/hoaph-saas/config.php)
+// is skipped since that file never exists on a local/CI test box anyway, so
+// skipping it doesn't change behavior. Reads the real settings table (not a
+// hardcoded value) so tests that seed smtp_host/user/pass to exercise the
+// "configured" path still see them, while tests that don't seed anything
+// still correctly see "not configured".
+if (!function_exists('get_effective_smtp_settings')) {
+    function get_effective_smtp_settings(PDO $pdo): array {
+        $stmt = $pdo->prepare(
+            "SELECT setting_key, setting_value FROM settings
+             WHERE setting_key IN ('smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_pass')"
+        );
+        $stmt->execute();
+        $own = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
+        return [
+            'smtp_host'               => $own['smtp_host'] ?? '',
+            'smtp_port'                => $own['smtp_port'] ?? '587',
+            'smtp_secure'              => $own['smtp_secure'] ?? 'tls',
+            'smtp_user'                => $own['smtp_user'] ?? '',
+            'smtp_pass'                => $own['smtp_pass'] ?? '',
+            'using_platform_fallback'  => false,
+        ];
+    }
 }
 
 // sync_catalog_to_settings is defined in products_services.php — no stub needed

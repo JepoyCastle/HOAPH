@@ -21,7 +21,7 @@ function handle_get_fines_data(PDO $pdo, array $data, int $user_id, string $role
          JOIN properties p ON f.property_id = p.id
          LEFT JOIN owners o ON p.owner_id = o.id
          WHERE f.status IN ('pending', 'disputed')
-         ORDER BY f.fine_date DESC"
+         ORDER BY f.issued_date DESC" // schema column is issued_date, not fine_date
     );
     $outstanding = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
@@ -32,7 +32,7 @@ function handle_get_fines_data(PDO $pdo, array $data, int $user_id, string $role
          FROM fines f
          JOIN properties p ON f.property_id = p.id
          LEFT JOIN owners o ON p.owner_id = o.id
-         ORDER BY f.fine_date DESC"
+         ORDER BY f.issued_date DESC" // schema column is issued_date, not fine_date
     );
     $allFines = $allStmt->fetchAll(PDO::FETCH_ASSOC);
 
@@ -58,13 +58,15 @@ function handle_create_fine(PDO $pdo, array $data, int $user_id, string $role, b
     $dueDate     = $data['due_date'] ?? null;
     $violationId = !empty($data['violation_id']) ? (int)$data['violation_id'] : null;
 
-    if (!$propertyId || empty($fineType) || !is_numeric($amount)) {
+    // Amount must be a positive number; a negative fine would skew reporting/aggregates.
+    if (!$propertyId || empty($fineType) || !is_numeric($amount) || (float)$amount <= 0) {
         http_response_code(400);
-        return ['status' => 'error', 'message' => 'Property, fine type, and amount are required.'];
+        return ['status' => 'error', 'message' => 'Property, fine type, and a positive amount are required.'];
     }
 
     $stmt = $pdo->prepare(
-        "INSERT INTO fines (property_id, fine_type, description, amount, fine_date, due_date, violation_id, created_by)
+        // schema column is issued_date, not fine_date
+        "INSERT INTO fines (property_id, fine_type, description, amount, issued_date, due_date, violation_id, created_by)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     );
     $stmt->execute([$propertyId, $fineType, $description, $amount, $fineDate, $dueDate, $violationId, $user_id]);
@@ -99,7 +101,11 @@ function handle_update_fine_status(PDO $pdo, array $data, int $user_id, string $
         $params[] = $data['paid_date'] ?? date('Y-m-d');
     }
     if ($status === 'waived') {
-        $update .= ", waived_reason = ?";
+        // Schema has no waived_reason column; record who/when in waived_by/waived_date
+        // and keep the reason in the existing notes column.
+        $update .= ", waived_by = ?, waived_date = ?, notes = ?";
+        $params[] = $user_id;
+        $params[] = date('Y-m-d');
         $params[] = $data['waived_reason'] ?? null;
     }
     $update .= " WHERE id = ?";

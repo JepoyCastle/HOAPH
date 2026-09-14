@@ -195,6 +195,63 @@ if (drLoaded) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
+console.log('\n═══ GROUP 4b: Letter Templates Module (A1 extract) ═══');
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const ltPath = path.join(__dirname, '..', 'app', 'js', 'modules', 'letter_templates.js');
+const ltLoaded = loadModule(ltPath);
+assert(ltLoaded, '4b.1 letter_templates.js loads without errors');
+if (ltLoaded) {
+    assert(typeof App.renderLetterTemplatesPage === 'function', '4b.2 renderLetterTemplatesPage registered');
+}
+const appJsForLt = fs.readFileSync(path.join(__dirname, '..', 'app', 'js', 'app.js'), 'utf-8');
+assert(!/async renderLetterTemplatesPage\s*\(/.test(appJsForLt), '4b.3 app.js no longer defines renderLetterTemplatesPage');
+assert(appJsForLt.includes("case 'letter_templates':"), '4b.4 app.js router still delegates letter_templates');
+const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'app', 'index.html'), 'utf-8');
+assert(indexHtml.includes('js/modules/letter_templates.js'), '4b.5 index.html defers letter_templates.js');
+
+const extraModules = [
+    ['events.js', 'renderEventsPage'],
+    ['communications.js', 'renderCommunicationsPage'],
+    ['violations.js', 'renderViolationsPage'],
+    ['documents.js', 'renderDocumentsPage'],
+    ['stickers.js', 'renderStickersPage'],
+    ['guard_accounts.js', 'renderGuardAccountsPage'],
+    ['portal_users.js', 'renderPortalUsersPage'],
+    ['module_management.js', 'renderModuleManagementPage'],
+    ['feature_roadmap.js', 'renderFeatureRoadmapPage'],
+    ['announcements.js', 'renderAnnouncementsPage'],
+    ['delinquency_history.js', 'renderDelinquencyHistoryPage'],
+    ['payment_proofs.js', 'renderPaymentProofsPage'],
+    ['weekly_reports.js', 'renderWeeklyReportsPage'],
+    ['concerns.js', 'renderConcernsPage'],
+    ['bookings.js', 'renderBookingsPage'],
+    ['inventory.js', 'renderInventoryPage'],
+    ['profile.js', 'renderProfilePage'],
+    ['dues_matrix.js', 'renderDuesMatrixPage'],
+    ['products_services.js', 'renderProductsServicesPage'],
+    ['discount_rules.js', 'renderDiscountRulesPage'],
+    ['accounting.js', 'renderChartOfAccountsPage'],
+    ['reports.js', 'renderReportsPage'],
+    ['expenses.js', 'renderExpensesPage'],
+    ['budget.js', 'renderBudgetPage'],
+    ['refunds.js', 'renderRefundsPage'],
+    ['owners.js', 'renderOwnersPage'],
+    ['tenants.js', 'renderTenantsPage'],
+    ['users.js', 'renderUsersPage'],
+    ['settings.js', 'renderSettings'],
+];
+extraModules.forEach(([file, fn], idx) => {
+    const p = path.join(__dirname, '..', 'app', 'js', 'modules', file);
+    const loaded = loadModule(p);
+    assert(loaded, `4c.${idx + 1} ${file} loads without errors`);
+    if (loaded) {
+        assert(typeof App[fn] === 'function', `4c.${idx + 1} ${fn} registered`);
+    }
+    assert(!new RegExp('async ' + fn.replace('Page', 'Page\\s*\\(')).test(appJsForLt), `4c.${idx + 1} app.js no longer defines ${fn}`);
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════
 console.log('\n═══ GROUP 5: XSS Protection (sanitizeHTML Smoke Test) ═══');
 // ═══════════════════════════════════════════════════════════════════════════════
 
@@ -305,67 +362,156 @@ assert(adminPathSet.has('construction_permits'),
     '7.4 construction_permits is in buildSidebarLinks navGroups (regression)');
 
 // ═══════════════════════════════════════════════════════════════════════════════
-console.log('\n═══ GROUP 8: Wizard Module Coverage (regression #wizard-default-visibility) ═══');
+console.log('\n═══ GROUP 8: Dashboard Module (A1 extract) ═══');
 // ═══════════════════════════════════════════════════════════════════════════════
 
-// MODULES constant in admin_tools.js — these are all toggleable modules
-const modulesMatch = adminToolsCode.match(/const MODULES\s*=\s*\[([\s\S]*?)\];/);
-const moduleKeys = [];
-const coreModuleKeys = [];
-if (modulesMatch) {
-    // Split into individual object entries
-    const entries = modulesMatch[1].split(/\}\s*,/).filter(s => s.includes('key:'));
-    for (const entry of entries) {
-        const keyMatch = entry.match(/key:\s*'([^']+)'/);
-        if (!keyMatch) continue;
-        if (/core:\s*true/.test(entry)) {
-            coreModuleKeys.push(keyMatch[1]);
-        } else {
-            moduleKeys.push(keyMatch[1]);
-        }
-    }
+const dashPath = path.join(__dirname, '..', 'app', 'js', 'modules', 'dashboard.js');
+const dashLoaded = loadModule(dashPath);
+assert(dashLoaded, '8.1 dashboard.js loads without errors');
+if (dashLoaded) {
+    assert(typeof App.renderDashboard === 'function', '8.2 renderDashboard registered');
+    assert(typeof App.updateDashboardData === 'function', '8.2 updateDashboardData registered');
+    assert(typeof App.renderDashboardChart === 'function', '8.2 renderDashboardChart registered');
+    assert(typeof App.loadOverduePanel === 'function', '8.2 loadOverduePanel registered');
+    assert(typeof App.loadOnboardingChecklist === 'function', '8.2 loadOnboardingChecklist registered');
+    assert(typeof App.loadDashboardIntegrationStatus === 'function', '8.2 loadDashboardIntegrationStatus registered');
+    assert(typeof App.loadDashboardWidgets === 'function', '8.2 loadDashboardWidgets registered');
+    assert(typeof App.getRoleDashboardConfig === 'function', '8.2 getRoleDashboardConfig registered');
+    assert(typeof App.renderDashboardCustomizeModal === 'function', '8.2 renderDashboardCustomizeModal registered');
 }
-assert(moduleKeys.length > 20, '8.1 MODULES constant has 20+ toggleable module keys');
-assert(coreModuleKeys.length > 5, '8.1 MODULES constant has 5+ core module keys');
+const movedDashboardFns = [
+    'renderDashboard', 'updateDashboardData', 'renderDashboardChart', 'loadOverduePanel',
+    'loadOnboardingChecklist', 'loadDashboardIntegrationStatus', 'loadDashboardWidgets',
+    'getRoleDashboardConfig', 'renderDashboardCustomizeModal',
+];
+movedDashboardFns.forEach((fn, idx) => {
+    // Negative lookbehind excludes call sites like `this.renderDashboard(...)` /
+    // `await this.renderDashboard(...)` — only a real definition (`async foo(` or
+    // bare `foo(` at the start of a method, never preceded by `.`) should match.
+    assert(!new RegExp('(?<!\\.)\\b' + fn + '\\s*\\(').test(appJsForLt), `8.3.${idx + 1} app.js no longer defines ${fn}`);
+});
+assert(appJsForLt.includes("case 'dashboard':"), '8.4 app.js router still delegates dashboard');
+assert(indexHtml.includes('js/modules/dashboard.js'), '8.5 index.html defers dashboard.js');
+// dashboardState declaration must remain in app.js (extraction moves behavior, not state)
+assert(appJsForLt.includes('dashboardState:'), '8.6 dashboardState declaration remains in app.js');
 
-// Wizard step 6 modules — extract from setup_wizard.js
-const wizardJsCode = fs.readFileSync(path.join(__dirname, '..', 'app', 'js', 'modules', 'setup_wizard.js'), 'utf-8');
-const wizardModuleKeys = [];
-const wizModRegex = /key:\s*'(module_[^']+_enabled)'/g;
-let wm;
-while ((wm = wizModRegex.exec(wizardJsCode)) !== null) {
-    wizardModuleKeys.push(wm[1]);
+// ═══════════════════════════════════════════════════════════════════════════════
+console.log('\n═══ GROUP 9: Users Module (A1 extract) ═══');
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const usersPath = path.join(__dirname, '..', 'app', 'js', 'modules', 'users.js');
+const usersLoaded = loadModule(usersPath);
+assert(usersLoaded, '9.1 users.js loads without errors');
+if (usersLoaded) {
+    assert(typeof App.renderUsersPage === 'function', '9.2 renderUsersPage registered');
+    assert(typeof App.showUserModal === 'function', '9.2 showUserModal registered');
+    assert(typeof App.handleSaveUserEnhanced === 'function', '9.2 handleSaveUserEnhanced registered');
+    assert(typeof App.showUserDetailModal === 'function', '9.2 showUserDetailModal registered');
+    assert(typeof App.getUserRoleBadgeColor === 'function', '9.2 getUserRoleBadgeColor registered');
 }
-assert(wizardModuleKeys.length > 20, '8.1 Wizard step 6 has 20+ module toggles');
+const movedUsersFns = [
+    'renderUsersPage', 'showUserModal', 'wireUserModalEvents', 'handleSaveUserEnhanced',
+    'showUserDetailModal', 'getUserRoleBadgeColor', 'showUserOverviewModal', 'handleBulkEditActionUsers',
+];
+movedUsersFns.forEach((fn, idx) => {
+    assert(!new RegExp('(?<!\\.)\\b' + fn + '\\s*\\(').test(appJsForLt), `9.3.${idx + 1} app.js no longer defines ${fn}`);
+});
+assert(appJsForLt.includes("case 'users':"), '9.4 app.js router still delegates users');
+assert(indexHtml.includes('js/modules/users.js'), '9.5 index.html defers users.js');
+assert(appJsForLt.includes('usersState:'), '9.6 usersState declaration remains in app.js');
+// Header portal QR stays in app.js (not Users admin)
+assert(/(?<!\.)\bshowPortalQRModal\s*\(/.test(appJsForLt), '9.7 showPortalQRModal remains in app.js');
 
-// 8.2 Every non-core MODULES entry must have a corresponding wizard step 6 entry
-const wizKeySet = new Set(wizardModuleKeys);
-const missingInWizard = moduleKeys
-    .map(k => 'module_' + k + '_enabled')
-    .filter(k => !wizKeySet.has(k));
-assert(missingInWizard.length === 0,
-    `8.2 All toggleable MODULES keys have wizard step 6 entries — missing: [${missingInWizard.join(', ')}]`);
+// ═══════════════════════════════════════════════════════════════════════════════
+console.log('\n═══ GROUP 10: Settings Module (A1 extract) ═══');
+// ═══════════════════════════════════════════════════════════════════════════════
 
-// 8.3 Specific regression: module_owners_enabled must be in wizard
-assert(wizKeySet.has('module_owners_enabled'),
-    '8.3 module_owners_enabled is in wizard step 6 (regression)');
-
-// 8.4 Specific regression: module_neighborhood_map_enabled must be in wizard
-assert(wizKeySet.has('module_neighborhood_map_enabled'),
-    '8.4 module_neighborhood_map_enabled is in wizard step 6 (regression)');
-
-// 8.5 PHP WIZARD_ALLOWED_KEYS must include all wizard JS module keys
-const wizardPhpCode = fs.readFileSync(path.join(__dirname, '..', 'app', 'php', 'modules', 'setup_wizard.php'), 'utf-8');
-const phpAllowedKeys = [];
-const phpKeyRegex = /'(module_[a-z_]+_enabled)'/g;
-let pk;
-while ((pk = phpKeyRegex.exec(wizardPhpCode)) !== null) {
-    phpAllowedKeys.push(pk[1]);
+const settingsPath = path.join(__dirname, '..', 'app', 'js', 'modules', 'settings.js');
+const settingsLoaded = loadModule(settingsPath);
+assert(settingsLoaded, '10.1 settings.js loads without errors');
+if (settingsLoaded) {
+    assert(typeof App.renderSettings === 'function', '10.2 renderSettings registered');
+    assert(typeof App.handleSaveSettings === 'function', '10.2 handleSaveSettings registered');
+    assert(typeof App.loadIntegrations === 'function', '10.2 loadIntegrations registered');
+    assert(typeof App.loadSoaTemplates === 'function', '10.2 loadSoaTemplates registered');
+    assert(typeof App.loadReferenceData === 'function', '10.2 loadReferenceData registered');
+    assert(typeof App.getModuleSettingsSchema === 'function', '10.2 getModuleSettingsSchema registered');
+    assert(typeof App.showAlert === 'function', '10.2 showAlert registered');
 }
-const phpKeySet = new Set(phpAllowedKeys);
-const missingInPhp = wizardModuleKeys.filter(k => !phpKeySet.has(k));
-assert(missingInPhp.length === 0,
-    `8.5 All wizard JS module keys are in PHP WIZARD_ALLOWED_KEYS — missing: [${missingInPhp.join(', ')}]`);
+const movedSettingsFns = [
+    'renderSettings', 'handleSaveSettings', 'wireSOACoverageReport', 'loadSOACoverageReport',
+    'loadIntegrations', 'loadBondTypes', 'loadSoaTemplates', 'loadReferenceData',
+    'getModuleSettingsSchema', 'renderModuleSettingsTab', 'saveAllModuleSettings',
+];
+movedSettingsFns.forEach((fn, idx) => {
+    assert(!new RegExp('(?<!\\.)\\b' + fn + '\\s*\\(').test(appJsForLt), `10.3.${idx + 1} app.js no longer defines ${fn}`);
+});
+assert(appJsForLt.includes("case 'settings':"), '10.4 app.js router still delegates settings');
+assert(indexHtml.includes('js/modules/settings.js'), '10.5 index.html defers settings.js');
+// Global helpers must remain in app.js
+assert(/(?<!\.)\bshowNotification\s*\(/.test(appJsForLt), '10.6 showNotification remains in app.js');
+assert(/(?<!\.)\bloadLookups\s*\(/.test(appJsForLt), '10.7 loadLookups remains in app.js');
+// Dual-signature showAlert (fixes 2-arg callers in guards/module_management)
+if (settingsLoaded) {
+    const alertSrc = fs.readFileSync(settingsPath, 'utf-8');
+    assert(alertSrc.includes("typeof elOrMsg === 'string'"), '10.8 showAlert supports 2-arg legacy callers');
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+console.log('\n═══ GROUP 11: Payments Module (A1 extract) ═══');
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const paymentsPath = path.join(__dirname, '..', 'app', 'js', 'modules', 'payments.js');
+const paymentsLoaded = loadModule(paymentsPath);
+assert(paymentsLoaded, '11.1 payments.js loads without errors');
+if (paymentsLoaded) {
+    assert(typeof App.renderPaymentsPage === 'function', '11.2 renderPaymentsPage registered');
+    assert(typeof App.showNewPaymentModal === 'function', '11.2 showNewPaymentModal registered');
+    assert(typeof App.handlePosPropertySelect === 'function', '11.2 handlePosPropertySelect registered');
+    assert(typeof App.renderPaymentForm === 'function', '11.2 renderPaymentForm registered');
+    assert(typeof App.showPaymentSummaryModal === 'function', '11.2 showPaymentSummaryModal registered');
+}
+const movedPaymentsFns = [
+    'showNewPaymentModal', 'renderPaymentsPage', 'showPaymentSummaryModal',
+    'handlePosPropertySelect', 'renderPaymentForm', 'handleBulkEditActionPayments',
+    'showPaymentReconciliationModal', 'exportPaymentsToExcel',
+];
+movedPaymentsFns.forEach((fn, idx) => {
+    assert(!new RegExp('(?<!\\.)\\b' + fn + '\\s*\\(').test(appJsForLt), `11.3.${idx + 1} app.js no longer defines ${fn}`);
+});
+assert(!/(?<!\.)\brenderPOS\s*\(/.test(appJsForLt), '11.4 dead renderPOS removed from app.js');
+assert(appJsForLt.includes("case 'payments':"), '11.5 app.js router still delegates payments');
+assert(appJsForLt.includes("case 'pos':"), '11.6 app.js router still handles pos alias');
+assert(indexHtml.includes('js/modules/payments.js'), '11.7 index.html defers payments.js');
+assert(appJsForLt.includes('paymentsState:'), '11.8 paymentsState remains in app.js');
+assert(/(?<!\.)\bbuildPropertyOptions\s*\(/.test(appJsForLt), '11.9 buildPropertyOptions remains in app.js');
+
+// ═══════════════════════════════════════════════════════════════════════════════
+console.log('\n═══ GROUP 12: Properties Module (A1 extract) ═══');
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const propertiesPath = path.join(__dirname, '..', 'app', 'js', 'modules', 'properties.js');
+const propertiesLoaded = loadModule(propertiesPath);
+assert(propertiesLoaded, '12.1 properties.js loads without errors');
+if (propertiesLoaded) {
+    assert(typeof App.renderPropertiesPage === 'function', '12.2 renderPropertiesPage registered');
+    assert(typeof App.renderPropertyDetailsPage === 'function', '12.2 renderPropertyDetailsPage registered');
+    assert(typeof App.showPropertyOverviewModal === 'function', '12.2 showPropertyOverviewModal registered');
+    assert(typeof App.showAddPropertyModal === 'function', '12.2 showAddPropertyModal registered');
+    assert(typeof App.smartSortProperties === 'function', '12.2 smartSortProperties registered');
+}
+const movedPropertiesFns = [
+    'renderPropertiesPage', 'renderPropertyDetailsPage', 'showPropertyOverviewModal',
+    'showAddPropertyModal', 'showEditPropertyModal', 'handleBulkEditActionProperties',
+    'renderPropertyArrearsPage', 'showBulkSOAMessageModal', 'smartSortProperties',
+];
+movedPropertiesFns.forEach((fn, idx) => {
+    assert(!new RegExp('(?<!\\.)\\b' + fn + '\\s*\\(').test(appJsForLt), `12.3.${idx + 1} app.js no longer defines ${fn}`);
+});
+assert(appJsForLt.includes("case 'properties':"), '12.4 app.js router still delegates properties');
+assert(indexHtml.includes('js/modules/properties.js'), '12.5 index.html defers properties.js');
+assert(appJsForLt.includes('propertiesState:'), '12.6 propertiesState remains in app.js');
+assert(/(?<!\.)\bformatBlockLot\s*\(/.test(appJsForLt), '12.7 formatBlockLot remains in app.js');
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Results

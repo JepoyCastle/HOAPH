@@ -11,21 +11,20 @@ declare(strict_types=1);
 /**
  * Check whether a property is in good standing (not delinquent).
  *
- * Uses the canonical rule: unpaid_months >= threshold AND outstanding > 0.01 = delinquent.
+ * Uses the canonical FIFO ledger (incl. applied discounts): unpaid_months >=
+ * threshold AND remaining due > 0.01 = delinquent.
  *
  * @return bool true if the property is in good standing
  */
 function check_property_good_standing(PDO $pdo, int $property_id): bool
 {
     $threshold = (int)(get_setting($pdo, 'delinquency_unpaid_months_threshold') ?: 4);
-    $stmt = $pdo->prepare(
-        "SELECT COUNT(*) AS unpaid_months, COALESCE(SUM(amount), 0) AS balance
-         FROM arrears WHERE property_id = ? AND status = 'unpaid'"
-    );
-    $stmt->execute([$property_id]);
-    $row = $stmt->fetch(PDO::FETCH_ASSOC);
-    $unpaid = (int)($row['unpaid_months'] ?? 0);
-    $balance = (float)($row['balance'] ?? 0);
+    if (!function_exists('get_property_billing_balance')) {
+        require_once __DIR__ . '/calculations.php';
+    }
+    $bal     = get_property_billing_balance($pdo, $property_id);
+    $unpaid  = (int)($bal['unpaid_months'] ?? 0);
+    $balance = (float)($bal['total_due'] ?? 0);
     return !($unpaid >= $threshold && $balance > 0.01);
 }
 
@@ -61,6 +60,9 @@ function resolve_good_standing_requirement(PDO $pdo, ?int $variant_id, int $prod
  */
 function handle_get_payments(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
+    if (!$granted) {
+        return ['status' => 'error', 'message' => 'You do not have permission to perform this action.'];
+    }
     $sql = "SELECT p.id, p.property_id, p.payment_date, p.or_number, p.receipt_type,
                    p.payment_type, p.amount, p.payment_method, p.reference_number,
                    p.processed_by_user_id, p.created_at, p.updated_at,
@@ -79,13 +81,20 @@ function handle_get_payments(PDO $pdo, array $data, int $user_id, string $role, 
     $where  = [];
     $params = [];
 
-    if (!empty($_GET['month']) && is_numeric($_GET['month'])) {
+    if (!empty($_GET['year']) && is_numeric($_GET['year'])) {
+        $filterYear  = (int)$_GET['year'];
+        $filterMonth = (!empty($_GET['month']) && is_numeric($_GET['month'])) ? (int)$_GET['month'] : 0;
+        if ($filterMonth) {
+            [$rangeStart, $rangeEnd] = hoa_month_range($filterYear, $filterMonth);
+        } else {
+            [$rangeStart, $rangeEnd] = hoa_year_range($filterYear);
+        }
+        $where[] = 'p.payment_date >= :pay_from AND p.payment_date < :pay_to';
+        $params[':pay_from'] = $rangeStart;
+        $params[':pay_to']   = $rangeEnd;
+    } elseif (!empty($_GET['month']) && is_numeric($_GET['month'])) {
         $where[]          = 'MONTH(p.payment_date) = :month';
         $params[':month'] = (int)$_GET['month'];
-    }
-    if (!empty($_GET['year']) && is_numeric($_GET['year'])) {
-        $where[]         = 'YEAR(p.payment_date) = :year';
-        $params[':year'] = (int)$_GET['year'];
     }
     if (!empty($_GET['search'])) {
         $where[] = '(p.or_number LIKE :search_or OR o.first_name LIKE :search_fn OR o.last_name LIKE :search_ln)';
@@ -106,7 +115,7 @@ function handle_get_payments(PDO $pdo, array $data, int $user_id, string $role, 
     if (!empty($where)) {
         $sql .= ' WHERE ' . implode(' AND ', $where);
     }
-    $sql .= ' ORDER BY p.id DESC';
+    $sql .= ' ORDER BY p.id DESC LIMIT 1000';
 
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
@@ -272,6 +281,7 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
 
         // ── Car sticker payment ──────────────────────────────────────
         $stickerAmount = 0.0;
+        $stickerLabel  = null; // must be resolved by a variant or legacy branch below
         if ($carStickerType && $remaining > 0) {
             // Sanitize: only alphanumeric + underscore allowed
             if (!preg_match('/^[a-z0-9_]+$/i', $carStickerType)) {
@@ -313,6 +323,13 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
                 $stickerLabel = 'car_sticker_' . $carStickerType;
             }
 
+            // Guard: reject a valid-but-unconfigured sticker type (no variant, not legacy) —
+            // $stickerLabel stays null and $stickerAmount 0.0, which would otherwise crash
+            // get_receipt_type_for_payment() and insert a zero-amount row consuming the OR number.
+            if ($stickerLabel === null || $stickerAmount <= 0) {
+                throw new \Exception('Car sticker type is not configured. Please set it up in Products & Services.');
+            }
+
             if (bccomp((string)$remaining, (string)$stickerAmount, 2) >= 0) {
                 $stickerReceiptType = get_receipt_type_for_payment($stickerLabel, $pdo);
                 $stmt = $pdo->prepare(
@@ -345,7 +362,9 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
         $memPaymentId = null;
         if ($payMembership && $remaining > 0) {
             $membershipDetails = get_membership_fee_details($pdo, $property);
-            if ($membershipDetails) {
+            // Guard: skip when nothing is owed (balance already fully paid → amount 0.0),
+            // otherwise a bogus zero-amount row is inserted and the OR number is consumed/duplicated.
+            if ($membershipDetails && (float)$membershipDetails['amount'] > 0) {
                 $amountForMembership = min($remaining, (float)$membershipDetails['amount']);
                 $membershipReceiptType = get_receipt_type_for_payment('membership_fee', $pdo);
                 $stmt = $pdo->prepare(
@@ -384,10 +403,52 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
         if ($payDues && $remaining > 0) {
             $amountForDues = $remaining;
 
-            // Fetch unpaid dues arrears FIFO
+            // Remaining due per arrear from FIFO ledger (includes discounts).
+            // Critical: after a prior partial, status may be 'partial' and the
+            // open balance is remaining_balance — not the original charge amount.
+            if (!function_exists('get_property_billing_balance') && !function_exists('build_arrears_ledger')) {
+                require_once __DIR__ . '/calculations.php';
+            }
+            $remainingByArrearId = [];
+            try {
+                if (function_exists('get_property_billing_balance')) {
+                    $bal = get_property_billing_balance($pdo, $propertyId);
+                } elseif (function_exists('build_arrears_ledger') && function_exists('get_property_arrears') && function_exists('get_property_payments')) {
+                    $discounts = [];
+                    try {
+                        $dStmt = $pdo->prepare(
+                            "SELECT discount_amount, status FROM discount_applications
+                             WHERE property_id = ? AND status = 'applied'"
+                        );
+                        $dStmt->execute([$propertyId]);
+                        $discounts = $dStmt->fetchAll(PDO::FETCH_ASSOC);
+                    } catch (\Throwable $e) {
+                        $discounts = [];
+                    }
+                    $bal = build_arrears_ledger(
+                        get_property_arrears($pdo, $propertyId),
+                        get_property_payments($pdo, $propertyId),
+                        $discounts
+                    );
+                } else {
+                    $bal = ['ledger' => []];
+                }
+                foreach ($bal['ledger'] as $row) {
+                    $aid = (int)($row['id'] ?? 0);
+                    $rem = bcadd((string)($row['remaining_balance'] ?? '0'), '0', 2);
+                    if ($aid > 0 && bccomp($rem, '0.01', 2) >= 0) {
+                        $remainingByArrearId[$aid] = $rem;
+                    }
+                }
+            } catch (\Throwable $e) {
+                error_log('[process_payment] billing balance for FIFO failed: ' . $e->getMessage());
+            }
+
+            // Fetch open dues arrears FIFO (unpaid + partial)
             $arrStmt = $pdo->prepare(
-                "SELECT id, amount FROM arrears
-                 WHERE property_id = ? AND type = 'dues' AND status = 'unpaid'
+                "SELECT id, amount, status FROM arrears
+                 WHERE property_id = ? AND type = 'dues'
+                   AND status IN ('unpaid', 'partial')
                  ORDER BY year ASC, month ASC"
             );
             $arrStmt->execute([$propertyId]);
@@ -406,13 +467,15 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
             $penaltyStmt = null;
             if ($hasSourceArrearCol) {
                 $penaltyStmt = $pdo->prepare(
-                    "SELECT id, amount FROM arrears
-                     WHERE source_arrear_id = ? AND type = 'penalty' AND status = 'unpaid'
+                    "SELECT id, amount, status FROM arrears
+                     WHERE source_arrear_id = ? AND type = 'penalty'
+                       AND status IN ('unpaid', 'partial')
                      ORDER BY year ASC, month ASC"
                 );
             }
             $totalPenaltiesPaid = '0.00';
             $amountForDues = number_format((float)$amountForDues, 2, '.', '');
+            $invoiceAllocations = []; // Wave 5 phase 2 — FIFO → invoice_payments
 
             foreach ($unpaidArrears as $arrear) {
                 if (bccomp($amountForDues, '0.01', 2) < 0) {
@@ -429,19 +492,26 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
                     if (bccomp($amountForDues, '0.01', 2) < 0) {
                         break;
                     }
-                    $penaltyAmt = (string)$penalty['amount'];
+                    $penaltyId = (int)$penalty['id'];
+                    $penaltyAmt = $remainingByArrearId[$penaltyId]
+                        ?? bcadd((string)$penalty['amount'], '0', 2);
+                    if (bccomp($penaltyAmt, '0.01', 2) < 0) {
+                        continue;
+                    }
                     $payForPenalty = bccomp($amountForDues, $penaltyAmt, 2) < 0
                         ? $amountForDues : $penaltyAmt;
                     if (bccomp($payForPenalty, $penaltyAmt, 2) >= 0) {
                         $pdo->prepare(
                             "UPDATE arrears SET status = 'paid', sync_status = 0, last_synced_at = NULL WHERE id = ?"
-                        )->execute([$penalty['id']]);
-                    } else {
-                        // Partial payment: reduce penalty balance
-                        $newPenaltyAmt = bcsub($penaltyAmt, $payForPenalty, 2);
-                        $pdo->prepare(
-                            "UPDATE arrears SET amount = ?, sync_status = 0, last_synced_at = NULL WHERE id = ?"
-                        )->execute([$newPenaltyAmt, $penalty['id']]);
+                        )->execute([$penaltyId]);
+                    }
+                    // Partial: leave original charge amount; FIFO ledger +
+                    // sync_arrear_statuses derive remaining due / status.
+                    if (bccomp($payForPenalty, '0.01', 2) >= 0) {
+                        $invoiceAllocations[] = [
+                            'arrear_id' => $penaltyId,
+                            'amount'    => $payForPenalty,
+                        ];
                     }
                     $totalPenaltiesPaid = bcadd($totalPenaltiesPaid, $payForPenalty, 2);
                     $amountForDues = bcsub($amountForDues, $payForPenalty, 2);
@@ -451,19 +521,26 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
                 if (bccomp($amountForDues, '0.01', 2) < 0) {
                     break;
                 }
-                $arrearAmt = (string)$arrear['amount'];
+                $arrearId = (int)$arrear['id'];
+                $arrearAmt = $remainingByArrearId[$arrearId]
+                    ?? bcadd((string)$arrear['amount'], '0', 2);
+                if (bccomp($arrearAmt, '0.01', 2) < 0) {
+                    continue;
+                }
                 $payForArrear = bccomp($amountForDues, $arrearAmt, 2) < 0
                     ? $amountForDues : $arrearAmt;
                 if (bccomp($payForArrear, $arrearAmt, 2) >= 0) {
                     $pdo->prepare(
                         "UPDATE arrears SET status = 'paid', sync_status = 0, last_synced_at = NULL WHERE id = ?"
-                    )->execute([$arrear['id']]);
-                } else {
-                    // Partial payment: reduce arrear balance
-                    $newArrearAmt = bcsub($arrearAmt, $payForArrear, 2);
-                    $pdo->prepare(
-                        "UPDATE arrears SET amount = ?, sync_status = 0, last_synced_at = NULL WHERE id = ?"
-                    )->execute([$newArrearAmt, $arrear['id']]);
+                    )->execute([$arrearId]);
+                }
+                // Partial: do not mutate arrears.amount — original charge stays;
+                // remaining due comes from FIFO + sync_arrear_statuses post-commit.
+                if (bccomp($payForArrear, '0.01', 2) >= 0) {
+                    $invoiceAllocations[] = [
+                        'arrear_id' => $arrearId,
+                        'amount'    => $payForArrear,
+                    ];
                 }
                 $amountForDues = bcsub($amountForDues, $payForArrear, 2);
             }
@@ -482,6 +559,20 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
                 ]);
                 $duesPaymentId       = (int)$pdo->lastInsertId();
                 $paymentIdForReceipt = $duesPaymentId;
+
+                // Wave 5 phase 2: dual-write invoice_payments for FIFO-covered charges.
+                // Overpay remainder is intentionally not invoiced (advance credit).
+                if ($duesPaymentId > 0 && $invoiceAllocations !== []) {
+                    try {
+                        if (!function_exists('allocate_dues_payment_to_invoices')) {
+                            require_once __DIR__ . '/invoices.php';
+                        }
+                        allocate_dues_payment_to_invoices($pdo, $duesPaymentId, $invoiceAllocations, $user_id);
+                    } catch (\Throwable $e) {
+                        error_log('[wave5] invoice_payments allocate failed: ' . $e->getMessage());
+                    }
+                }
+
                 try {
                     log_property_event(
                         $pdo, $propertyId, 'PAYMENT_RECEIVED',
@@ -523,7 +614,8 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
             $pdo->rollBack();
         }
         http_response_code(500);
-        return ['status' => 'error', 'message' => $e->getMessage()];
+        error_log('process_payment failed: ' . $e->getMessage());
+        return ['status' => 'error', 'message' => 'Payment processing failed. Please try again.'];
     }
 
     // Event bus dispatch — post-commit, isolated; never throws.
@@ -1255,6 +1347,10 @@ function handle_bulk_update_payments(PDO $pdo, array $data, int $user_id, string
     $allowedFields = ['payment_date', 'payment_type', 'processed_by_user_id'];
     $placeholders  = implode(',', array_fill(0, count($ids), '?'));
 
+    $intIds = array_map('intval', $ids);
+    // Track properties whose dues classification may change so we can recalc arrears (parity with handle_save_payment).
+    $propsToRecalc = [];
+
     $pdo->beginTransaction();
     try {
         foreach ($updates as $update) {
@@ -1262,19 +1358,61 @@ function handle_bulk_update_payments(PDO $pdo, array $data, int $user_id, string
             $value = $update['value'] ?? '';
 
             if (in_array($field, $allowedFields, true) && $value !== '') {
+                // Validate the VALUE, not just the field name.
+                if ($field === 'processed_by_user_id') {
+                    // Must reference an existing user (avoid dangling FK / bogus attribution).
+                    $uStmt = $pdo->prepare("SELECT 1 FROM users WHERE id = ?");
+                    $uStmt->execute([(int)$value]);
+                    if (!$uStmt->fetchColumn()) {
+                        throw new \Exception('Invalid processed_by_user_id: user does not exist.');
+                    }
+                    $value = (int)$value;
+                }
+
+                // Capture properties tied to dues payments (old classification) before the change,
+                // so stale arrears can be recalculated when payment_type changes dues status.
+                if ($field === 'payment_type') {
+                    $affStmt = $pdo->prepare(
+                        "SELECT DISTINCT property_id FROM payments
+                         WHERE id IN ({$placeholders})
+                           AND LOWER(payment_type) IN ('monthly_dues','monthly dues')"
+                    );
+                    $affStmt->execute($intIds);
+                    foreach ($affStmt->fetchAll(PDO::FETCH_COLUMN) as $pid) {
+                        $propsToRecalc[(int)$pid] = true;
+                    }
+                }
+
                 $sql    = "UPDATE payments SET `{$field}` = ?, sync_status = 0, last_synced_at = NULL WHERE id IN ({$placeholders})";
-                $params = array_merge([$value], array_map('intval', $ids));
+                $params = array_merge([$value], $intIds);
                 $pdo->prepare($sql)->execute($params);
 
                 // Auto-update receipt_type when payment_type changes
                 if ($field === 'payment_type') {
                     $newRT    = get_receipt_type_for_payment($value, $pdo);
-                    $rtParams = array_merge([$newRT], array_map('intval', $ids));
+                    $rtParams = array_merge([$newRT], $intIds);
                     $pdo->prepare("UPDATE payments SET receipt_type = ? WHERE id IN ({$placeholders})")
                         ->execute($rtParams);
+
+                    // Capture properties tied to the NEW dues classification as well.
+                    if (in_array(strtolower((string)$value), ['monthly_dues', 'monthly dues'], true)) {
+                        $newAff = $pdo->prepare(
+                            "SELECT DISTINCT property_id FROM payments WHERE id IN ({$placeholders})"
+                        );
+                        $newAff->execute($intIds);
+                        foreach ($newAff->fetchAll(PDO::FETCH_COLUMN) as $pid) {
+                            $propsToRecalc[(int)$pid] = true;
+                        }
+                    }
                 }
             }
         }
+
+        // Recalculate arrears for every property whose dues payments were affected.
+        foreach (array_keys($propsToRecalc) as $pid) {
+            recalculate_property_arrears($pdo, $pid);
+        }
+
         $pdo->commit();
 
         log_action($pdo, $user_id, 'BULK_PAYMENT_UPDATE', 'Updated ' . count($ids) . ' payment records.');
@@ -1282,7 +1420,7 @@ function handle_bulk_update_payments(PDO $pdo, array $data, int $user_id, string
     } catch (\Exception $e) {
         $pdo->rollBack();
         http_response_code(500);
-        return ['status' => 'error', 'message' => 'Database error: ' . $e->getMessage()];
+        return ['status' => 'error', 'message' => 'Could not update payments. Please try again.'];
     }
 }
 

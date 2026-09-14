@@ -17,31 +17,25 @@
     <link href="css/tokens.css" rel="stylesheet">
 
     <!-- Application Stylesheet (login screen, layout, legacy components) -->
-    <link href="css/style.css?v=20260425b" rel="stylesheet">
+    <link href="css/style.css?v=__ASSET_VER__" rel="stylesheet">
 
     <!-- App Shell overlay (header, sidebar, notification panel, global search) -->
-    <link href="css/shell.css?v=20260505a" rel="stylesheet">
+    <link href="css/shell.css?v=__ASSET_VER__" rel="stylesheet">
 
     <!-- Module overlays (load after style.css so tokens cascade correctly) -->
-    <link href="css/module_guide.css?v=20260422a" rel="stylesheet">
-    <link href="css/dashboard.css?v=20260422a" rel="stylesheet">
-    <link href="css/property_details.css?v=20260422a" rel="stylesheet">
-    <link href="css/payments.css?v=20260422a" rel="stylesheet">
-    <link href="css/invoices.css?v=20260422a" rel="stylesheet">
-    <link href="css/pos.css?v=20260422a" rel="stylesheet">
-    <link href="css/properties.css?v=20260423a" rel="stylesheet">
-    <link href="css/owners.css?v=20260423b" rel="stylesheet">
-    <link href="css/tenants.css?v=20260423a" rel="stylesheet">
-    <link href="css/concerns.css?v=20260423a" rel="stylesheet">
-    <link href="css/products_services.css?v=20260426a" rel="stylesheet">
-    <link href="css/discount_rules.css?v=20260423a" rel="stylesheet">
-    <link href="css/data_toolbar.css?v=20260423a" rel="stylesheet">
-
-    <!-- External JavaScript Libraries (must load before app.js) -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-    <script src='resources/js/index.global.min.js'></script>
-    <script src="https://cdn.jsdelivr.net/npm/tinymce@5.10.9/tinymce.min.js" referrerpolicy="origin"></script>
+    <link href="css/module_guide.css?v=__ASSET_VER__" rel="stylesheet">
+    <link href="css/dashboard.css?v=__ASSET_VER__" rel="stylesheet">
+    <link href="css/property_details.css?v=__ASSET_VER__" rel="stylesheet">
+    <link href="css/payments.css?v=__ASSET_VER__" rel="stylesheet">
+    <link href="css/invoices.css?v=__ASSET_VER__" rel="stylesheet">
+    <link href="css/pos.css?v=__ASSET_VER__" rel="stylesheet">
+    <link href="css/properties.css?v=__ASSET_VER__" rel="stylesheet">
+    <link href="css/owners.css?v=__ASSET_VER__" rel="stylesheet">
+    <link href="css/tenants.css?v=__ASSET_VER__" rel="stylesheet">
+    <link href="css/concerns.css?v=__ASSET_VER__" rel="stylesheet">
+    <link href="css/products_services.css?v=__ASSET_VER__" rel="stylesheet">
+    <link href="css/discount_rules.css?v=__ASSET_VER__" rel="stylesheet">
+    <link href="css/data_toolbar.css?v=__ASSET_VER__" rel="stylesheet">
 </head>
 <body>
     <!-- Skip Navigation -->
@@ -98,37 +92,70 @@
     <!-- Application JavaScript (must come last) -->
     <!-- ?v= token is rewritten by index.php from filemtime(js/app.js) -->
     <script src="js/app.js?v=__APP_JS_VER__"></script>
-
-    <!-- Global UX layer (G3 notify, G2 standing pill) — must load immediately after app.js -->
-    <script src="js/modules/notify.js?v=20260503a"></script>
-    <script src="js/modules/standing_pill.js?v=20260503a"></script>
-
-    <!-- Invoice Management Module -->
-    <script src="js/invoices.js?v=20260422a"></script>
-
-    <!-- Construction Permits Module -->
-    <script src="https://cdn.jsdelivr.net/npm/signature_pad@4.1.7/dist/signature_pad.umd.min.js"></script>
-    <script src="js/modules/construction_permits.js"></script>
-
-    <!-- Setup Wizard Module -->
-    <script src="js/modules/setup_wizard.js?v=20260425a"></script>
-
-    <!-- Phase 2 Feature Modules -->
-    <script src="js/modules/dhsud_reports.js"></script>
-    <script src="js/modules/gate_passes.js"></script>
-    <script src="js/modules/facility_calendar.js"></script>
-    <script src="js/modules/maintenance_dashboard.js"></script>
-    <script src="js/modules/property_services.js"></script>
-    <script src="js/modules/event_log.js?v=20260501a"></script>
-    <script src="js/modules/audit_trail.js?v=20260503a"></script>
-    <script src="js/modules/global_search.js?v=20260503a"></script>
-    <script src="js/modules/tenant_health.js?v=20260504a"></script>
-    <script src="js/modules/approval_inbox.js?v=20260504a"></script>
-    <script src="js/modules/bulk_dues.js?v=20260504a"></script>
-    <script src="js/modules/impersonation.js?v=20260504a"></script>
-    <script src="js/modules/bank_imports.js?v=20260504a"></script>
-    <script src="js/modules/dashboard_designer.js?v=20260504a"></script>
-    <script src="js/modules/workflow_builder.js?v=20260504a"></script>
+    <script src="js/modules/notify.js?v=__ASSET_VER__"></script>
+    <script src="js/modules/standing_pill.js?v=__ASSET_VER__"></script>
+    <script>
+        window.HOAPH_DEFER_LIBS = [
+            { src: 'js/vendor/purify.min.js', global: 'DOMPurify' },
+            { src: 'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js', global: 'Chart' },
+            { src: 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', global: 'XLSX' },
+            { src: 'resources/js/index.global.min.js', global: 'FullCalendar' },
+            { src: 'https://cdn.jsdelivr.net/npm/tinymce@5.10.9/tinymce.min.js', global: 'tinymce', referrerpolicy: 'origin' },
+            { src: 'https://cdn.jsdelivr.net/npm/signature_pad@4.1.7/dist/signature_pad.umd.min.js', global: 'SignaturePad' }
+        ];
+        window.HOAPH_DEFER_MODULES = [
+            { src: 'js/invoices.js?v=__ASSET_VER__' },
+            { src: 'js/modules/construction_permits.js?v=__ASSET_VER__' },
+            { src: 'js/modules/dhsud_reports.js?v=__ASSET_VER__' },
+            { src: 'js/modules/gate_passes.js?v=__ASSET_VER__' },
+            { src: 'js/modules/facility_calendar.js?v=__ASSET_VER__' },
+            { src: 'js/modules/maintenance_dashboard.js?v=__ASSET_VER__' },
+            { src: 'js/modules/property_services.js?v=__ASSET_VER__' },
+            { src: 'js/modules/event_log.js?v=__ASSET_VER__' },
+            { src: 'js/modules/audit_trail.js?v=__ASSET_VER__' },
+            { src: 'js/modules/global_search.js?v=__ASSET_VER__' },
+            { src: 'js/modules/tenant_health.js?v=__ASSET_VER__' },
+            { src: 'js/modules/approval_inbox.js?v=__ASSET_VER__' },
+            { src: 'js/modules/bulk_dues.js?v=__ASSET_VER__' },
+            { src: 'js/modules/impersonation.js?v=__ASSET_VER__' },
+            { src: 'js/modules/letter_templates.js?v=__ASSET_VER__' },
+            { src: 'js/modules/events.js?v=__ASSET_VER__' },
+            { src: 'js/modules/communications.js?v=__ASSET_VER__' },
+            { src: 'js/modules/announcements.js?v=__ASSET_VER__' },
+            { src: 'js/modules/violations.js?v=__ASSET_VER__' },
+            { src: 'js/modules/documents.js?v=__ASSET_VER__' },
+            { src: 'js/modules/stickers.js?v=__ASSET_VER__' },
+            { src: 'js/modules/guard_accounts.js?v=__ASSET_VER__' },
+            { src: 'js/modules/portal_users.js?v=__ASSET_VER__' },
+            { src: 'js/modules/module_management.js?v=__ASSET_VER__' },
+            { src: 'js/modules/feature_roadmap.js?v=__ASSET_VER__' },
+            { src: 'js/modules/delinquency_history.js?v=__ASSET_VER__' },
+            { src: 'js/modules/payment_proofs.js?v=__ASSET_VER__' },
+            { src: 'js/modules/weekly_reports.js?v=__ASSET_VER__' },
+            { src: 'js/modules/concerns.js?v=__ASSET_VER__' },
+            { src: 'js/modules/bookings.js?v=__ASSET_VER__' },
+            { src: 'js/modules/inventory.js?v=__ASSET_VER__' },
+            { src: 'js/modules/profile.js?v=__ASSET_VER__' },
+            { src: 'js/modules/dues_matrix.js?v=__ASSET_VER__' },
+            { src: 'js/modules/products_services.js?v=__ASSET_VER__' },
+            { src: 'js/modules/discount_rules.js?v=__ASSET_VER__' },
+            { src: 'js/modules/accounting.js?v=__ASSET_VER__' },
+            { src: 'js/modules/reports.js?v=__ASSET_VER__' },
+            { src: 'js/modules/expenses.js?v=__ASSET_VER__' },
+            { src: 'js/modules/budget.js?v=__ASSET_VER__' },
+            { src: 'js/modules/refunds.js?v=__ASSET_VER__' },
+            { src: 'js/modules/payments.js?v=__ASSET_VER__' },
+            { src: 'js/modules/properties.js?v=__ASSET_VER__' },
+            { src: 'js/modules/owners.js?v=__ASSET_VER__' },
+            { src: 'js/modules/tenants.js?v=__ASSET_VER__' },
+            { src: 'js/modules/bank_imports.js?v=__ASSET_VER__' },
+            { src: 'js/modules/dashboard_designer.js?v=__ASSET_VER__' },
+            { src: 'js/modules/workflow_builder.js?v=__ASSET_VER__' },
+            { src: 'js/modules/dashboard.js?v=__ASSET_VER__' },
+            { src: 'js/modules/users.js?v=__ASSET_VER__' },
+            { src: 'js/modules/settings.js?v=__ASSET_VER__' }
+        ];
+    </script>
 </body>
 </html>
 

@@ -8,12 +8,11 @@
  *     (the main thread App.api() handles its own IndexedDB queue)
  */
 
-const VERSION       = 'hoaph-sw-v1-20260504a';
+const VERSION       = 'hoaph-sw-v1-20260723a';
 const STATIC_CACHE  = 'hoaph-static-' + VERSION;
 const RUNTIME_CACHE = 'hoaph-runtime-' + VERSION;
 const STATIC_ASSETS = [
     '/',
-    '/index.html',
     '/manifest.json',
 ];
 

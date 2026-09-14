@@ -53,8 +53,9 @@ App.renderInvoicesPage = async function(container) {
 
         <header class="inv-page-header">
             <h1><i class="bi bi-receipt me-2"></i>Invoice Management</h1>
-            <div class="d-flex gap-2 align-items-center">
+            <div class="d-flex gap-2 align-items-center flex-wrap">
                 <a href="resources/billing-payments-guide.html#invoices" target="_blank" class="btn btn-sm btn-outline-info" title="View Guide"><i class="bi bi-question-circle"></i></a>
+                ${canEdit ? '<button class="btn btn-sm btn-outline-secondary" id="btn-backfill-invoices" title="Create invoice docs for open arrears missing invoices"><i class="bi bi-arrow-repeat me-1"></i>Sync from Arrears</button>' : ''}
                 ${canEdit ? '<button class="btn btn-sm" id="btn-create-invoice"><i class="bi bi-plus-lg me-1"></i>Create Invoice</button>' : ''}
             </div>
         </header>
@@ -289,6 +290,27 @@ App._bindInvoiceEvents = function(container, canEdit, canDelete) {
 
     if (canEdit) {
         container.querySelector('#btn-create-invoice')?.addEventListener('click', () => self._showInvoiceModal());
+        container.querySelector('#btn-backfill-invoices')?.addEventListener('click', async () => {
+            const btn = container.querySelector('#btn-backfill-invoices');
+            if (btn) btn.disabled = true;
+            try {
+                const result = await self.api('backfill_invoices_for_open_arrears', {});
+                if (result?.status === 'success') {
+                    const d = result.data || {};
+                    self.showNotification(
+                        result.message || `Created ${d.created || 0}, skipped ${d.skipped || 0}, failed ${d.failed || 0}.`,
+                        (d.failed || 0) > 0 ? 'warning' : 'success'
+                    );
+                    self.renderInvoicesPage(container);
+                } else {
+                    self.showNotification(result?.message || 'Backfill failed.', 'danger');
+                }
+            } catch (err) {
+                self.showNotification(err?.message || 'Backfill failed.', 'danger');
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        });
     }
 
     container.addEventListener('click', (e) => {

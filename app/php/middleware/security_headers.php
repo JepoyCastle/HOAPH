@@ -18,13 +18,11 @@ function apply_security_headers(): void
     header('Referrer-Policy: no-referrer');
     header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
 
-    // Content-Security-Policy (Report-Only) — OBSERVE ONLY, does not block.
-    // Reflects the SPA's current runtime: CDN libs (Chart.js/xlsx on cdnjs;
-    // TinyMCE/signature_pad/qrcode-generator on jsdelivr), heavy inline styles
-    // and inline onclick handlers, data:/blob: images, and same-origin XHR.
-    // Violations log to the browser console; nothing is enforced. When the
-    // console stays clean, promote this to `Content-Security-Policy`.
-    header("Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob: https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; connect-src 'self'; frame-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
+    // Content-Security-Policy (enforcing) — same sources as the SPA soak policy.
+    // Reflects runtime: CDN libs (Chart.js/xlsx on cdnjs; TinyMCE/signature_pad/
+    // qrcode-generator on jsdelivr), inline styles/onclick, data:/blob: images,
+    // same-origin XHR.
+    header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob: https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; connect-src 'self'; frame-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
     header('Cache-Control: no-store, no-cache, must-revalidate, private');
 
     // HSTS — only over HTTPS (sending it over plain HTTP is invalid and ignored).
