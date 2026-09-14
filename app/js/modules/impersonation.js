@@ -7,7 +7,7 @@
  *   1. Inline button: App.startHomeownerImpersonation(accountId, label)
  *      Designed to be wired into the existing Portal Users / Owners pages.
  *      Opens a modal to capture optional reason, calls the backend, opens the
- *      portal in a new tab with ?imp=<token>.
+ *      portal in a new tab via a POST exchange (token never in the query string).
  *
  *   2. Standalone management page: App.renderImpersonationPage(container)
  *      Lists active sessions, lets the officer end them.
@@ -59,13 +59,28 @@ App.startHomeownerImpersonation = async function (accountId, label) {
             return;
         }
         const d = res.data || {};
-        const url = App._impersonationPortalBaseUrl() + '?imp=' + encodeURIComponent(d.token);
+        if (!d.token) {
+            App.notify.error('Server did not return an impersonation token.');
+            return;
+        }
         App.notify.success(
             `Read-only portal session started. Expires in ${d.ttl_minutes} min.`,
             { sticky: false }
         );
-        // Open in a new tab so the officer keeps their main session.
-        window.open(url, '_blank', 'noopener');
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = new URL('/php/claim_impersonation.php', window.location.origin).toString();
+        form.target = '_blank';
+        form.rel = 'noopener';
+        form.style.display = 'none';
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = 'token';
+        input.value = d.token;
+        form.appendChild(input);
+        document.body.appendChild(form);
+        form.submit();
+        form.remove();
     } catch (e) {
         App.notify.error('Error: ' + (e.message || String(e)));
     }
