@@ -11,9 +11,10 @@ declare(strict_types=1);
  * Security model:
  *   • A short-lived random token (32 bytes raw → 64 hex chars) is minted.
  *   • The SHA-256 of the token is stored in `portal_impersonation_sessions`.
- *   • The raw token is returned to the officer ONCE and embedded in the
- *     portal URL; portal_api.php validates it and flags the session as
- *     read-only. Writes to portal_api.php are rejected when this flag is set.
+ *   • The raw token is returned to the officer ONCE. The officer SPA POSTs it
+ *     to claim_impersonation.php, which writes sessionStorage in the new tab
+ *     and redirects to /portal/ — the token never appears in a query string.
+ *     portal_api.php validates it and flags the session as read-only.
  *   • Token TTL is hard-capped at 60 minutes; officer can end early.
  *   • Every start/end is written to audit_log via the chained log_action().
  *
@@ -135,7 +136,7 @@ function handle_start_homeowner_impersonation(PDO $pdo, array $data, int $user_i
             'token'       => $rawToken,
             'expires_at'  => $expires,
             'ttl_minutes' => IMPERSONATION_TTL_MINUTES,
-            'portal_url'  => '/portal/?imp=' . $rawToken,
+            'portal_url'  => '/portal/',
             'target'      => [
                 'account_id' => $accountId,
                 'username'   => (string)$target['username'],

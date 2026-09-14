@@ -504,7 +504,7 @@ function _dhsud_compute_report(
     return match ($report_type) {
         'receipts_disbursements' => _dhsud_compute_receipts_disbursements($pdo, $period_start, $period_end),
         'balance_sheet'          => _dhsud_compute_balance_sheet($pdo, $period_end),
-        'aging_receivables'      => _dhsud_compute_aging_receivables($pdo),
+        'aging_receivables'      => _dhsud_compute_aging_receivables($pdo, $period_end),
         'budget_vs_actuals'      => _dhsud_compute_budget_vs_actuals($pdo, $fiscal_year),
         'annual_audit',
         'quarterly_summary'      => _dhsud_compute_receipts_disbursements($pdo, $period_start, $period_end),
@@ -627,14 +627,14 @@ function _dhsud_compute_balance_sheet(PDO $pdo, string $as_of_date): array
 }
 
 /**
- * Aging receivables bucketed by year/month relative to today.
+ * Aging receivables bucketed by year/month relative to the report's period_end.
  *
  * @return array<string, mixed>
  */
-function _dhsud_compute_aging_receivables(PDO $pdo): array
+function _dhsud_compute_aging_receivables(PDO $pdo, string $as_of_date): array
 {
-    $today = date('Y-m-d');
-
+    // Age each arrear as of the report's period_end (point-in-time snapshot),
+    // not the generation date, so historical filings are reproducible.
     $stmt = $pdo->prepare(
         "SELECT a.property_id, p.block, p.lot,
                 CONCAT(o.last_name, ', ', o.first_name) AS owner_name,
@@ -645,9 +645,10 @@ function _dhsud_compute_aging_receivables(PDO $pdo): array
          JOIN properties p ON a.property_id = p.id
          LEFT JOIN owners o ON p.owner_id = o.id
          WHERE a.status = 'unpaid'
+           AND CONCAT(a.year,'-',LPAD(a.month,2,'0'),'-01') <= ?
          ORDER BY a.property_id, a.year, a.month"
     );
-    $stmt->execute([$today]);
+    $stmt->execute([$as_of_date, $as_of_date]);
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     // Bucket by property
@@ -704,7 +705,7 @@ function _dhsud_compute_aging_receivables(PDO $pdo): array
     }
 
     return [
-        'as_of_date'  => $today,
+        'as_of_date'  => $as_of_date,
         'aging_rows'  => $aging_rows,
         'grand_total' => $grand,
     ];
@@ -717,19 +718,30 @@ function _dhsud_compute_aging_receivables(PDO $pdo): array
  */
 function _dhsud_compute_budget_vs_actuals(PDO $pdo, int $fiscal_year): array
 {
+    // Anchor on the full set of categories (budgeted OR actually spent) so that
+    // expenses in categories with no budget row still count toward total_actual.
+    [$fyStart, $fyEnd] = hoa_year_range((int)$fiscal_year);
     $stmt = $pdo->prepare(
-        "SELECT b.category, b.budgeted_amount,
-                COALESCE(SUM(e.amount), 0) AS actual_amount
-         FROM budget b
-         LEFT JOIN expenses e
-               ON  e.category = b.category
-               AND YEAR(e.expense_date) = b.year
-               AND COALESCE(e.status, '') NOT IN ('void', 'voided')
-         WHERE b.year = ?
-         GROUP BY b.category, b.budgeted_amount
-         ORDER BY b.category"
+        "SELECT cat.category,
+                COALESCE(b.budgeted_amount, 0) AS budgeted_amount,
+                COALESCE((
+                    SELECT SUM(e.amount) FROM expenses e
+                    WHERE e.category = cat.category
+                      AND e.expense_date >= ?
+                      AND e.expense_date < ?
+                      AND COALESCE(e.status, '') NOT IN ('void', 'voided')
+                ), 0) AS actual_amount
+         FROM (
+                SELECT category FROM budget WHERE year = ?
+                UNION
+                SELECT category FROM expenses
+                WHERE expense_date >= ? AND expense_date < ?
+                  AND COALESCE(status, '') NOT IN ('void', 'voided')
+              ) cat
+         LEFT JOIN budget b ON b.category = cat.category AND b.year = ?
+         ORDER BY cat.category"
     );
-    $stmt->execute([$fiscal_year]);
+    $stmt->execute([$fyStart, $fyEnd, $fiscal_year, $fyStart, $fyEnd, $fiscal_year]);
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     $total_budget  = '0.00';
@@ -751,10 +763,10 @@ function _dhsud_compute_budget_vs_actuals(PDO $pdo, int $fiscal_year): array
     // Income side (collections for the fiscal year)
     $stmt2 = $pdo->prepare(
         "SELECT payment_type, SUM(amount) AS total
-         FROM payments WHERE YEAR(payment_date) = ?
+         FROM payments WHERE payment_date >= ? AND payment_date < ?
          GROUP BY payment_type"
     );
-    $stmt2->execute([$fiscal_year]);
+    $stmt2->execute([$fyStart, $fyEnd]);
     $income_rows = $stmt2->fetchAll(PDO::FETCH_ASSOC);
 
     $total_income = '0.00';

@@ -74,19 +74,41 @@ function handle_get_data(PDO $pdo, array $data, int $user_id, string $role, bool
                            CONCAT(o.first_name,' ',o.last_name) AS owner_name
                     FROM payments py JOIN properties p ON py.property_id = p.id LEFT JOIN owners o ON p.owner_id = o.id WHERE 1=1";
             $params = [];
-            if ($month) { $sql .= " AND MONTH(py.payment_date) = ?"; $params[] = (int)$month; }
-            if ($year)  { $sql .= " AND YEAR(py.payment_date) = ?";  $params[] = (int)$year; }
+            if ($year) {
+                if ($month) {
+                    [$rangeStart, $rangeEnd] = hoa_month_range((int)$year, (int)$month);
+                } else {
+                    [$rangeStart, $rangeEnd] = hoa_year_range((int)$year);
+                }
+                $sql .= " AND py.payment_date >= ? AND py.payment_date < ?";
+                $params[] = $rangeStart;
+                $params[] = $rangeEnd;
+            } elseif ($month) {
+                $sql .= " AND MONTH(py.payment_date) = ?";
+                $params[] = (int)$month;
+            }
             if ($search) { $sql .= " AND (py.or_number LIKE ? OR CONCAT(o.first_name,' ',o.last_name) LIKE ?)"; $params[] = "%{$search}%"; $params[] = "%{$search}%"; }
-            $sql .= " ORDER BY py.payment_date DESC, py.id DESC";
+            $sql .= " ORDER BY py.payment_date DESC, py.id DESC LIMIT 1000";
             $stmt = $pdo->prepare($sql); $stmt->execute($params);
             return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
 
         case 'expenses':
             $sql = "SELECT * FROM expenses WHERE COALESCE(status,'') != 'void'";
             $params = [];
-            if ($month) { $sql .= " AND MONTH(expense_date) = ?"; $params[] = (int)$month; }
-            if ($year)  { $sql .= " AND YEAR(expense_date) = ?";  $params[] = (int)$year; }
-            $sql .= " ORDER BY expense_date DESC";
+            if ($year) {
+                if ($month) {
+                    [$rangeStart, $rangeEnd] = hoa_month_range((int)$year, (int)$month);
+                } else {
+                    [$rangeStart, $rangeEnd] = hoa_year_range((int)$year);
+                }
+                $sql .= " AND expense_date >= ? AND expense_date < ?";
+                $params[] = $rangeStart;
+                $params[] = $rangeEnd;
+            } elseif ($month) {
+                $sql .= " AND MONTH(expense_date) = ?";
+                $params[] = (int)$month;
+            }
+            $sql .= " ORDER BY expense_date DESC LIMIT 1000";
             $stmt = $pdo->prepare($sql); $stmt->execute($params);
             return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
 
@@ -477,7 +499,7 @@ function handle_get_payment_years(PDO $pdo, array $data, int $user_id, string $r
         $stmt = $pdo->query("SELECT DISTINCT YEAR(payment_date) AS yr FROM payments WHERE payment_date IS NOT NULL ORDER BY yr DESC");
         return ['status' => 'success', 'data' => array_column($stmt->fetchAll(PDO::FETCH_ASSOC), 'yr')];
     } catch (\Throwable $e) {
-        return ['status' => 'error', 'message' => $e->getMessage()];
+        return ['status' => 'error', 'message' => 'Could not load payment years.'];
     }
 }
 

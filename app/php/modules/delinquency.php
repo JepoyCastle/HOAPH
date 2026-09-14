@@ -173,7 +173,12 @@ function handle_get_property_standing_history(PDO $pdo, array $data, int $user_i
         return ['status' => 'error', 'message' => 'Property ID is required.'];
     }
 
-    // Get all arrears billing dates
+    $ledger = hoa_load_property_standing_ledger($pdo, $property_id);
+    if ($ledger === null) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Property not found.'];
+    }
+
     $arr_stmt = $pdo->prepare(
         "SELECT DISTINCT CONCAT(year, '-', LPAD(month, 2, '0'), '-01') AS event_date
          FROM arrears WHERE property_id = ? AND status != 'voided' ORDER BY event_date"
@@ -181,7 +186,6 @@ function handle_get_property_standing_history(PDO $pdo, array $data, int $user_i
     $arr_stmt->execute([$property_id]);
     $arrears_dates = $arr_stmt->fetchAll(PDO::FETCH_COLUMN);
 
-    // Get all payment dates
     $pay_stmt = $pdo->prepare(
         "SELECT DISTINCT payment_date AS event_date FROM payments
          WHERE property_id = ? AND LOWER(payment_type) IN ('monthly_dues','monthly dues')
@@ -190,7 +194,6 @@ function handle_get_property_standing_history(PDO $pdo, array $data, int $user_i
     $pay_stmt->execute([$property_id]);
     $payment_dates = $pay_stmt->fetchAll(PDO::FETCH_COLUMN);
 
-    // Merge and sort all dates
     $all_dates = array_unique(array_merge($arrears_dates, $payment_dates));
     sort($all_dates);
 
@@ -198,62 +201,41 @@ function handle_get_property_standing_history(PDO $pdo, array $data, int $user_i
         return ['status' => 'success', 'data' => [], 'property_id' => $property_id];
     }
 
-    // Walk through each date and calculate standing at that point
     $history = [];
     $last_standing = null;
 
     foreach ($all_dates as $date) {
-        $snapshot = calculate_standing_as_of($pdo, $date);
-        $row = null;
-        foreach ($snapshot as $candidate) {
-            if ((int)($candidate['property_id'] ?? 0) === $property_id) {
-                $row = $candidate;
-                break;
-            }
-        }
+        $row = calculate_standing_for_property($pdo, $property_id, (string)$date, $ledger);
         if ($row === null) {
             continue;
         }
 
         $standing = (string)($row['standing'] ?? 'good_standing');
-        $unpaid_months = (int)($row['unpaid_months'] ?? 0);
-        $total_arrears = (float)($row['total_arrears'] ?? 0);
-
-        // Only record when standing changes
-        if ($standing !== $last_standing) {
-            $history[] = [
-                'snapshot_date'       => $date,
-                'standing'            => $standing,
-                'unpaid_months'       => $unpaid_months,
-                'total_arrears'       => max(0, $total_arrears),
-                'membership_fee_paid' => (int)($row['membership_fee_paid'] ?? 1),
-                'has_payment_terms'   => (int)($row['has_payment_terms'] ?? 0),
-            ];
-            $last_standing = $standing;
+        if ($standing === $last_standing) {
+            continue;
         }
+
+        $history[] = [
+            'snapshot_date'       => $date,
+            'standing'            => $standing,
+            'unpaid_months'       => (int)($row['unpaid_months'] ?? 0),
+            'total_arrears'       => max(0, (float)($row['total_arrears'] ?? 0)),
+            'membership_fee_paid' => (int)($row['membership_fee_paid'] ?? 1),
+            'has_payment_terms'   => (int)($row['has_payment_terms'] ?? 0),
+        ];
+        $last_standing = $standing;
     }
 
-    // Append current standing
     $today = date('Y-m-d');
     if (empty($history) || end($history)['snapshot_date'] !== $today) {
-        $snapshot = calculate_standing_as_of($pdo, $today);
-        $row = null;
-        foreach ($snapshot as $candidate) {
-            if ((int)($candidate['property_id'] ?? 0) === $property_id) {
-                $row = $candidate;
-                break;
-            }
-        }
-
-        $cu = (int)($row['unpaid_months'] ?? 0);
-        $ca = max(0, (float)($row['total_arrears'] ?? 0));
+        $row = calculate_standing_for_property($pdo, $property_id, $today, $ledger);
         $current_standing = (string)($row['standing'] ?? 'good_standing');
         if ($current_standing !== $last_standing) {
             $history[] = [
                 'snapshot_date'       => $today,
                 'standing'            => $current_standing,
-                'unpaid_months'       => $cu,
-                'total_arrears'       => $ca,
+                'unpaid_months'       => (int)($row['unpaid_months'] ?? 0),
+                'total_arrears'       => max(0, (float)($row['total_arrears'] ?? 0)),
                 'membership_fee_paid' => (int)($row['membership_fee_paid'] ?? 1),
                 'has_payment_terms'   => (int)($row['has_payment_terms'] ?? 0),
             ];
@@ -297,6 +279,10 @@ function handle_print_delinquency_snapshot_pdf(PDO $pdo, array $data, int $user_
     $hoa_name = $settings['website_title'] ?? 'HOA Management';
     $logo_path = dirname(__DIR__, 2) . '/uploads/logo.png';
 
+    if (!ensure_tcpdf()) {
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'PDF library is not available on this server.'];
+    }
     $pdf = new TCPDF('L', 'mm', 'A4', true, 'UTF-8', false);
     $pdf->SetCreator('HOA Management System');
     $pdf->SetTitle('Delinquency Snapshot - ' . $date);
@@ -429,7 +415,8 @@ function _generate_delinquent_zip(PDO $pdo, int $user_id): array {
         if (!$details) {
             continue;
         }
-        $pdf_path = generate_delinquent_letter_pdf($details, $settings);
+        // Fix: generator signature is (PDO $pdo, array $data, array $settings) — pass $pdo first
+        $pdf_path = generate_delinquent_letter_pdf($pdo, $details, $settings);
         if ($pdf_path && file_exists($pdf_path)) {
             $filename = "Delinquent-Letter-Blk{$d['block']}-Lot{$d['lot']}.pdf";
             $zip->addFile($pdf_path, $filename);
@@ -470,7 +457,8 @@ function handle_generate_delinquent_letter_pdf(PDO $pdo, array $data, int $user_
     }
 
     $settings = get_all_settings($pdo);
-    $pdf_path = generate_delinquent_letter_pdf($details, $settings);
+    // Fix: generator signature is (PDO $pdo, array $data, array $settings) — pass $pdo first
+    $pdf_path = generate_delinquent_letter_pdf($pdo, $details, $settings);
 
     if (!$pdf_path || !file_exists($pdf_path)) {
         http_response_code(500);
@@ -514,14 +502,8 @@ function handle_send_delinquent_letter_email(PDO $pdo, array $data, int $user_id
         http_response_code(404);
         return ['status' => 'error', 'message' => 'Property not found.'];
     }
-    $standingRows = calculate_standing_as_of($pdo, date('Y-m-d'));
-    $isDelinquent = false;
-    foreach ($standingRows as $standingRow) {
-        if ((int)($standingRow['property_id'] ?? 0) === $property_id) {
-            $isDelinquent = (($standingRow['standing'] ?? '') === 'delinquent');
-            break;
-        }
-    }
+    $row = calculate_standing_for_property($pdo, $property_id, date('Y-m-d'));
+    $isDelinquent = (($row['standing'] ?? '') === 'delinquent');
 
     if (!$isDelinquent) {
         http_response_code(400);

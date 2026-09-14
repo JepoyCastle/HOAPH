@@ -148,6 +148,77 @@ function send_mail_with_fallback(PHPMailer $mail, array $settings): bool {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// PLATFORM SMTP FALLBACK
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Resolve the SMTP settings a tenant should actually send mail through.
+ *
+ * If the tenant has configured their own smtp_host/smtp_user/smtp_pass, those
+ * are returned unchanged. Otherwise, falls back to the platform's own shared
+ * SMTP account (the same one hoaph.site uses for its own transactional mail,
+ * read from `/etc/hoaph-saas/config.php` — already proven reachable from
+ * tenant-app request context by app/php/tenant_resolver.php's subscription
+ * check) so tenant-side email (password resets, reminders, SOA delivery)
+ * keeps working instead of silently failing when a tenant skips SMTP setup.
+ *
+ * Deliberately self-contained (queries `settings` directly rather than calling
+ * get_all_settings()/get_setting()) so it can be safely required from entry
+ * points that don't load database.php — e.g. portal_api.php and guard_api.php
+ * each define their own local get_setting() with a different signature, and
+ * requiring database.php there would fatal on redeclaration.
+ *
+ * The returned array is meant to be merged over the caller's settings array:
+ *   $settings = array_merge($settings, get_effective_smtp_settings($pdo));
+ *
+ * @return array{smtp_host:string, smtp_port:string, smtp_secure:string,
+ *               smtp_user:string, smtp_pass:string, using_platform_fallback:bool}
+ */
+function get_effective_smtp_settings(PDO $pdo): array {
+    $stmt = $pdo->prepare(
+        "SELECT setting_key, setting_value FROM settings
+         WHERE setting_key IN ('smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_pass')"
+    );
+    $stmt->execute();
+    $own = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
+
+    $has_own = !empty($own['smtp_host']) && !empty($own['smtp_user']) && !empty($own['smtp_pass']);
+    if ($has_own) {
+        return [
+            'smtp_host'               => $own['smtp_host'],
+            'smtp_port'                => $own['smtp_port'] ?? '587',
+            'smtp_secure'              => $own['smtp_secure'] ?? 'tls',
+            'smtp_user'                => $own['smtp_user'],
+            'smtp_pass'                => $own['smtp_pass'],
+            'using_platform_fallback'  => false,
+        ];
+    }
+
+    $cfg = is_file('/etc/hoaph-saas/config.php') ? include '/etc/hoaph-saas/config.php' : null;
+    if (!is_array($cfg) || empty($cfg['smtp_host']) || empty($cfg['smtp_user']) || empty($cfg['smtp_pass'])) {
+        // Nothing to fall back to either — return the (still-empty) tenant
+        // settings so existing empty() guards at call sites behave as before.
+        return [
+            'smtp_host'               => $own['smtp_host'] ?? '',
+            'smtp_port'                => $own['smtp_port'] ?? '587',
+            'smtp_secure'              => $own['smtp_secure'] ?? 'tls',
+            'smtp_user'                => $own['smtp_user'] ?? '',
+            'smtp_pass'                => $own['smtp_pass'] ?? '',
+            'using_platform_fallback'  => false,
+        ];
+    }
+
+    return [
+        'smtp_host'               => $cfg['smtp_host'],
+        'smtp_port'                => (string)($cfg['smtp_port'] ?? '587'),
+        'smtp_secure'              => $cfg['smtp_secure'] ?? 'tls',
+        'smtp_user'                => $cfg['smtp_user'],
+        'smtp_pass'                => $cfg['smtp_pass'],
+        'using_platform_fallback'  => true,
+    ];
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // NOTIFICATION HELPERS
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -157,11 +228,12 @@ function send_mail_with_fallback(PHPMailer $mail, array $settings): bool {
  * @param array $context  Must contain 'property_id' or 'owner_id'
  */
 function send_notification_email(PDO $pdo, string $subject, string $message, array $context = []): bool {
-    if (!class_exists('PHPMailer\PHPMailer\PHPMailer')) {
+    if (!ensure_phpmailer()) {
         return false;
     }
 
     $settings = get_all_settings($pdo);
+    $settings = array_merge($settings, get_effective_smtp_settings($pdo));
     if (empty($settings['smtp_host']) || empty($settings['smtp_user']) || empty($settings['smtp_pass'])) {
         return false;
     }
@@ -195,6 +267,10 @@ function send_notification_email(PDO $pdo, string $subject, string $message, arr
         return false;
     }
 
+    if (!ensure_phpmailer()) {
+        return false;
+    }
+
     try {
         $mail = new PHPMailer(true);
         $mail->setFrom($settings['smtp_user'], $settings['company_name'] ?? 'HOA Admin');
@@ -218,7 +294,7 @@ function send_notification_email(PDO $pdo, string $subject, string $message, arr
  */
 function notify_concern_update(PDO $pdo, int $concern_id, string $event, array $extra = []): void {
     try {
-        if (!class_exists('PHPMailer\PHPMailer\PHPMailer')) {
+        if (!ensure_phpmailer()) {
             return;
         }
 
@@ -247,6 +323,7 @@ function notify_concern_update(PDO $pdo, int $concern_id, string $event, array $
         }
 
         $settings = get_all_settings($pdo);
+        $settings = array_merge($settings, get_effective_smtp_settings($pdo));
         if (empty($settings['smtp_host']) || empty($settings['smtp_user']) || empty($settings['smtp_pass'])) {
             return;
         }
@@ -259,7 +336,7 @@ function notify_concern_update(PDO $pdo, int $concern_id, string $event, array $
         $hoa_name     = htmlspecialchars($settings['company_name'] ?? 'HOA', ENT_QUOTES);
         $ticket_num   = htmlspecialchars($row['ticket_number'] ?? '', ENT_QUOTES);
         $ticket_title = htmlspecialchars($row['title'] ?? '', ENT_QUOTES);
-        $portal_url   = rtrim($settings['portal_url'] ?? 'https://nllbhoainc.site/portal/', '/') . '/';
+        $portal_url   = tenant_portal_url($pdo);
 
         if ($event === 'status_changed') {
             $status_label = ucwords(str_replace('_', ' ', $extra['status'] ?? ''));

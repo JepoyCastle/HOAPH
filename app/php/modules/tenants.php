@@ -14,6 +14,13 @@ declare(strict_types=1);
  */
 function handle_get_tenants(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
+    // Defense-in-depth: this read exposes tenant PII and monthly_rent, so refuse
+    // unless the central gate granted the 'tenants' view permission (or superadmin).
+    if (!$granted && $role !== 'superadmin') {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'You do not have permission to perform this action.'];
+    }
+
     $stmt = $pdo->query(
         "SELECT t.*, p.block, p.lot,
                 CONCAT(o.last_name, ', ', o.first_name) AS owner_name

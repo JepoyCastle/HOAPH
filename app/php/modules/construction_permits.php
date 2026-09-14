@@ -371,7 +371,9 @@ function handle_save_construction_permit(PDO $pdo, array $data, int $user_id, st
 {
     $id                  = !empty($data['id']) ? (int)$data['id'] : 0;
     $property_id         = (int)($data['property_id'] ?? 0);
-    $bond_type_code      = trim($data['bond_type_code'] ?? '');
+    // Normalize bond_type_code to lowercase so it matches the canonical rank keys
+    // ('interior'/'exterior') used by cp_find_matching_bond_payment (fixes mixed-case bypass).
+    $bond_type_code      = strtolower(trim($data['bond_type_code'] ?? ''));
     $project_description = trim($data['project_description'] ?? '');
     $contractor_name     = trim($data['contractor_name'] ?? '');
     $contractor_contact  = trim($data['contractor_contact'] ?? '');
@@ -1811,7 +1813,9 @@ function cp_find_matching_bond_payment(PDO $pdo, int $property_id, string $bond_
     // Bond hierarchy: interior < exterior
     $bond_rank = ['interior' => 1, 'exterior' => 2];
     $paid_rank = $bond_rank[$paid_level] ?? 0;
-    $required_rank = $bond_rank[$bond_type_code] ?? 0;
+    // Normalize the required code so a non-lowercase bond_type_code (e.g. legacy rows)
+    // cannot silently degrade to rank 0 and accept a cheaper bond.
+    $required_rank = $bond_rank[strtolower($bond_type_code)] ?? 0;
 
     if ($paid_rank >= $required_rank) {
         return [
@@ -2322,7 +2326,7 @@ function handle_release_permit_bond(PDO $pdo, array $data, int $user_id, string 
         return ['status' => 'error', 'message' => 'Permit ID is required'];
     }
 
-    $stmt = $pdo->prepare("SELECT id, permit_number, status, bond_amount FROM construction_permits WHERE id = ?");
+    $stmt = $pdo->prepare("SELECT id, permit_number, status, bond_amount, property_id FROM construction_permits WHERE id = ?");
     $stmt->execute([$id]);
     $permit = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$permit) {
@@ -2354,6 +2358,24 @@ function handle_release_permit_bond(PDO $pdo, array $data, int $user_id, string 
         $note .= " (Deduction: ₱" . number_format((float)$deduction, 2) . " — {$deduction_reason})";
     }
 
+    // Record the release against the underlying bond payment so it stops counting as an
+    // "active bond" (cp_get_bond_payment_status keys off the absence of a refunds row).
+    // Without this a released bond would still satisfy the payment gate for a later permit.
+    $bond_status = cp_get_bond_payment_status($pdo, (int)$permit['property_id']);
+    if ($bond_status['has_active_bond'] && !empty($bond_status['payment']['id'])) {
+        $pdo->prepare(
+            "INSERT INTO refunds (payment_id, property_id, refund_amount, type, notes, refund_date, processed_by_user_id)
+             VALUES (?, ?, ?, 'refund', ?, ?, ?)"
+        )->execute([
+            (int)$bond_status['payment']['id'],
+            (int)$permit['property_id'],
+            $refund,
+            $note,
+            date('Y-m-d'),
+            $user_id,
+        ]);
+    }
+
     $pdo->prepare(
         "INSERT INTO permit_stage_clearances (permit_id, stage_key, cleared_by, notes)
          VALUES (?, 'bond_released', ?, ?)"
@@ -2378,6 +2400,13 @@ function handle_release_permit_bond(PDO $pdo, array $data, int $user_id, string 
  */
 function handle_scan_worker_permit(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
+    // Defensive gate: this handler performs writes (scan log) and can auto-revoke a
+    // worker + expire their gate pass, so require the edit permission (not view-only).
+    if (!$granted && $role !== 'superadmin') {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'You do not have permission to scan worker permits.'];
+    }
+
     $pass_code      = trim($data['pass_code'] ?? '');
     $violation_flag = !empty($data['violation_flag']);
     if (!$pass_code || !preg_match('/^[0-9a-f]{64}$/', $pass_code)) {

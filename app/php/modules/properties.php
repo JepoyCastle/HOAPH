@@ -54,8 +54,11 @@ function handle_get_properties(PDO $pdo, array $data, int $user_id, string $role
         FROM properties p
         LEFT JOIN owners o ON p.owner_id = o.id
         LEFT JOIN (
+            -- Restrict to dues-type arrears so charges match the dues-only
+            -- payments below; penalty arrears must not inflate the dues balance.
             SELECT property_id, SUM(amount) AS total_charges
-            FROM arrears WHERE status != 'voided' GROUP BY property_id
+            FROM arrears WHERE status != 'voided' AND (type IS NULL OR type = 'dues')
+            GROUP BY property_id
         ) charges ON p.id = charges.property_id
         LEFT JOIN (
             SELECT property_id, SUM(amount) AS total_dues_payments
@@ -233,7 +236,7 @@ function handle_save_property(PDO $pdo, array $data, int $user_id, string $role,
     $pdo->beginTransaction();
     try {
         // Fetch old state for change detection
-        $stmt = $pdo->prepare("SELECT owner_id, status, is_pasalo, acquired_by_developer FROM properties WHERE id = ?");
+        $stmt = $pdo->prepare("SELECT owner_id, status, is_pasalo, assumed_by_name, acquired_by_developer FROM properties WHERE id = ?");
         $stmt->execute([$id]);
         $old = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$old) {
@@ -244,13 +247,20 @@ function handle_save_property(PDO $pdo, array $data, int $user_id, string $role,
 
         $newOwnerId   = !empty($data['owner_id']) ? (int)$data['owner_id'] : null;
         $newStatus    = $data['status'] ?? $old['status'];
-        $newIsPasalo  = ($data['is_pasalo'] === true || $data['is_pasalo'] === 'true') ? 1 : 0;
-        $newAssumed   = !empty($data['assumed_by_name'])
-            ? mb_strtoupper(trim($data['assumed_by_name']), 'UTF-8')
-            : null;
-        $newDevAcq    = ($data['acquired_by_developer'] === true
-            || $data['acquired_by_developer'] === 'true'
-            || $data['acquired_by_developer'] === '1') ? 1 : 0;
+        // Only overwrite pasalo / assumed-buyer / developer-acquired when the
+        // key is actually present in the request; otherwise preserve the stored
+        // value so partial updates don't silently clobber these fields.
+        $newIsPasalo  = array_key_exists('is_pasalo', $data)
+            ? (($data['is_pasalo'] === true || $data['is_pasalo'] === 'true' || $data['is_pasalo'] === '1') ? 1 : 0)
+            : (int)$old['is_pasalo'];
+        $newAssumed   = array_key_exists('assumed_by_name', $data)
+            ? (!empty($data['assumed_by_name']) ? mb_strtoupper(trim($data['assumed_by_name']), 'UTF-8') : null)
+            : ($old['assumed_by_name'] ?? null);
+        $newDevAcq    = array_key_exists('acquired_by_developer', $data)
+            ? (($data['acquired_by_developer'] === true
+                || $data['acquired_by_developer'] === 'true'
+                || $data['acquired_by_developer'] === '1') ? 1 : 0)
+            : (int)($old['acquired_by_developer'] ?? 0);
 
         // Base columns (admin + superadmin)
         $params = [
@@ -371,7 +381,7 @@ function handle_save_property(PDO $pdo, array $data, int $user_id, string $role,
     } catch (\Exception $e) {
         $pdo->rollBack();
         http_response_code(500);
-        return ['status' => 'error', 'message' => 'Database error: ' . $e->getMessage()];
+        return ['status' => 'error', 'message' => 'Could not update property. Please try again.'];
     }
 }
 
@@ -390,6 +400,22 @@ function handle_bulk_update_properties(PDO $pdo, array $data, int $user_id, stri
     if (empty($ids) || $field === '' || !in_array($field, $allowedFields, true)) {
         http_response_code(400);
         return ['status' => 'error', 'message' => 'Invalid data for bulk update.'];
+    }
+
+    // Validate the status value against lookup_values, mirroring
+    // handle_add_property, so bulk update can't persist an invalid status.
+    if ($field === 'status') {
+        $status = trim((string)$value);
+        $status_stmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM lookup_values
+             WHERE category = 'property_status' AND lookup_key = ?"
+        );
+        $status_stmt->execute([$status]);
+        if ((int)$status_stmt->fetchColumn() === 0 && $status !== 'Active') {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => 'Invalid property status.'];
+        }
+        $value = $status;
     }
 
     $placeholders = implode(',', array_fill(0, count($ids), '?'));
@@ -913,11 +939,12 @@ function handle_delete_payment_term(PDO $pdo, array $data, int $user_id, string 
  */
 function send_payment_term_created_email(PDO $pdo, int $term_id, array $fields, int $user_id): void
 {
-    if (!class_exists('PHPMailer\PHPMailer\PHPMailer')) {
+    if (!ensure_phpmailer()) {
         return;
     }
 
     $settings = get_all_settings($pdo);
+    $settings = array_merge($settings, get_effective_smtp_settings($pdo));
     if (empty($settings['smtp_host']) || empty($settings['smtp_user']) || empty($settings['smtp_pass'])) {
         return;
     }
@@ -1011,6 +1038,7 @@ function handle_check_payment_term_reminders(PDO $pdo, array $data, int $user_id
     }
 
     $settings = get_all_settings($pdo);
+    $settings = array_merge($settings, get_effective_smtp_settings($pdo));
     if (empty($settings['smtp_host']) || empty($settings['smtp_user']) || empty($settings['smtp_pass'])) {
         return ['status' => 'error', 'message' => 'SMTP not configured. Set up email in Settings first.'];
     }
@@ -1213,4 +1241,186 @@ function handle_get_property_tenant(PDO $pdo, array $data, int $user_id, string 
     $s->execute([$property_id]);
     $tenant = $s->fetch(PDO::FETCH_ASSOC);
     return ['status' => 'success', 'data' => $tenant ?: null];
+}
+
+/**
+ * Bulk-import new property (lot) records from a CSV parsed client-side.
+ *
+ * Recovered 2026-07-23: this used to live in the deleted in-app setup wizard
+ * (setup_wizard_ext.php), but the "Import from CSV" button on the regular
+ * Properties page (toolbar + empty-state card) calls this same action any
+ * time, independent of onboarding — removing the wizard would have silently
+ * broken that standalone button, so the handler moved here instead.
+ *
+ * Expects $data['rows'] as an array of associative rows, e.g.:
+ * [
+ *   ['block'=>1,'lot'=>2,'lot_area'=>120.50,'model'=>'STD','status'=>'occupied'],
+ *   ...
+ * ]
+ *
+ * Hard cap: 2000 rows per request to bound memory / lock duration.
+ *
+ * @return array{status: string, message: string, inserted: int, skipped: int, errors: array}
+ */
+function handle_import_properties_csv(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    if (!$granted
+        && $role !== 'superadmin'
+        && !hasPermissionWithRoleFallback('properties_edit',
+            $_SESSION['custom_permissions'] ?? null, $role)) {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'Permission denied.'];
+    }
+
+    $rows = $data['rows'] ?? null;
+    if (!is_array($rows) || empty($rows)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'No rows provided.'];
+    }
+    if (count($rows) > 2000) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Maximum 2000 rows per import. Split your file and retry.'];
+    }
+
+    $inserted = 0;
+    $skipped  = 0;
+    $errors   = [];
+
+    $pdo->beginTransaction();
+    try {
+        // Pull existing block/lot pairs once to skip duplicates without an extra
+        // SELECT per row (avoids N+1).
+        $existing = $pdo->query("SELECT CONCAT(block, '/', lot) FROM properties")
+                        ->fetchAll(PDO::FETCH_COLUMN, 0);
+        $existing_set = array_flip($existing);
+
+        $stmt = $pdo->prepare(
+            "INSERT INTO properties
+                (block, lot, lot_area, model, owner_id, status,
+                 buyers_acceptance_date, move_in_date, is_pasalo,
+                 assumed_by_name, acquired_by_developer, sync_status)
+             VALUES (?, ?, ?, ?, NULL, ?, ?, ?, 0, NULL, 0, 0)"
+        );
+
+        // Validate/default status against the tenant's actual property_status
+        // lookup values instead of a hardcoded vocabulary — a previous hardcoded
+        // whitelist here (occupied/unoccupied/for_sale/foreclosed/turnover_pending)
+        // never matched the seeded lookup values (Vacant/Occupied/For Sale/...),
+        // so imported lots got an unrecognized status that never rendered a
+        // correct badge or counted in the Vacant/Occupied dashboard totals.
+        $status_lookup = $pdo->query(
+            "SELECT lookup_key, is_default FROM lookup_values
+             WHERE category = 'property_status' AND is_active = 1
+             ORDER BY sort_order"
+        )->fetchAll(PDO::FETCH_ASSOC);
+        $valid_statuses = array_column($status_lookup, 'lookup_key');
+        if (empty($valid_statuses)) {
+            $valid_statuses = ['Vacant'];
+        }
+        $default_status = null;
+        foreach ($status_lookup as $sl) {
+            if ((int)$sl['is_default'] === 1) { $default_status = $sl['lookup_key']; break; }
+        }
+        if ($default_status === null) {
+            $default_status = in_array('Vacant', $valid_statuses, true) ? 'Vacant' : $valid_statuses[0];
+        }
+
+        foreach ($rows as $idx => $row) {
+            $line = $idx + 2; // header is row 1 in the user's CSV
+
+            if (!is_array($row)) {
+                $errors[] = "Row {$line}: malformed row.";
+                continue;
+            }
+
+            $block = isset($row['block']) ? (int)$row['block'] : 0;
+            $lot   = isset($row['lot'])   ? (int)$row['lot']   : 0;
+            $area  = isset($row['lot_area']) ? (float)$row['lot_area'] : 0.0;
+            // Strip control chars / RTL overrides / zero-width joiners from
+            // `model` and prefix with `'` if it begins with a CSV formula
+            // trigger (`= + - @`). Protects DHSUD CSV exports and
+            // Google-Sheets sync from formula-injection attacks.
+            $model = preg_replace('/[\x00-\x1F\x7F\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}]/u', '',
+                trim((string)($row['model'] ?? ''))) ?? '';
+            if ($model !== '' && preg_match('/^[=+\-@]/', $model)) {
+                $model = "'" . $model;
+            }
+            $status_in = trim((string)($row['status'] ?? '')) ?: $default_status;
+            $bad   = trim((string)($row['buyers_acceptance_date'] ?? ''));
+            $movein = trim((string)($row['move_in_date'] ?? ''));
+
+            if ($block <= 0 || $lot <= 0) {
+                $errors[] = "Row {$line}: block and lot are required positive integers.";
+                continue;
+            }
+            if ($area <= 0 || $area > 100000) {
+                $errors[] = "Row {$line}: lot_area must be between 0 and 100,000 sqm.";
+                continue;
+            }
+            if ($model === '' || mb_strlen($model) > 100) {
+                $errors[] = "Row {$line}: model is required (max 100 chars).";
+                continue;
+            }
+            $key = $block . '/' . $lot;
+            if (isset($existing_set[$key])) {
+                $skipped++;
+                continue;
+            }
+            // Validate dates if provided.
+            foreach (['buyers_acceptance_date' => $bad, 'move_in_date' => $movein] as $field => $val) {
+                if ($val !== '') {
+                    $d = DateTime::createFromFormat('Y-m-d', $val);
+                    if (!$d || $d->format('Y-m-d') !== $val) {
+                        $errors[] = "Row {$line}: {$field} must be YYYY-MM-DD.";
+                        continue 2;
+                    }
+                }
+            }
+            // Conservative status whitelist (reject instead of silently coercing).
+            if (!in_array($status_in, $valid_statuses, true)) {
+                $errors[] = "Row {$line}: status '{$status_in}' is invalid. Use one of: "
+                    . implode(', ', $valid_statuses) . '.';
+                continue;
+            }
+
+            try {
+                $stmt->execute([
+                    $block,
+                    $lot,
+                    $area,
+                    $model,
+                    $status_in,
+                    $bad !== '' ? $bad : null,
+                    $movein !== '' ? $movein : null,
+                ]);
+                $inserted++;
+                $existing_set[$key] = true;
+            } catch (\Throwable $e) {
+                $errors[] = "Row {$line}: insert failed.";
+                error_log('[properties] csv row insert: ' . $e->getMessage());
+            }
+        }
+
+        log_action(
+            $pdo,
+            $user_id,
+            'IMPORT_PROPERTIES_CSV',
+            "Imported {$inserted} new property/properties; skipped {$skipped}; errors " . count($errors)
+        );
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        $pdo->rollBack();
+        error_log('[properties] import_properties failed: ' . $e->getMessage());
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Bulk import failed.'];
+    }
+
+    return [
+        'status'   => 'success',
+        'message'  => "Imported {$inserted}; skipped {$skipped} duplicate(s); "
+                      . count($errors) . ' error(s).',
+        'inserted' => $inserted,
+        'skipped'  => $skipped,
+        'errors'   => array_slice($errors, 0, 100), // cap response payload
+    ];
 }

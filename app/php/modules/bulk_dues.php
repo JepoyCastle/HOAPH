@@ -157,9 +157,14 @@ function handle_bulk_generate_dues(PDO $pdo, array $data, int $user_id, string $
     // Build the "missing" subset — properties that still don't have an
     // arrears row for this exact period.
     $placeholders = implode(',', array_fill(0, count($eligible), '?'));
+    // Only DUES rows count as "already generated" — a 'fine' or 'penalty'
+    // arrears row stamped with this month/year must NOT mask a missing dues
+    // row, otherwise the property is permanently under-billed. Mirror the
+    // type filter used by the status query above.
     $existsStmt = $pdo->prepare(
         "SELECT DISTINCT property_id FROM arrears
          WHERE month = ? AND year = ? AND status <> 'voided'
+           AND (type IS NULL OR type = 'dues')
            AND property_id IN ($placeholders)"
     );
     $existsStmt->execute(array_merge([$month, $year], $eligible));

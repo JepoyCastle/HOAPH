@@ -160,7 +160,7 @@ function handle_save_workflow(PDO $pdo, array $data, int $user_id, string $role,
         $pdo->commit();
     } catch (Throwable $e) {
         $pdo->rollBack();
-        return ['status' => 'error', 'message' => 'Save failed: ' . $e->getMessage()];
+        return ['status' => 'error', 'message' => 'Save failed. Please try again.'];
     }
 
     log_action($pdo, $user_id, 'WORKFLOW_SAVE', sprintf('id=%d name=%s steps=%d', $id, $name, count($cleanSteps)));
@@ -310,7 +310,7 @@ function handle_advance_workflow(PDO $pdo, array $data, int $user_id, string $ro
         $pdo->commit();
     } catch (Throwable $e) {
         $pdo->rollBack();
-        return ['status' => 'error', 'message' => 'Advance failed: ' . $e->getMessage()];
+        return ['status' => 'error', 'message' => 'Could not advance workflow. Please try again.'];
     }
 
     log_action($pdo, $user_id, 'WORKFLOW_ADVANCE', sprintf('instance=%d new_status=%s', $instanceId, $newStatus));
@@ -345,7 +345,7 @@ function handle_reject_workflow(PDO $pdo, array $data, int $user_id, string $rol
         $pdo->commit();
     } catch (Throwable $e) {
         $pdo->rollBack();
-        return ['status' => 'error', 'message' => 'Reject failed: ' . $e->getMessage()];
+        return ['status' => 'error', 'message' => 'Could not reject workflow. Please try again.'];
     }
     log_action($pdo, $user_id, 'WORKFLOW_REJECT', 'instance=' . $instanceId);
     return ['status' => 'success', 'message' => 'Rejected.'];

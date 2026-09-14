@@ -5,7 +5,8 @@ declare(strict_types=1);
  * Dues Matrix Module
  *
  * Handles: Month-by-month payment matrix for all properties in a given year.
- * Uses build_arrears_ledger() from calculations.php for FIFO payment allocation.
+ * Uses the same FIFO + applied-discount algorithm as get_property_billing_balance()
+ * (build_arrears_ledger), bulk-loaded for matrix performance.
  */
 
 function handle_get_dues_matrix(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
@@ -77,13 +78,16 @@ function handle_get_dues_matrix(PDO $pdo, array $data, int $user_id, string $rol
         $pay_by_prop[$p['property_id']][] = $p;
     }
 
-    // L3 fix: bulk-fetch active discount credits per property
+    // L3 fix: bulk-fetch granted discount credits per property.
+    // Only status='applied' is a real, approved credit. pending_approval (awaiting
+    // an approver) and rejected (denied) must NOT reduce arrears — the old
+    // "status != 'reversed'" filter wrongly pooled both as live credits.
     $disc_by_prop = [];
     try {
         $disc_stmt = $pdo->prepare(
             "SELECT property_id, discount_amount, status
              FROM discount_applications
-             WHERE property_id IN ({$placeholders}) AND status != 'reversed'"
+             WHERE property_id IN ({$placeholders}) AND status = 'applied'"
         );
         $disc_stmt->execute($prop_ids);
         foreach ($disc_stmt->fetchAll(\PDO::FETCH_ASSOC) as $d) {

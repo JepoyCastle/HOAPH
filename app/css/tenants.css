@@ -6,8 +6,7 @@
  *
  * Strict rules:
  *   - Token-driven, no hardcoded brand colors.
- *   - DOM markup unchanged except for the `.tnt-shell` wrapper and the
- *     mounted `#tenants-module-guide` hook.
+ *   - DOM markup unchanged except for the `.tnt-shell` wrapper.
  *   - Backend / API / RBAC untouched.
  *   - Inherits the shared `.data-toolbar` / `.data-pagebar` /
  *     `.data-toolbar-custom` styling from data_toolbar.css for the
@@ -254,8 +253,7 @@
    PRINT
 ═══════════════════════════════════════════════════════════════════════════ */
 @media print {
-    .tnt-shell .tnt-page-header .add-tenant-btn,
-    #tenants-module-guide {
+    .tnt-shell .tnt-page-header .add-tenant-btn {
         display: none !important;
     }
     .tnt-shell .table > thead.table-light > tr > th {

@@ -199,6 +199,10 @@ function handle_get_eligible_discounts_for_payment(
 
     $payCode = strtoupper((string)$payment['payment_type']);
     $today   = date('Y-m-d');
+    // Qualification inputs (mirror handle_apply_discount_to_payment): months this
+    // payment covers in advance, and staff confirmation for restricted types.
+    $months_advance = (int)($data['months_advance'] ?? $_GET['months_advance'] ?? 0);
+    $eligibility_confirmed = !empty($data['eligibility_confirmed'] ?? $_GET['eligibility_confirmed'] ?? null);
 
     $rulesStmt = $pdo->prepare(
         "SELECT * FROM discount_rules
@@ -218,6 +222,15 @@ function handle_get_eligible_discounts_for_payment(
     );
     $eligible = [];
     foreach ($rules as $rule) {
+        // Skip restricted types unless the resident's eligibility is confirmed,
+        // and advance-payment rules whose min_months_advance is not met.
+        if (in_array($rule['discount_type'], ['senior_citizen', 'pwd'], true) && !$eligibility_confirmed) {
+            continue;
+        }
+        if ($rule['min_months_advance'] !== null && $rule['min_months_advance'] !== ''
+            && $months_advance < (int)$rule['min_months_advance']) {
+            continue;
+        }
         $maxUses = $rule['max_uses_per_property'];
         if ($maxUses !== null && $maxUses !== '') {
             $usageStmt->execute([$rule['id'], $payment['property_id']]);
@@ -254,6 +267,13 @@ function handle_apply_discount_to_payment(PDO $pdo, array $data, int $user_id, s
     $payment_id      = (int)($data['payment_id'] ?? 0);
     $discount_rule_id = (int)($data['discount_rule_id'] ?? 0);
     $notes           = trim((string)($data['notes'] ?? ''));
+    // Months this payment covers in advance (caller-supplied, mirrors the POS
+    // advance_months concept) — used to enforce a rule's min_months_advance.
+    $months_advance  = isset($data['months_advance']) ? (int)$data['months_advance'] : 0;
+    // Staff acknowledgement that the resident qualifies for a restricted
+    // (senior_citizen/pwd) discount. No resident senior/PWD flag exists in the
+    // schema, so we require an explicit confirmation instead of silently granting.
+    $eligibility_confirmed = !empty($data['eligibility_confirmed']);
 
     if (!$payment_id || !$discount_rule_id) {
         http_response_code(400);
@@ -309,6 +329,23 @@ function handle_apply_discount_to_payment(PDO $pdo, array $data, int $user_id, s
             return ['status' => 'error', 'message' => $msg];
         }
 
+        // Qualification: restricted discount types require explicit staff
+        // confirmation that the resident qualifies (no resident senior/PWD flag
+        // exists to validate against automatically).
+        if (in_array($rule['discount_type'], ['senior_citizen', 'pwd'], true) && !$eligibility_confirmed) {
+            $pdo->rollBack();
+            http_response_code(400);
+            return ['status' => 'error', 'message' => "This '{$rule['discount_type']}' discount requires confirmation that the resident qualifies."];
+        }
+
+        // Qualification: enforce the rule's minimum months paid in advance.
+        if ($rule['min_months_advance'] !== null && $rule['min_months_advance'] !== ''
+            && $months_advance < (int)$rule['min_months_advance']) {
+            $pdo->rollBack();
+            http_response_code(400);
+            return ['status' => 'error', 'message' => "This discount requires paying at least {$rule['min_months_advance']} months in advance."];
+        }
+
         // Max uses per property
         if ($rule['max_uses_per_property'] !== null && $rule['max_uses_per_property'] !== '') {
             $u = $pdo->prepare(
@@ -341,6 +378,21 @@ function handle_apply_discount_to_payment(PDO $pdo, array $data, int $user_id, s
             ? round($original * $value / 100, 2)
             : round(min($value, $original), 2);
         $final    = round($original - $discount, 2);
+
+        // Cumulative cap: the sum of all live discounts on this payment must not
+        // exceed the payment amount (prevents stacking distinct rules past 100%).
+        $sumStmt = $pdo->prepare(
+            "SELECT COALESCE(SUM(discount_amount), 0) FROM discount_applications
+             WHERE payment_id = ? AND status IN ('applied','pending_approval')"
+        );
+        $sumStmt->execute([$payment_id]);
+        $priorDiscount = (float)$sumStmt->fetchColumn();
+        if (round($priorDiscount + $discount, 2) > $original) {
+            $pdo->rollBack();
+            http_response_code(400);
+            $remaining = round(max(0, $original - $priorDiscount), 2);
+            return ['status' => 'error', 'message' => "Total discounts would exceed the payment amount. At most P{$remaining} of additional discount can be applied."];
+        }
 
         $needsApproval = ((int)$rule['requires_approval']) === 1;
         $status = $needsApproval ? 'pending_approval' : 'applied';

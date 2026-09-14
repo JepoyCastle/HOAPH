@@ -36,7 +36,7 @@
  *           <h3 class="module-guide-step-title">{label}</h3>
  *           <p class="module-guide-step-desc">{description}</p>
  *         </div>
- *         <a class="module-guide-step-action" href="...">Go</a>
+ *         <button class="module-guide-step-action" data-mg-step="0">Go</button>
  *       </li>
  *       ...
  *     </ol>

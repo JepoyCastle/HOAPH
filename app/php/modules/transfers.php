@@ -45,6 +45,14 @@ function handle_transfer_property(PDO $pdo, array $data, int $user_id, string $r
             throw new \Exception('New owner is the same as current owner.');
         }
 
+        // Validate target owner exists (mirrors handle_add_property); properties.owner_id
+        // has no FK constraint, so an unchecked id would orphan the property's ownership.
+        $ownerChk = $pdo->prepare("SELECT COUNT(*) FROM owners WHERE id = ?");
+        $ownerChk->execute([$toOwnerId]);
+        if ((int)$ownerChk->fetchColumn() === 0) {
+            throw new \Exception('Invalid owner selected.');
+        }
+
         // ─── M6: Settlement gate ─────────────────────────────────────────
         // Compute outstanding unpaid HOA balance for the property. Block the
         // transfer when there is an outstanding balance UNLESS:
@@ -158,7 +166,8 @@ function handle_transfer_property(PDO $pdo, array $data, int $user_id, string $r
     } catch (\Exception $e) {
         $pdo->rollBack();
         http_response_code(400);
-        return ['status' => 'error', 'message' => $e->getMessage()];
+        error_log('transfer_property failed: ' . $e->getMessage());
+        return ['status' => 'error', 'message' => 'Could not transfer property. Please try again.'];
     }
 }
 

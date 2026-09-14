@@ -136,11 +136,24 @@ function handle_export_table_csv(PDO $pdo, array $data, int $user_id, string $ro
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename="' . $table . '_export_' . date('Ymd') . '.csv"');
 
+    // CSV/formula-injection guard: prefix cells that begin with a spreadsheet
+    // formula trigger (= + - @) or a leading tab/CR with an apostrophe so
+    // Excel/LibreOffice treat them as text, not live formulas/DDE.
+    $csv_neutralize = static function ($v) {
+        if (!is_string($v)) {
+            return $v;
+        }
+        if (preg_match('/^[=+\-@\t\r]/', $v)) {
+            return "'" . $v;
+        }
+        return $v;
+    };
+
     $out = fopen('php://output', 'w');
     if (!empty($rows)) {
-        fputcsv($out, array_keys($rows[0]));
+        fputcsv($out, array_map($csv_neutralize, array_keys($rows[0])));
         foreach ($rows as $row) {
-            fputcsv($out, $row);
+            fputcsv($out, array_map($csv_neutralize, $row));
         }
     }
     fclose($out);

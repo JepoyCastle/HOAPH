@@ -14,6 +14,9 @@ declare(strict_types=1);
  */
 function handle_get_users(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
+    if (!$granted) {
+        return ['status' => 'error', 'message' => 'You do not have permission to perform this action.'];
+    }
     $stmt = $pdo->query(
         "SELECT id, username, first_name, last_name, email, phone, avatar, role,
                 custom_permissions, status, otp_enabled, must_change_password,
@@ -204,6 +207,16 @@ function handle_toggle_user_otp(PDO $pdo, array $data, int $user_id, string $rol
 {
     $uid    = (int)($data['user_id'] ?? 0);
     $enable = !empty($data['enable']);
+    // Privilege guard (C2): only a superadmin may alter a superadmin's OTP,
+    // so a non-superadmin holding users_edit cannot weaken a superadmin's MFA.
+    if ($role !== 'superadmin') {
+        $cur = $pdo->prepare("SELECT role FROM users WHERE id = ?");
+        $cur->execute([$uid]);
+        if ($cur->fetchColumn() === 'superadmin') {
+            http_response_code(403);
+            return ['status' => 'error', 'message' => 'Only a superadmin can modify a superadmin account.'];
+        }
+    }
     $pdo->prepare("UPDATE users SET otp_enabled = ? WHERE id = ?")->execute([$enable ? 1 : 0, $uid]);
     log_action($pdo, $user_id, 'USER_OTP_TOGGLE', ($enable ? 'Enabled' : 'Disabled') . " OTP for user ID: {$uid}");
     return ['status' => 'success', 'message' => 'OTP ' . ($enable ? 'enabled' : 'disabled') . '.'];
@@ -217,6 +230,16 @@ function handle_toggle_user_otp(PDO $pdo, array $data, int $user_id, string $rol
 function handle_unlock_user(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
     $uid = (int)($data['user_id'] ?? 0);
+    // Privilege guard (C2): only a superadmin may clear a superadmin's lockout,
+    // so a non-superadmin holding users_edit cannot defeat brute-force lockout on it.
+    if ($role !== 'superadmin') {
+        $cur = $pdo->prepare("SELECT role FROM users WHERE id = ?");
+        $cur->execute([$uid]);
+        if ($cur->fetchColumn() === 'superadmin') {
+            http_response_code(403);
+            return ['status' => 'error', 'message' => 'Only a superadmin can modify a superadmin account.'];
+        }
+    }
     $pdo->prepare("UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = ?")->execute([$uid]);
     log_action($pdo, $user_id, 'USER_UNLOCK', "Unlocked user ID: {$uid}");
     return ['status' => 'success', 'message' => 'User account unlocked.'];

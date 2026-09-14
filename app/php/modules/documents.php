@@ -14,6 +14,13 @@ declare(strict_types=1);
  */
 function handle_get_documents(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
+    // authz fix: defense-in-depth — deny read to roles lacking the 'documents'
+    // permission so private (is_public=0) docs and file paths are not exposed.
+    if (!$granted && $role !== 'superadmin') {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'You do not have permission to perform this action.'];
+    }
+
     $stmt = $pdo->query(
         "SELECT id, title, category, description, file_path, original_filename, is_public, uploaded_at
          FROM documents ORDER BY title ASC"

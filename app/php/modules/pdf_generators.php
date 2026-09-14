@@ -30,7 +30,7 @@ declare(strict_types=1);
  */
 function generate_soa_pdf(array $soa_data, array $settings, ?array $template = null): ?string
 {
-    if (!class_exists('TCPDF')) {
+    if (!ensure_tcpdf()) {
         return null;
     }
 
@@ -63,7 +63,7 @@ function generate_soa_pdf(array $soa_data, array $settings, ?array $template = n
  */
 function generate_bond_receipt_pdf(array $payment_data, array $settings): ?string
 {
-    if (!class_exists('TCPDF')) {
+    if (!ensure_tcpdf()) {
         return null;
     }
 
@@ -154,7 +154,7 @@ function generate_bond_receipt_pdf(array $payment_data, array $settings): ?strin
  */
 function generate_payment_receipt_pdf(array $payment_data, array $settings): ?string
 {
-    if (!class_exists('TCPDF')) {
+    if (!ensure_tcpdf()) {
         return null;
     }
 
@@ -253,7 +253,7 @@ function generate_payment_receipt_pdf(array $payment_data, array $settings): ?st
  */
 function generate_delinquent_letter_pdf(PDO $pdo, array $data, array $settings): ?string
 {
-    if (!class_exists('TCPDF')) {
+    if (!ensure_tcpdf()) {
         return null;
     }
 
@@ -463,7 +463,7 @@ function generate_delinquent_letter_pdf(PDO $pdo, array $data, array $settings):
  */
 function generate_bulk_soa_pdf(array $soa_data_array, array $settings): ?string
 {
-    if (!class_exists('TCPDF')) {
+    if (!ensure_tcpdf()) {
         return null;
     }
 
@@ -529,15 +529,21 @@ function _render_soa_page(TCPDF $pdf, array $soa_data, array $settings, ?array $
     }
 
     if (!empty($logo_path) && file_exists($logo_path)) {
-        $page_width  = $pdf->getPageWidth();
-        $image_width = 75;
-        $image_x     = ($page_width - $image_width) / 2;
+        // Fixed-size logo box: scale the image proportionally to fit within a
+        // fixed width x height and center it, so tall/portrait logos no longer
+        // balloon down the page. The header height stays constant regardless
+        // of the source image's aspect ratio.
+        $page_width = $pdf->getPageWidth();
+        $logo_box_w = 48;  // max width  (mm)
+        $logo_box_h = 16;  // fixed height (mm) — kept small & proportional to the title
+        $logo_y     = 6;
+        $logo_x     = ($page_width - $logo_box_w) / 2;
         $pdf->Image(
             $logo_path,
-            $image_x,
-            4,
-            $image_width,
-            0,
+            $logo_x,
+            $logo_y,
+            $logo_box_w,
+            $logo_box_h,
             '',
             '',
             'T',
@@ -547,11 +553,11 @@ function _render_soa_page(TCPDF $pdf, array $soa_data, array $settings, ?array $
             false,
             false,
             0,
-            false,
+            'CM',   // fitbox: scale proportionally, center within the box
             false,
             false
         );
-        $pdf->SetY($pdf->getImageRBY() + 1);
+        $pdf->SetY($logo_y + $logo_box_h + 1);
     } else {
         $pdf->SetY(28);
     }
@@ -812,7 +818,7 @@ function generate_bulk_letter_pdf(
     array $properties,
     array $settings
 ): ?string {
-    if (!class_exists('TCPDF')) {
+    if (!ensure_tcpdf()) {
         return null;
     }
 
@@ -940,7 +946,7 @@ function generate_general_letter_pdf(
     string $letterDate,
     array $settings
 ): ?string {
-    if (!class_exists('TCPDF')) {
+    if (!ensure_tcpdf()) {
         return null;
     }
 
@@ -1042,7 +1048,7 @@ function generate_general_letter_pdf(
  */
 function generate_attendance_for_letter(PDO $pdo, array $opts, array $settings, string $letterDate): ?string
 {
-    if (!class_exists('TCPDF')) {
+    if (!ensure_tcpdf()) {
         return null;
     }
 
@@ -1361,7 +1367,7 @@ function generate_attendance_for_letter(PDO $pdo, array $opts, array $settings, 
  */
 function merge_pdfs(string $file1, string $file2): string
 {
-    if (!class_exists('TCPDF')) {
+    if (!ensure_tcpdf()) {
         return $file1;
     }
 

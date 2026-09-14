@@ -43,6 +43,26 @@ function handle_save_sticker(PDO $pdo, array $data, int $user_id, string $role, 
     $id          = $data['id'] ?? null;
     $property_id = (int)$data['property_id'];
 
+    // ── Uniqueness guard: sticker_number must be globally unique ──────────
+    // car_stickers has no UNIQUE index on sticker_number, so enforce it at
+    // the application level to prevent two vehicles sharing a number (which
+    // would let a second car pass as the first at the guard gate).
+    $dupSql    = "SELECT COUNT(*) FROM car_stickers WHERE sticker_number = ?";
+    $dupParams = [$data['sticker_number']];
+    if ($id) {
+        $dupSql      .= " AND id != ?";
+        $dupParams[]  = (int)$id;
+    }
+    $ds = $pdo->prepare($dupSql);
+    $ds->execute($dupParams);
+    if ((int)$ds->fetchColumn() > 0) {
+        http_response_code(400);
+        return [
+            'status'  => 'error',
+            'message' => "Sticker Number {$data['sticker_number']} is already assigned to another vehicle.",
+        ];
+    }
+
     // ── Module setting: max stickers per property ─────────────────────────
     // mod_stickers_max_per_property (default 3, 0 = unlimited)
     $maxPerProp = (int)(get_setting($pdo, 'mod_stickers_max_per_property') ?: '3');

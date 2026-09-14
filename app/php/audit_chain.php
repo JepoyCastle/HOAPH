@@ -208,7 +208,18 @@ function _audit_chain_verify_inner(PDO $pdo, ?int $start_id, int $limit): array
 
         // Advance chain using the *recorded* row_hash if present, so
         // a single tampered row doesn't cascade-fail every successor.
-        $prev_hash = is_string($actual) && strlen($actual) === 64 ? $actual : $expected;
+        // A NULL-hash gap row (lock-timeout / CLI plain-insert fallback) is
+        // skipped by the insert tail read (WHERE row_hash IS NOT NULL), so the
+        // next legit row chains to the PRE-gap hash. Keep $prev_hash unchanged
+        // here for such gap rows instead of advancing to $expected, otherwise
+        // the following correctly-chained row is falsely flagged as tampered.
+        if (is_string($actual) && strlen($actual) === 64) {
+            $prev_hash = $actual;
+        } elseif ($actual !== null) {
+            // Non-NULL but malformed/tampered hash: advance to recomputed value.
+            $prev_hash = $expected;
+        }
+        // else: NULL-hash gap row -> leave $prev_hash at the last valid hash.
     }
 
     return [

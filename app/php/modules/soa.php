@@ -68,6 +68,10 @@ function handle_generate_bulk_soa_pdf_filtered(PDO $pdo, array $data, int $user_
     }
 
     $settings = get_all_settings($pdo);
+    if (!ensure_tcpdf()) {
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'PDF library is not available on this server.'];
+    }
     $pdf = new TCPDF('P', 'mm', array(215.9, 139.7), true, 'UTF-8', false);
     $pdf->SetCreator('HOA Management System');
     $pdf->SetTitle('Bulk Statement of Account');

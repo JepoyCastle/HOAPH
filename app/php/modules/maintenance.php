@@ -122,7 +122,9 @@ function handle_update_maintenance_request(PDO $pdo, array $data, int $user_id, 
     }
 
     // Permission check: admin/staff may update any; others only own requests with limited fields
+    // Schema fix: map client field names to real columns (assigned_to -> assigned_to_user_id, completed_at -> actual_completion_date)
     $allowed = ['title', 'description', 'category', 'priority', 'status', 'assigned_to', 'estimated_cost', 'actual_cost', 'completed_at'];
+    $columnMap = ['assigned_to' => 'assigned_to_user_id', 'completed_at' => 'actual_completion_date'];
     if (!in_array($role, ['superadmin', 'admin', 'staff'], true) && !$granted) {
         $chk = $pdo->prepare("SELECT reported_by FROM maintenance_requests WHERE id = ?");
         $chk->execute([$id]);
@@ -139,7 +141,8 @@ function handle_update_maintenance_request(PDO $pdo, array $data, int $user_id, 
 
     foreach ($allowed as $field) {
         if (array_key_exists($field, $data)) {
-            $fields[] = "{$field} = ?";
+            $column   = $columnMap[$field] ?? $field; // translate to actual DB column
+            $fields[] = "{$column} = ?";
             $params[] = $data[$field];
         }
     }
@@ -436,7 +439,8 @@ function handle_assign_maintenance(PDO $pdo, array $data, int $user_id, string $
         return ['status' => 'error', 'message' => 'Maintenance request ID required.'];
     }
 
-    $stmt = $pdo->prepare("SELECT id, assigned_to FROM maintenance_requests WHERE id = ?");
+    // Schema fix: real column is assigned_to_user_id; alias to assigned_to so existing reads below work
+    $stmt = $pdo->prepare("SELECT id, assigned_to_user_id AS assigned_to FROM maintenance_requests WHERE id = ?");
     $stmt->execute([$id]);
     $mr = $stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -458,8 +462,9 @@ function handle_assign_maintenance(PDO $pdo, array $data, int $user_id, string $
     $old_assignee = (int)($mr['assigned_to'] ?? 0);
 
     $pdo->prepare(
+        // Schema fix: write to real column assigned_to_user_id (not non-existent assigned_to)
         "UPDATE maintenance_requests
-         SET assigned_to = ?, status = IF(status = 'open', 'in_progress', status), updated_at = NOW()
+         SET assigned_to_user_id = ?, status = IF(status = 'open', 'in_progress', status), updated_at = NOW()
          WHERE id = ?"
     )->execute([$assignee_id ?: null, $id]);
 

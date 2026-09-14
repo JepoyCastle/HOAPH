@@ -68,7 +68,20 @@ function _bank_normalize_line(array $row): ?array
         $lower[strtolower(trim($k))] = is_string($v) ? trim($v) : $v;
     }
     $rawDate = (string)($lower['date'] ?? $lower['txn_date'] ?? $lower['transaction date'] ?? '');
-    $rawAmt  = (string)($lower['amount'] ?? $lower['credit'] ?? $lower['debit'] ?? '');
+    // FIX(logic): blank CSV cells are '' (not null), so ?? never falls through for
+    // two-column credit/debit layouts and silently dropped every debit row. Pick the
+    // first NON-EMPTY of amount/credit/debit, and remember which column supplied it so
+    // the direction can be inferred when no explicit direction column is present.
+    $rawAmt = (string)($lower['amount'] ?? '');
+    $amtCol = ($rawAmt !== '') ? 'amount' : '';
+    if ($amtCol === '' && isset($lower['credit']) && (string)$lower['credit'] !== '') {
+        $rawAmt = (string)$lower['credit'];
+        $amtCol = 'credit';
+    }
+    if ($amtCol === '' && isset($lower['debit']) && (string)$lower['debit'] !== '') {
+        $rawAmt = (string)$lower['debit'];
+        $amtCol = 'debit';
+    }
     $desc    = (string)($lower['description'] ?? $lower['memo'] ?? $lower['details'] ?? '');
     $ref     = (string)($lower['reference'] ?? $lower['ref'] ?? $lower['check no'] ?? '');
     $dirRaw  = strtolower((string)($lower['direction'] ?? $lower['type'] ?? $lower['dr_cr'] ?? ''));
@@ -98,7 +111,14 @@ function _bank_normalize_line(array $row): ?array
     $abs = bcadd($abs, '0', 2);
 
     if ($dirRaw === '') {
-        $dir = (bccomp($signed, '0', 2) < 0) ? 'debit' : 'credit';
+        // Infer from the source column for two-column layouts; else fall back to sign.
+        if ($amtCol === 'credit') {
+            $dir = 'credit';
+        } elseif ($amtCol === 'debit') {
+            $dir = 'debit';
+        } else {
+            $dir = (bccomp($signed, '0', 2) < 0) ? 'debit' : 'credit';
+        }
     } elseif (in_array($dirRaw, ['credit', 'cr', 'in', 'deposit'], true)) {
         $dir = 'credit';
     } else {
@@ -300,7 +320,7 @@ function handle_upload_bank_csv(PDO $pdo, array $data, int $user_id, string $rol
         $pdo->rollBack();
         @unlink($storedAbs);
         error_log('[bank_imports] upload failed: ' . $e->getMessage());
-        return ['status' => 'error', 'message' => 'Import failed: ' . $e->getMessage()];
+        return ['status' => 'error', 'message' => 'Import failed. Please check the file and try again.'];
     }
 }
 

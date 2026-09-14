@@ -51,7 +51,16 @@ function handle_save_budget(PDO $pdo, array $data, int $user_id, string $role, b
     if ($id) {
         $sql = "UPDATE budget SET year = :year, category = :category, budgeted_amount = :budgeted_amount WHERE id = :id";
         $params[':id'] = (int)$id;
-        $pdo->prepare($sql)->execute($params);
+        try {
+            $pdo->prepare($sql)->execute($params);
+        } catch (PDOException $e) {
+            // UNIQUE KEY year_category(year, category) collision -> clean validation error instead of a 500
+            if ((int)$e->errorInfo[1] === 1062) {
+                http_response_code(400);
+                return ['status' => 'error', 'message' => 'That category already exists for this year.'];
+            }
+            throw $e;
+        }
         $budgetId = (int)$id;
     } else {
         // Upsert: if year+category already exists, update the amount

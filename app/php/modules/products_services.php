@@ -178,8 +178,12 @@ function handle_save_product_service(PDO $pdo, array $data, int $user_id, string
         $stmt->execute($params);
         log_action($pdo, $user_id, 'product_service_update', "Updated product/service: {$code} ({$name})");
 
-        // Sync mandatory product changes back to legacy settings (bridge until MySQL event reads catalog)
-        sync_catalog_to_settings($pdo, $code, $pricing_type, $unit_amount);
+        // Sync mandatory product changes back to legacy settings (bridge until MySQL event reads catalog).
+        // Skip for variant parents: their unit_amount is a placeholder (price lives on variants) and the
+        // zero-price guard at line 69 is bypassed for them, so syncing would zero out live billing settings.
+        if (!$has_variants) {
+            sync_catalog_to_settings($pdo, $code, $pricing_type, $unit_amount);
+        }
 
         // Auto-register payment_type lookup value
         sync_product_lookup_value($pdo, $code, $name);

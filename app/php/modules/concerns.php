@@ -83,10 +83,11 @@ function handle_get_concern_detail(PDO $pdo, array $data, int $user_id, string $
         return ['status' => 'error', 'message' => 'Concern not found.'];
     }
 
+    // concern_comments stores authorship in author_id/author_name (no user_id column).
     $cmtStmt = $pdo->prepare(
         "SELECT cc.*, u2.first_name, u2.last_name
          FROM concern_comments cc
-         LEFT JOIN users u2 ON cc.user_id = u2.id
+         LEFT JOIN users u2 ON cc.author_id = u2.id
          WHERE cc.concern_id = ?
          ORDER BY cc.created_at ASC"
     );
@@ -141,13 +142,27 @@ function handle_save_concern(PDO $pdo, array $data, int $user_id, string $role, 
         log_action($pdo, $user_id, 'CONCERN_UPDATE', "Updated concern #{$id}");
         $concernId = (int)$id;
     } else {
-        $ticketNumber = generate_ticket_number($pdo);
-        $params[':ticket_number'] = $ticketNumber;
-        $params[':created_by']    = $user_id;
-        $pdo->prepare(
-            "INSERT INTO concerns (ticket_number, property_id, title, description, category, priority, status, created_by)
-             VALUES (:ticket_number, :property_id, :title, :description, :category, :priority, :status, :created_by)"
-        )->execute($params);
+        $params[':created_by'] = $user_id;
+        // ticket_number generation is non-atomic; retry once on the UNIQUE-key
+        // race (SQLSTATE 23000), matching the portal twin in new_features.php.
+        $attempt = 0;
+        do {
+            $ticketNumber = generate_ticket_number($pdo);
+            $params[':ticket_number'] = $ticketNumber;
+            try {
+                $pdo->prepare(
+                    "INSERT INTO concerns (ticket_number, property_id, title, description, category, priority, status, created_by)
+                     VALUES (:ticket_number, :property_id, :title, :description, :category, :priority, :status, :created_by)"
+                )->execute($params);
+                break;
+            } catch (PDOException $e) {
+                if ($e->getCode() === '23000' && $attempt === 0) {
+                    $attempt++;
+                    continue;
+                }
+                throw $e;
+            }
+        } while ($attempt <= 1);
         $concernId = (int)$pdo->lastInsertId();
         log_action($pdo, $user_id, 'CONCERN_CREATE', "Created concern {$ticketNumber}: {$data['title']}");
     }
@@ -179,10 +194,11 @@ function handle_update_concern_status(PDO $pdo, array $data, int $user_id, strin
     $user = $stmt->fetch(PDO::FETCH_ASSOC);
     $userName = $user ? "{$user['first_name']} {$user['last_name']}" : 'System';
 
+    // concern_comments has author_type/author_id/author_name/comment (no user_id/comment_type).
     $pdo->prepare(
-        "INSERT INTO concern_comments (concern_id, user_id, comment, comment_type)
-         VALUES (?, ?, ?, 'system')"
-    )->execute([$id, $user_id, "Status changed to '{$status}' by {$userName}."]);
+        "INSERT INTO concern_comments (concern_id, author_type, author_id, author_name, comment)
+         VALUES (?, 'admin', ?, ?, ?)"
+    )->execute([$id, $user_id, $userName, "Status changed to '{$status}' by {$userName}."]);
 
     // Send notification email
     if (function_exists('notify_concern_update')) {
@@ -211,10 +227,11 @@ function handle_assign_concern(PDO $pdo, array $data, int $user_id, string $role
         $a = $assignee->fetch(PDO::FETCH_ASSOC);
         $assigneeName = $a ? "{$a['first_name']} {$a['last_name']}" : 'Unknown';
 
+        // concern_comments has author_type/author_id/author_name/comment (no user_id/comment_type).
         $pdo->prepare(
-            "INSERT INTO concern_comments (concern_id, user_id, comment, comment_type)
-             VALUES (?, ?, ?, 'system')"
-        )->execute([$id, $user_id, "Assigned to {$assigneeName}."]);
+            "INSERT INTO concern_comments (concern_id, author_type, author_id, author_name, comment)
+             VALUES (?, 'admin', ?, ?, ?)"
+        )->execute([$id, $user_id, $assigneeName, "Assigned to {$assigneeName}."]);
     }
 
     log_action($pdo, $user_id, 'CONCERN_ASSIGN', "Concern #{$id} assigned to user #{$assignedTo}");
@@ -237,10 +254,17 @@ function handle_add_concern_comment(PDO $pdo, array $data, int $user_id, string 
         return ['status' => 'error', 'message' => 'Concern ID and comment are required.'];
     }
 
+    // concern_comments has author_type (enum admin|homeowner)/author_id/author_name/comment.
+    $authorType = ($commentType === 'homeowner') ? 'homeowner' : 'admin';
+    $u = $pdo->prepare("SELECT first_name, last_name FROM users WHERE id = ?");
+    $u->execute([$user_id]);
+    $ur = $u->fetch(PDO::FETCH_ASSOC);
+    $authorName = $ur ? "{$ur['first_name']} {$ur['last_name']}" : 'System';
+
     $pdo->prepare(
-        "INSERT INTO concern_comments (concern_id, user_id, comment, comment_type)
-         VALUES (?, ?, ?, ?)"
-    )->execute([$concernId, $user_id, $comment, $commentType]);
+        "INSERT INTO concern_comments (concern_id, author_type, author_id, author_name, comment)
+         VALUES (?, ?, ?, ?, ?)"
+    )->execute([$concernId, $authorType, $user_id, $authorName, $comment]);
     $commentId = (int)$pdo->lastInsertId();
 
     // Notify via email

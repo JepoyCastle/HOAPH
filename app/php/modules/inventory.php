@@ -156,21 +156,24 @@ function handle_rent_equipment(PDO $pdo, array $data, int $user_id, string $role
         return ['status' => 'error', 'message' => 'Inventory item and owner are required.'];
     }
 
-    $avail = $pdo->prepare(
-        "SELECT i.quantity - COALESCE((SELECT SUM(er.quantity) FROM equipment_rentals er
-          WHERE er.inventory_id = i.id AND er.return_date IS NULL), 0) AS available_qty
-         FROM inventory i WHERE i.id = ?"
-    );
-    $avail->execute([$inventoryId]);
-    $availableQty = (int)$avail->fetchColumn();
-
-    if ($rentQty > $availableQty) {
-        http_response_code(400);
-        return ['status' => 'error', 'message' => "Only {$availableQty} available. Cannot rent {$rentQty}."];
-    }
-
     $pdo->beginTransaction();
     try {
+        // FIX (TOCTOU): lock the inventory row and recompute availability inside the
+        // transaction so concurrent rent requests cannot both pass the check and oversell.
+        $avail = $pdo->prepare(
+            "SELECT i.quantity - COALESCE((SELECT SUM(er.quantity) FROM equipment_rentals er
+              WHERE er.inventory_id = i.id AND er.return_date IS NULL), 0) AS available_qty
+             FROM inventory i WHERE i.id = ? FOR UPDATE"
+        );
+        $avail->execute([$inventoryId]);
+        $availableQty = (int)$avail->fetchColumn();
+
+        if ($rentQty > $availableQty) {
+            $pdo->rollBack();
+            http_response_code(400);
+            return ['status' => 'error', 'message' => "Only {$availableQty} available. Cannot rent {$rentQty}."];
+        }
+
         $pdo->prepare("INSERT INTO equipment_rentals (inventory_id, owner_id, quantity, rent_date) VALUES (?, ?, ?, ?)")
             ->execute([$inventoryId, $ownerId, $rentQty, date('Y-m-d')]);
 
@@ -223,8 +226,20 @@ function handle_return_equipment(PDO $pdo, array $data, int $user_id, string $ro
         $pdo->prepare("UPDATE equipment_rentals SET return_date = ? WHERE id = ?")
             ->execute([date('Y-m-d'), $rentalId]);
 
-        $defaultStatus = get_lookup_default($pdo, 'inventory_status', 'Available');
-        $pdo->prepare("UPDATE inventory SET status = ? WHERE id = ?")->execute([$defaultStatus, $rental['inventory_id']]);
+        // FIX: only reset status to the default when the item was flagged 'Rented' by the
+        // rent handler AND no other active rentals remain. This preserves manual states such
+        // as 'Under Repair'/'Decommissioned' and avoids marking a still-rented multi-qty item Available.
+        $activeStmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM equipment_rentals WHERE inventory_id = ? AND return_date IS NULL"
+        );
+        $activeStmt->execute([$rental['inventory_id']]);
+        $remainingActive = (int)$activeStmt->fetchColumn();
+
+        if ($remainingActive === 0) {
+            $defaultStatus = get_lookup_default($pdo, 'inventory_status', 'Available');
+            $pdo->prepare("UPDATE inventory SET status = ? WHERE id = ? AND status = 'Rented'")
+                ->execute([$defaultStatus, $rental['inventory_id']]);
+        }
         $pdo->commit();
 
         log_action($pdo, $user_id, 'EQUIPMENT_RETURN', "Returned rental ID: {$rentalId} ({$rental['quantity']} pcs)");

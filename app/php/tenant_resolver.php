@@ -16,6 +16,8 @@ declare(strict_types=1);
  * the same request. Multiple requires return the same result.
  */
 
+require_once __DIR__ . '/reserved_slugs.php';
+
 // ─── Maintenance mode gate ────────────────────────────────────────────────
 // When deploy_vps.ps1 is running it creates /var/www/hoaph-app/maintenance.flag.
 // Any request that arrives while the flag exists gets a friendly holding page
@@ -90,6 +92,10 @@ HTML;
         if (!preg_match('/^[a-z0-9]([a-z0-9\-]{0,58}[a-z0-9])?$/', $slug)) {
             $slug = '';
         }
+        if ($slug !== '' && hoaph_is_reserved_tenant_slug($slug)) {
+            header('Location: https://hoaph.site', true, 302);
+            exit;
+        }
     }
 
     if ($slug !== '') {
@@ -106,18 +112,23 @@ HTML;
             $access_ok = false;
             $wizard_done = false;
 
-            // Check cache first (5-minute TTL)
+            // Check cache first (5-minute TTL). Only positive access is cached so a
+            // billing/wizard denial cannot stick after a tenant is reactivated.
             if (file_exists($sub_cache_file)) {
                 $cached = json_decode((string) file_get_contents($sub_cache_file), true);
-                if (is_array($cached) && ($cached['ts'] ?? 0) > time() - 300) {
-                    $access_ok   = !empty($cached['active']);
-                    $wizard_done = !empty($cached['wizard_done']);
+                if (is_array($cached)
+                    && ($cached['ts'] ?? 0) > time() - 300
+                    && !empty($cached['active'])
+                    && !empty($cached['wizard_done'])
+                ) {
+                    $access_ok   = true;
+                    $wizard_done = true;
                 } else {
                     @unlink($sub_cache_file);
                 }
             }
 
-            if (!$access_ok && !$wizard_done && !file_exists($sub_cache_file)) {
+            if (!$access_ok) {
                 // Query SaaS DB for tenant status + subscription
                 try {
                     $saas_cfg  = require '/etc/hoaph-saas/config.php';
@@ -131,7 +142,7 @@ HTML;
 
                     // Check wizard + trial from saas_tenants
                     $stmt = $saas_pdo->prepare(
-                        'SELECT t.wizard_completed, t.trial_ends_at,
+                        'SELECT t.wizard_completed, t.trial_ends_at, t.status AS tenant_status,
                                 (SELECT s.status FROM saas_subscriptions s
                                  WHERE s.tenant_id = t.id
                                  ORDER BY s.created_at DESC LIMIT 1) AS sub_status
@@ -144,7 +155,8 @@ HTML;
                     $trial_active = !empty($row['trial_ends_at']) && strtotime($row['trial_ends_at']) > time();
                     $sub_status = $row['sub_status'] ?? '';
                     $sub_active = in_array($sub_status, ['active', 'trialing', 'past_due'], true);
-                    $access_ok = $wizard_done && ($trial_active || $sub_active);
+                    $tenant_active = (($row['tenant_status'] ?? '') === 'active');
+                    $access_ok = $wizard_done && ($trial_active || $sub_active || $tenant_active);
                     $saas_pdo = null;
                 } catch (\Throwable $e) {
                     // SECURITY (H1): fail CLOSED. A SaaS-registry outage must not grant
@@ -172,12 +184,13 @@ HTML;
                     exit;
                 }
 
-                // Cache result
-                @file_put_contents($sub_cache_file, json_encode([
-                    'active'      => $access_ok,
-                    'wizard_done' => $wizard_done,
-                    'ts'          => time(),
-                ]), LOCK_EX);
+                if ($access_ok && $wizard_done) {
+                    @file_put_contents($sub_cache_file, json_encode([
+                        'active'      => true,
+                        'wizard_done' => true,
+                        'ts'          => time(),
+                    ]), LOCK_EX);
+                }
             }
 
             if (!$wizard_done) {

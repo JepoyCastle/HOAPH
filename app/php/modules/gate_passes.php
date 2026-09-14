@@ -584,7 +584,10 @@ function handle_scan_gate_pass(PDO $pdo, array $data, int $user_id, string $role
         return ['status' => 'error', 'message' => 'This pass has not been approved yet.', 'scan_result' => 'pending'];
     }
 
-    if ($pass['status'] === 'used') {
+    // A 'used' pass has exhausted its entry allowance, but a legitimate exit
+    // scan must still be recorded so occupancy tracking stays correct (mirrors
+    // the entry-only cap check below). Only block further entry scans here.
+    if ($pass['status'] === 'used' && $scan_type === 'entry') {
         http_response_code(403);
         return ['status' => 'error', 'message' => 'This pass has already been fully used.', 'scan_result' => 'used'];
     }
@@ -695,7 +698,9 @@ function handle_get_gate_pass_log(PDO $pdo, array $data, int $user_id, string $r
 
     $pass_id     = isset($data['pass_id']) ? (int)$data['pass_id'] : null;
     $date_filter = $data['date'] ?? $_GET['date'] ?? null;
-    $limit       = min((int)($data['limit'] ?? $_GET['limit'] ?? 100), 500);
+    // Clamp limit to a sane 1..500 range: a negative value would produce an
+    // invalid MySQL "LIMIT -1" and crash the endpoint with a 500.
+    $limit       = max(1, min((int)($data['limit'] ?? $_GET['limit'] ?? 100), 500));
 
     $sql = "SELECT gps.*,
                    gp.visitor_name, gp.pass_type,

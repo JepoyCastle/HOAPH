@@ -19,36 +19,37 @@ function handle_get_dashboard_data(PDO $pdo, array $data, int $user_id, string $
     $year  = (int)($_GET['year']  ?? date('Y'));
     $endOfMonth      = date('Y-m-t', strtotime("{$year}-{$month}-01"));
     $isCurrentMonth  = ($month === (int)date('m') && $year === (int)date('Y'));
+    [$monthStart, $monthEnd] = hoa_month_range($year, $month);
 
     // ── Collections ──────────────────────────────────────────────
     $stmt = $pdo->prepare(
         "SELECT COALESCE(SUM(amount), 0) FROM payments
-         WHERE MONTH(payment_date) = ? AND YEAR(payment_date) = ?"
+         WHERE payment_date >= ? AND payment_date < ?"
     );
-    $stmt->execute([$month, $year]);
+    $stmt->execute([$monthStart, $monthEnd]);
     $totalCollection = (float)$stmt->fetchColumn();
 
     $stmt = $pdo->prepare(
         "SELECT payment_type, SUM(amount) AS total, COUNT(*) AS cnt
-         FROM payments WHERE MONTH(payment_date) = ? AND YEAR(payment_date) = ?
+         FROM payments WHERE payment_date >= ? AND payment_date < ?
          GROUP BY payment_type"
     );
-    $stmt->execute([$month, $year]);
+    $stmt->execute([$monthStart, $monthEnd]);
     $collectionsByType = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     $stmt = $pdo->prepare(
         "SELECT COUNT(id) FROM payments
-         WHERE MONTH(payment_date) = ? AND YEAR(payment_date) = ?"
+         WHERE payment_date >= ? AND payment_date < ?"
     );
-    $stmt->execute([$month, $year]);
+    $stmt->execute([$monthStart, $monthEnd]);
     $paymentsCount = (int)$stmt->fetchColumn();
 
     $stmt = $pdo->prepare(
         "SELECT DAY(payment_date) AS day, SUM(amount) AS total
-         FROM payments WHERE MONTH(payment_date) = ? AND YEAR(payment_date) = ?
+         FROM payments WHERE payment_date >= ? AND payment_date < ?
          GROUP BY DAY(payment_date) ORDER BY day"
     );
-    $stmt->execute([$month, $year]);
+    $stmt->execute([$monthStart, $monthEnd]);
     $dailyCollections = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     $totalToday = (float)$pdo->query(
@@ -58,24 +59,24 @@ function handle_get_dashboard_data(PDO $pdo, array $data, int $user_id, string $
     // ── Expenses ─────────────────────────────────────────────────
     $stmt = $pdo->prepare(
         "SELECT COALESCE(SUM(amount), 0) FROM expenses
-         WHERE MONTH(expense_date) = ? AND YEAR(expense_date) = ? AND status = 'active'"
+         WHERE expense_date >= ? AND expense_date < ? AND status = 'active'"
     );
-    $stmt->execute([$month, $year]);
+    $stmt->execute([$monthStart, $monthEnd]);
     $totalExpenses = (float)$stmt->fetchColumn();
 
     $stmt = $pdo->prepare(
         "SELECT COUNT(id) FROM expenses
-         WHERE MONTH(expense_date) = ? AND YEAR(expense_date) = ? AND status = 'active'"
+         WHERE expense_date >= ? AND expense_date < ? AND status = 'active'"
     );
-    $stmt->execute([$month, $year]);
+    $stmt->execute([$monthStart, $monthEnd]);
     $expensesCount = (int)$stmt->fetchColumn();
 
     $stmt = $pdo->prepare(
         "SELECT category, SUM(amount) AS total FROM expenses
-         WHERE MONTH(expense_date) = ? AND YEAR(expense_date) = ? AND status = 'active'
+         WHERE expense_date >= ? AND expense_date < ? AND status = 'active'
          GROUP BY category ORDER BY total DESC"
     );
-    $stmt->execute([$month, $year]);
+    $stmt->execute([$monthStart, $monthEnd]);
     $expensesByCategory = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     // ── Previous month comparison ────────────────────────────────
@@ -85,19 +86,20 @@ function handle_get_dashboard_data(PDO $pdo, array $data, int $user_id, string $
         $prevMonth = 12;
         $prevYear--;
     }
+    [$prevStart, $prevEnd] = hoa_month_range($prevYear, $prevMonth);
 
     $stmt = $pdo->prepare(
         "SELECT COALESCE(SUM(amount), 0) FROM payments
-         WHERE MONTH(payment_date) = ? AND YEAR(payment_date) = ?"
+         WHERE payment_date >= ? AND payment_date < ?"
     );
-    $stmt->execute([$prevMonth, $prevYear]);
+    $stmt->execute([$prevStart, $prevEnd]);
     $prevCollection = (float)$stmt->fetchColumn();
 
     $stmt = $pdo->prepare(
         "SELECT COALESCE(SUM(amount), 0) FROM expenses
-         WHERE MONTH(expense_date) = ? AND YEAR(expense_date) = ? AND status = 'active'"
+         WHERE expense_date >= ? AND expense_date < ? AND status = 'active'"
     );
-    $stmt->execute([$prevMonth, $prevYear]);
+    $stmt->execute([$prevStart, $prevEnd]);
     $prevExpenses = (float)$stmt->fetchColumn();
 
     // ── Delinquency ──────────────────────────────────────────────
@@ -179,12 +181,12 @@ function handle_get_dashboard_data(PDO $pdo, array $data, int $user_id, string $
         "SELECT COUNT(DISTINCT p.property_id)
          FROM payments p
          JOIN properties pr ON p.property_id = pr.id
-         WHERE MONTH(p.payment_date) = ? AND YEAR(p.payment_date) = ?
+         WHERE p.payment_date >= ? AND p.payment_date < ?
            AND LOWER(p.payment_type) IN ('monthly_dues','monthly dues')
            AND (pr.model IS NULL OR pr.model NOT LIKE '%CONSOLIDATED%')
            AND pr.consolidated_with_id IS NULL"
     );
-    $stmt->execute([$month, $year]);
+    $stmt->execute([$monthStart, $monthEnd]);
     $paidThisMonth = (int)$stmt->fetchColumn();
 
     // ── Recent payments ──────────────────────────────────────────
@@ -194,10 +196,10 @@ function handle_get_dashboard_data(PDO $pdo, array $data, int $user_id, string $
          FROM payments p
          JOIN properties pr ON p.property_id = pr.id
          LEFT JOIN owners o ON pr.owner_id = o.id
-         WHERE MONTH(p.payment_date) = ? AND YEAR(p.payment_date) = ?
+         WHERE p.payment_date >= ? AND p.payment_date < ?
          ORDER BY p.id DESC LIMIT 10"
     );
-    $stmt->execute([$month, $year]);
+    $stmt->execute([$monthStart, $monthEnd]);
     $recentPayments = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     // ── 6-month trend ────────────────────────────────────────────
@@ -210,19 +212,20 @@ function handle_get_dashboard_data(PDO $pdo, array $data, int $user_id, string $
             $tYear--;
         }
         $label = date('M Y', strtotime("{$tYear}-{$tMonth}-01"));
+        [$tStart, $tEnd] = hoa_month_range($tYear, $tMonth);
 
         $stmt = $pdo->prepare(
             "SELECT COALESCE(SUM(amount), 0) FROM payments
-             WHERE MONTH(payment_date) = ? AND YEAR(payment_date) = ?"
+             WHERE payment_date >= ? AND payment_date < ?"
         );
-        $stmt->execute([$tMonth, $tYear]);
+        $stmt->execute([$tStart, $tEnd]);
         $tColl = (float)$stmt->fetchColumn();
 
         $stmt = $pdo->prepare(
             "SELECT COALESCE(SUM(amount), 0) FROM expenses
-             WHERE MONTH(expense_date) = ? AND YEAR(expense_date) = ? AND status = 'active'"
+             WHERE expense_date >= ? AND expense_date < ? AND status = 'active'"
         );
-        $stmt->execute([$tMonth, $tYear]);
+        $stmt->execute([$tStart, $tEnd]);
         $tExp = (float)$stmt->fetchColumn();
 
         $trend[] = ['label' => $label, 'collections' => $tColl, 'expenses' => $tExp];
@@ -296,10 +299,13 @@ function handle_get_billing_cron_status(PDO $pdo, array $data, int $user_id, str
         "SELECT COUNT(*) FROM overdue_flags WHERE cleared_at IS NULL"
     )->fetchColumn();
 
-    $remindersThisMonth = (int)$pdo->query(
+    [$nowStart, $nowEnd] = hoa_month_range((int)date('Y'), (int)date('n'));
+    $stmt = $pdo->prepare(
         "SELECT COUNT(*) FROM overdue_reminders
-         WHERE MONTH(sent_at) = MONTH(NOW()) AND YEAR(sent_at) = YEAR(NOW())"
-    )->fetchColumn();
+         WHERE sent_at >= ? AND sent_at < ?"
+    );
+    $stmt->execute([$nowStart, $nowEnd]);
+    $remindersThisMonth = (int)$stmt->fetchColumn();
 
     return [
         'status' => 'success',
@@ -856,6 +862,19 @@ function handle_get_onboarding_progress(PDO $pdo, array $data, int $user_id, str
     $owner_count = (int)$pdo->query("SELECT COUNT(*) FROM owners WHERE id > 1")->fetchColumn();
     $dues_display = $catalog_dues > 0 ? number_format($catalog_dues, 2) : '0';
 
+    // Team may already be populated by the SaaS-level onboarding wizard
+    // (php/modules/saas_wizard.php) before the tenant ever logs in here, but
+    // this still surfaces as a checklist item so an admin who adds staff
+    // later sees it reflected, and so a tenant provisioned without going
+    // through that wizard isn't left guessing. (HOA Officers roster has no
+    // in-app management screen yet — only the one-time wizard step writes to
+    // it — so it's intentionally not a checklist item here; a "Go" link with
+    // nowhere to go would be exactly the kind of misleading UI this system
+    // has too much of already.)
+    // More than 1 = at least one account beyond the original owner/registrant.
+    $team_count = (int)$pdo->query("SELECT COUNT(*) FROM users")->fetchColumn();
+    $has_team   = $team_count > 1;
+
     $steps = [
         [
             'key'   => 'billing',
@@ -887,10 +906,10 @@ function handle_get_onboarding_progress(PDO $pdo, array $data, int $user_id, str
         ],
         [
             'key'   => 'email',
-            'label' => 'Configure Email (SMTP)',
+            'label' => 'Set Up Your Own Email (SMTP)',
             'done'  => $email_done,
             'url'   => '#/settings/email',
-            'hint'  => $email_done ? 'Email configured — go to Settings › Email to review' : 'Go to Settings › Email to enable invoice and reminder delivery',
+            'hint'  => $email_done ? 'Your own SMTP is configured — go to Settings › Email to review' : "Invoices, reminders, and password resets already work via HOAPH's shared email — go to Settings › Email to use your own for better branding and deliverability",
         ],
         [
             'key'   => 'logo',
@@ -898,6 +917,13 @@ function handle_get_onboarding_progress(PDO $pdo, array $data, int $user_id, str
             'done'  => $logo_done,
             'url'   => '#/settings/general',
             'hint'  => $logo_done ? 'Logo uploaded — go to Settings › General to change it' : 'Go to Settings › General to upload your logo for PDFs and branding',
+        ],
+        [
+            'key'   => 'team',
+            'label' => 'Invite Your Team',
+            'done'  => $has_team,
+            'url'   => '#/users',
+            'hint'  => $has_team ? "{$team_count} staff account(s) set up" : 'Go to Users to invite property managers, treasurers, or other staff',
         ],
     ];
 

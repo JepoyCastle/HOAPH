@@ -8,7 +8,7 @@ declare(strict_types=1);
  * Only exposes lot_key → status (good/delinquent/on-terms/vacant) and concern count.
  * No homeowner names, PII, or financial data are included.
  *
- * Access: demo.hoaph.site/public-map.php
+ * Access: {slug}.hoaph.site/php/public_map_data.php
  */
 
 header('Content-Type: application/json; charset=utf-8');

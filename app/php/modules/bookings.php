@@ -85,8 +85,13 @@ function handle_save_booking(PDO $pdo, array $data, int $user_id, string $role, 
         if ($threshold <= 0) {
             $threshold = (int)(get_setting($pdo, 'delinquency_unpaid_months_threshold') ?: 4);
         }
+        // Delinquency month count must count only unpaid 'dues' rows, matching the
+        // canonical calculate_standing_as_of() in database.php (penalties/fines add
+        // to balance but are NOT months). Counting them inflated unpaid_months and
+        // falsely blocked properties current on dues.
         $arrChk = $pdo->prepare(
-            "SELECT COUNT(*) AS unpaid_months, COALESCE(SUM(amount), 0) AS balance
+            "SELECT COUNT(CASE WHEN type = 'dues' THEN 1 END) AS unpaid_months,
+                    COALESCE(SUM(amount), 0) AS balance
                FROM arrears
               WHERE property_id = ?
                 AND status = 'unpaid'
@@ -314,7 +319,10 @@ function handle_delete_booking(PDO $pdo, array $data, int $user_id, string $role
         }
     }
 
-    $pdo->prepare("DELETE FROM bookings WHERE id = ?")->execute([$id]);
+    // Also remove recurring child occurrences that reference this parent, so
+    // deleting a recurring parent does not orphan confirmed children that keep
+    // blocking their weekly slots (no ON DELETE CASCADE exists on parent_booking_id).
+    $pdo->prepare("DELETE FROM bookings WHERE id = ? OR parent_booking_id = ?")->execute([$id, $id]);
     log_action($pdo, $user_id, 'BOOKING_DELETE', "Deleted booking ID: {$id}");
     return ['status' => 'success', 'message' => 'Booking deleted successfully.'];
 }
@@ -368,7 +376,7 @@ function handle_get_booking_statistics(PDO $pdo, array $data, int $user_id, stri
 
     $stats['total_bookings']         = (int)$pdo->query("SELECT COUNT(*) FROM bookings")->fetchColumn();
     $stats['active_bookings']        = (int)$pdo->query("SELECT COUNT(*) FROM bookings WHERE status = 'confirmed' AND start_time >= NOW()")->fetchColumn();
-    $stats['current_month_bookings'] = (int)$pdo->query("SELECT COUNT(*) FROM bookings WHERE MONTH(start_time) = MONTH(CURRENT_DATE()) AND YEAR(start_time) = YEAR(CURRENT_DATE())")->fetchColumn();
+    $stats['current_month_bookings'] = (int)$pdo->query("SELECT COUNT(*) FROM bookings WHERE start_time >= DATE_FORMAT(CURRENT_DATE(), '%Y-%m-01') AND start_time < DATE_FORMAT(CURRENT_DATE(), '%Y-%m-01') + INTERVAL 1 MONTH")->fetchColumn();
 
     $popular = $pdo->query("SELECT amenity, COUNT(*) AS count FROM bookings GROUP BY amenity ORDER BY count DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
     $stats['most_popular_facility'] = $popular ? ucwords(str_replace('_', ' ', $popular['amenity'])) : 'N/A';
@@ -660,7 +668,7 @@ function handle_check_booking_availability(PDO $pdo, array $data, int $user_id, 
                    CONCAT('Blk ', p.block, ' Lot ', p.lot) AS property_label
             FROM bookings b
             JOIN properties p ON b.property_id = p.id
-            WHERE b.status = 'confirmed'
+            WHERE b.status IN ('confirmed', 'pending')
               AND b.start_time < ?
               AND b.end_time   > ?";
     $params = [$end_time, $start_time];

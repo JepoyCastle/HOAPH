@@ -38,6 +38,9 @@ function handle_get_announcements(PDO $pdo, array $data, int $user_id, string $r
  */
 function handle_save_announcement(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
+    if (!function_exists('hoa_sanitize_rich_html')) {
+        require_once __DIR__ . '/helpers.php';
+    }
     $id = $data['id'] ?? null;
 
     // mod_announcements_require_category — when ON, server rejects an empty
@@ -52,8 +55,8 @@ function handle_save_announcement(PDO $pdo, array $data, int $user_id, string $r
     }
 
     $params = [
-        ':title'      => $data['title'] ?? '',
-        ':content'    => $data['content'] ?? '',
+        ':title'      => trim(strip_tags((string)($data['title'] ?? ''))),
+        ':content'    => hoa_sanitize_rich_html((string)($data['content'] ?? '')),
         ':priority'   => $data['priority'] ?? 'normal',
         ':category'   => $category !== '' ? $category : 'general',
         ':expires_at' => !empty($data['expires_at']) ? $data['expires_at'] : null,
@@ -73,7 +76,7 @@ function handle_save_announcement(PDO $pdo, array $data, int $user_id, string $r
                 category=:category, expires_at=:expires_at WHERE id=:id";
         $params[':id'] = (int)$id;
         $pdo->prepare($sql)->execute($params);
-        log_action($pdo, $user_id, 'ANNOUNCEMENT_UPDATE', "Updated announcement: {$data['title']}");
+        log_action($pdo, $user_id, 'ANNOUNCEMENT_UPDATE', "Updated announcement: {$params[':title']}");
         $message = 'Announcement updated successfully.';
     } else {
         $params[':user_id'] = $user_id;
@@ -81,7 +84,7 @@ function handle_save_announcement(PDO $pdo, array $data, int $user_id, string $r
                 VALUES (:user_id, :title, :content, :priority, :category, :expires_at)";
         $pdo->prepare($sql)->execute($params);
         $id = (int)$pdo->lastInsertId();
-        log_action($pdo, $user_id, 'ANNOUNCEMENT_CREATE', "Created announcement: {$data['title']}");
+        log_action($pdo, $user_id, 'ANNOUNCEMENT_CREATE', "Created announcement: {$params[':title']}");
         $message = 'Announcement saved successfully.';
     }
 

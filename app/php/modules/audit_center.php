@@ -14,28 +14,32 @@ function handle_audit_dashboard_data(PDO $pdo, array $data, int $user_id, string
     if (!in_array($role, ['superadmin', 'admin', 'auditor']) && !$granted) {
         return ['status' => 'error', 'message' => 'Forbidden.'];
     }
-    $year  = $data['year']  ?? ($_GET['year']  ?? date('Y'));
-    $month = $data['month'] ?? ($_GET['month'] ?? null);
+    $year  = (int)($data['year']  ?? ($_GET['year']  ?? date('Y')));
+    $monthRaw = $data['month'] ?? ($_GET['month'] ?? null);
+    $month = ($monthRaw !== null && $monthRaw !== '' && $monthRaw !== 'null') ? (int)$monthRaw : 0;
+    if ($month > 0) {
+        [$rangeStart, $rangeEnd] = hoa_month_range($year, $month);
+    } else {
+        [$rangeStart, $rangeEnd] = hoa_year_range($year);
+    }
+    [$yearStart, $yearEnd] = hoa_year_range($year);
 
-    $sql_c = "SELECT COALESCE(SUM(amount),0) FROM payments WHERE YEAR(payment_date)=?";
-    $pc = [$year];
-    if ($month) { $sql_c .= " AND MONTH(payment_date)=?"; $pc[] = $month; }
-    $total_collections = (float)$pdo->prepare($sql_c)->execute($pc) ? (float)($r = $pdo->prepare($sql_c)) && $r->execute($pc) ? $r->fetchColumn() : 0 : 0;
-    // Redo cleanly
-    $s = $pdo->prepare($sql_c); $s->execute($pc); $total_collections = (float)$s->fetchColumn();
+    $s = $pdo->prepare("SELECT COALESCE(SUM(amount),0) FROM payments WHERE payment_date >= ? AND payment_date < ?");
+    $s->execute([$rangeStart, $rangeEnd]);
+    $total_collections = (float)$s->fetchColumn();
 
-    $sql_e = "SELECT COALESCE(SUM(amount),0) FROM expenses WHERE COALESCE(status,'')!='void' AND YEAR(expense_date)=?";
-    $pe = [$year];
-    if ($month) { $sql_e .= " AND MONTH(expense_date)=?"; $pe[] = $month; }
-    $s = $pdo->prepare($sql_e); $s->execute($pe); $total_expenses = (float)$s->fetchColumn();
+    $s = $pdo->prepare("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE COALESCE(status,'')!='void' AND expense_date >= ? AND expense_date < ?");
+    $s->execute([$rangeStart, $rangeEnd]);
+    $total_expenses = (float)$s->fetchColumn();
 
     $net_income = $total_collections - $total_expenses;
     $total_outstanding = (float)$pdo->query("SELECT COALESCE(SUM(amount),0) FROM arrears WHERE status='unpaid'")->fetchColumn();
 
     $total_active = (int)$pdo->query("SELECT COUNT(*) FROM properties WHERE owner_id IS NOT NULL AND owner_id!=1 AND (model IS NULL OR model NOT LIKE '%CONSOLIDATED%') AND consolidated_with_id IS NULL")->fetchColumn();
-    $target_month = $month ?: date('n');
-    $s = $pdo->prepare("SELECT COUNT(DISTINCT property_id) FROM payments WHERE YEAR(payment_date)=? AND MONTH(payment_date)=? AND LOWER(payment_type) IN ('monthly_dues','monthly dues')");
-    $s->execute([$year, $target_month]);
+    $target_month = $month ?: (int)date('n');
+    [$paidStart, $paidEnd] = hoa_month_range($year, $target_month);
+    $s = $pdo->prepare("SELECT COUNT(DISTINCT property_id) FROM payments WHERE payment_date >= ? AND payment_date < ? AND LOWER(payment_type) IN ('monthly_dues','monthly dues')");
+    $s->execute([$paidStart, $paidEnd]);
     $paid_this_month = (int)$s->fetchColumn();
     $collection_rate = $total_active > 0 ? round(($paid_this_month / $total_active) * 100, 1) : 0;
 
@@ -48,21 +52,21 @@ function handle_audit_dashboard_data(PDO $pdo, array $data, int $user_id, string
     $s = $pdo->prepare("SELECT COALESCE(SUM(budgeted_amount),0) FROM budget WHERE year=?"); $s->execute([$year]); $total_budget = (float)$s->fetchColumn();
     $budget_utilization = $total_budget > 0 ? round(($total_expenses / $total_budget) * 100, 1) : 0;
 
-    $s = $pdo->prepare("SELECT category, SUM(amount) as total FROM expenses WHERE YEAR(expense_date)=? AND COALESCE(status,'')!='void' GROUP BY category ORDER BY total DESC"); $s->execute([$year]);
+    $s = $pdo->prepare("SELECT category, SUM(amount) as total FROM expenses WHERE expense_date >= ? AND expense_date < ? AND COALESCE(status,'')!='void' GROUP BY category ORDER BY total DESC"); $s->execute([$yearStart, $yearEnd]);
     $expense_breakdown = $s->fetchAll(PDO::FETCH_ASSOC);
 
-    $s = $pdo->prepare("SELECT payment_type, SUM(amount) as total, COUNT(*) as count FROM payments WHERE YEAR(payment_date)=? GROUP BY payment_type ORDER BY total DESC"); $s->execute([$year]);
+    $s = $pdo->prepare("SELECT payment_type, SUM(amount) as total, COUNT(*) as count FROM payments WHERE payment_date >= ? AND payment_date < ? GROUP BY payment_type ORDER BY total DESC"); $s->execute([$yearStart, $yearEnd]);
     $payment_type_breakdown = $s->fetchAll(PDO::FETCH_ASSOC);
 
     $recon_count = 0;
-    try { $s = $pdo->prepare("SELECT COUNT(*) FROM payment_reconciliations WHERE YEAR(reconciliation_date)=?"); $s->execute([$year]); $recon_count = (int)$s->fetchColumn(); } catch (\Throwable $e) {}
+    try { $s = $pdo->prepare("SELECT COUNT(*) FROM payment_reconciliations WHERE reconciliation_date >= ? AND reconciliation_date < ?"); $s->execute([$yearStart, $yearEnd]); $recon_count = (int)$s->fetchColumn(); } catch (\Throwable $e) {}
 
     $unreconciled_count = 0;
     try {
-        $s = $pdo->prepare("SELECT COUNT(*) FROM payments p WHERE YEAR(p.payment_date)=? AND NOT EXISTS (SELECT 1 FROM payment_reconciliation_details prd WHERE prd.payment_id=p.id)");
-        $s->execute([$year]); $unreconciled_count = (int)$s->fetchColumn();
+        $s = $pdo->prepare("SELECT COUNT(*) FROM payments p WHERE p.payment_date >= ? AND p.payment_date < ? AND NOT EXISTS (SELECT 1 FROM payment_reconciliation_details prd WHERE prd.payment_id=p.id)");
+        $s->execute([$yearStart, $yearEnd]); $unreconciled_count = (int)$s->fetchColumn();
     } catch (\Throwable $e) {
-        $s = $pdo->prepare("SELECT COUNT(*) FROM payments WHERE YEAR(payment_date)=?"); $s->execute([$year]); $unreconciled_count = (int)$s->fetchColumn();
+        $s = $pdo->prepare("SELECT COUNT(*) FROM payments WHERE payment_date >= ? AND payment_date < ?"); $s->execute([$yearStart, $yearEnd]); $unreconciled_count = (int)$s->fetchColumn();
     }
 
     $delinquent_count = (int)$pdo->query("SELECT COUNT(*) FROM (SELECT p.id FROM properties p JOIN arrears a ON a.property_id=p.id WHERE a.status='unpaid' AND (p.model IS NULL OR p.model NOT LIKE '%CONSOLIDATED%') AND p.consolidated_with_id IS NULL GROUP BY p.id HAVING COUNT(*)>=4) d")->fetchColumn();
@@ -150,12 +154,13 @@ function handle_audit_budget_variance(PDO $pdo, array $data, int $user_id, strin
     if (!in_array($role, ['superadmin', 'admin', 'auditor']) && !$granted) {
         return ['status' => 'error', 'message' => 'Forbidden.'];
     }
-    $year = $data['year'] ?? ($_GET['year'] ?? date('Y'));
-    $s = $pdo->prepare("SELECT b.id, b.category, b.budgeted_amount, COALESCE(e.actual_amount,0) as actual_amount, (COALESCE(e.actual_amount,0)-b.budgeted_amount) as variance_amount, CASE WHEN b.budgeted_amount>0 THEN ROUND(((COALESCE(e.actual_amount,0)-b.budgeted_amount)/b.budgeted_amount)*100,2) ELSE 0 END as variance_pct, COALESCE(e.tx_count,0) as transaction_count FROM budget b LEFT JOIN (SELECT LOWER(TRIM(category)) as cat_key, SUM(amount) as actual_amount, COUNT(*) as tx_count FROM expenses WHERE YEAR(expense_date)=:y1 AND COALESCE(status,'')!='void' GROUP BY cat_key) e ON LOWER(TRIM(b.category))=e.cat_key WHERE b.year=:y2 ORDER BY ABS(COALESCE(e.actual_amount,0)-b.budgeted_amount) DESC");
-    $s->execute([':y1' => $year, ':y2' => $year]); $items = $s->fetchAll(PDO::FETCH_ASSOC);
+    $year = (int)($data['year'] ?? ($_GET['year'] ?? date('Y')));
+    [$yearStart, $yearEnd] = hoa_year_range($year);
+    $s = $pdo->prepare("SELECT b.id, b.category, b.budgeted_amount, COALESCE(e.actual_amount,0) as actual_amount, (COALESCE(e.actual_amount,0)-b.budgeted_amount) as variance_amount, CASE WHEN b.budgeted_amount>0 THEN ROUND(((COALESCE(e.actual_amount,0)-b.budgeted_amount)/b.budgeted_amount)*100,2) ELSE 0 END as variance_pct, COALESCE(e.tx_count,0) as transaction_count FROM budget b LEFT JOIN (SELECT LOWER(TRIM(category)) as cat_key, SUM(amount) as actual_amount, COUNT(*) as tx_count FROM expenses WHERE expense_date >= :from1 AND expense_date < :to1 AND COALESCE(status,'')!='void' GROUP BY cat_key) e ON LOWER(TRIM(b.category))=e.cat_key WHERE b.year=:y2 ORDER BY ABS(COALESCE(e.actual_amount,0)-b.budgeted_amount) DESC");
+    $s->execute([':from1' => $yearStart, ':to1' => $yearEnd, ':y2' => $year]); $items = $s->fetchAll(PDO::FETCH_ASSOC);
 
-    $s = $pdo->prepare("SELECT category, SUM(amount) as total, COUNT(*) as count FROM expenses WHERE YEAR(expense_date)=:y AND COALESCE(status,'')!='void' AND LOWER(TRIM(category)) NOT IN (SELECT LOWER(TRIM(category)) FROM budget WHERE year=:y2) GROUP BY category ORDER BY total DESC");
-    $s->execute([':y' => $year, ':y2' => $year]); $unbudgeted = $s->fetchAll(PDO::FETCH_ASSOC);
+    $s = $pdo->prepare("SELECT category, SUM(amount) as total, COUNT(*) as count FROM expenses WHERE expense_date >= :from1 AND expense_date < :to1 AND COALESCE(status,'')!='void' AND LOWER(TRIM(category)) NOT IN (SELECT LOWER(TRIM(category)) FROM budget WHERE year=:y2) GROUP BY category ORDER BY total DESC");
+    $s->execute([':from1' => $yearStart, ':to1' => $yearEnd, ':y2' => $year]); $unbudgeted = $s->fetchAll(PDO::FETCH_ASSOC);
 
     return ['status' => 'success', 'data' => [
         'budget_items' => $items, 'unbudgeted_expenses' => $unbudgeted,
@@ -249,7 +254,8 @@ function handle_audit_save_report(PDO $pdo, array $data, int $user_id, string $r
         log_action($pdo, $user_id, 'AUDIT_REPORT_SAVE', 'Saved audit report: ' . ($data['report_title'] ?? 'Untitled'));
         return ['status' => 'success', 'message' => 'Audit report saved.', 'id' => $new_id];
     } catch (\Throwable $e) {
-        return ['status' => 'error', 'message' => 'Failed: ' . $e->getMessage()];
+        error_log('audit_center failed: ' . $e->getMessage());
+        return ['status' => 'error', 'message' => 'Could not complete that audit request.'];
     }
 }
 
@@ -284,7 +290,8 @@ function handle_audit_get_report_detail(PDO $pdo, array $data, int $user_id, str
 
         return ['status' => 'success', 'data' => ['report' => $report, 'findings' => $findings, 'notes' => $notes]];
     } catch (\Throwable $e) {
-        return ['status' => 'error', 'message' => 'Error: ' . $e->getMessage()];
+        error_log('audit_center failed: ' . $e->getMessage());
+        return ['status' => 'error', 'message' => 'Could not complete that audit request.'];
     }
 }
 
@@ -299,7 +306,8 @@ function handle_audit_delete_report(PDO $pdo, array $data, int $user_id, string 
         log_action($pdo, $user_id, 'AUDIT_REPORT_DELETE', "Deleted audit report ID: {$report_id}");
         return ['status' => 'success', 'message' => 'Audit report deleted.'];
     } catch (\Throwable $e) {
-        return ['status' => 'error', 'message' => 'Error: ' . $e->getMessage()];
+        error_log('audit_center failed: ' . $e->getMessage());
+        return ['status' => 'error', 'message' => 'Could not complete that audit request.'];
     }
 }
 
@@ -321,7 +329,8 @@ function handle_audit_save_finding(PDO $pdo, array $data, int $user_id, string $
         $pdo->prepare($sql)->execute($params);
         return ['status' => 'success', 'message' => 'Finding saved.'];
     } catch (\Throwable $e) {
-        return ['status' => 'error', 'message' => 'Error: ' . $e->getMessage()];
+        error_log('audit_center failed: ' . $e->getMessage());
+        return ['status' => 'error', 'message' => 'Could not complete that audit request.'];
     }
 }
 
@@ -335,6 +344,7 @@ function handle_audit_save_note(PDO $pdo, array $data, int $user_id, string $rol
             ->execute([$data['audit_report_id'] ?? null, $data['note_text'], $user_id]);
         return ['status' => 'success', 'message' => 'Note saved.'];
     } catch (\Throwable $e) {
-        return ['status' => 'error', 'message' => 'Error: ' . $e->getMessage()];
+        error_log('audit_center failed: ' . $e->getMessage());
+        return ['status' => 'error', 'message' => 'Could not complete that audit request.'];
     }
 }

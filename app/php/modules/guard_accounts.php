@@ -32,6 +32,13 @@ function handle_get_guard_accounts(PDO $pdo, array $data, int $user_id, string $
 // ── Save Guard Account ───────────────────────────────────────────────────────
 
 function handle_save_guard_account(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
+    // Defense-in-depth: refuse the privileged write unless the central gate granted
+    // access (or the caller is superadmin). Prevents unauthorized guard create/reset.
+    if (!$granted && $role !== 'superadmin') {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'You do not have permission to perform this action.'];
+    }
+
     $reset_only = !empty($data['_reset_only']);
 
     if ($reset_only) {
@@ -96,6 +103,13 @@ function handle_save_guard_account(PDO $pdo, array $data, int $user_id, string $
 // ── Delete Guard Account ─────────────────────────────────────────────────────
 
 function handle_delete_guard_account(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
+    // Defense-in-depth: refuse deletion unless the central gate granted access
+    // (or the caller is superadmin). Prevents unauthorized guard-account removal.
+    if (!$granted && $role !== 'superadmin') {
+        http_response_code(403);
+        return ['status' => 'error', 'message' => 'You do not have permission to perform this action.'];
+    }
+
     $guard_id = (int)($data['uuid'] ?? 0);
     if (empty($guard_id)) {
         http_response_code(400);

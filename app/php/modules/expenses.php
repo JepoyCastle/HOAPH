@@ -20,15 +20,15 @@ function handle_get_expenses(PDO $pdo, array $data, int $user_id, string $role, 
     $sql    = "SELECT e.*, u.username AS created_by
                FROM expenses e
                LEFT JOIN users u ON e.created_by_user_id = u.id
-               WHERE YEAR(e.expense_date) = ?";
-    $params = [$year];
-
+               WHERE e.expense_date >= ? AND e.expense_date < ?";
     if (!empty($month) && $month !== 'all') {
-        $sql     .= ' AND MONTH(e.expense_date) = ?';
-        $params[] = (int)$month;
+        [$rangeStart, $rangeEnd] = hoa_month_range($year, (int)$month);
+    } else {
+        [$rangeStart, $rangeEnd] = hoa_year_range($year);
     }
+    $params = [$rangeStart, $rangeEnd];
 
-    $sql .= ' ORDER BY e.expense_date DESC';
+    $sql .= ' ORDER BY e.expense_date DESC LIMIT 1000';
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
 
