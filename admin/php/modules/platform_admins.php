@@ -7,6 +7,93 @@ declare(strict_types=1);
  */
 
 /**
+ * Record a platform-admin action in saas_platform_admin_actions.
+ *
+ * Best-effort: never throws to the caller (a missing audit table or DB hiccup
+ * must not break the underlying admin action).
+ *
+ * @param array<string,mixed> $payload
+ */
+function pa_audit(
+    PDO $pdo,
+    string $action,
+    ?int $tenant_id,
+    string $summary,
+    array $payload = [],
+    string $target_type = 'tenant',
+    ?int $target_id = null
+): void {
+    try {
+        $pdo->prepare(
+            'INSERT INTO saas_platform_admin_actions
+                (admin_id, admin_name, tenant_id, action, target_type, target_id,
+                 summary, payload, ip_address, user_agent, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())'
+        )->execute([
+            (int) ($_SESSION['platform_admin_id'] ?? 0),
+            (string) ($_SESSION['platform_admin_name'] ?? 'system'),
+            $tenant_id,
+            $action,
+            $target_type,
+            $target_id,
+            mb_substr($summary, 0, 500),
+            $payload ? json_encode($payload) : null,
+            $_SERVER['REMOTE_ADDR'] ?? null,
+            mb_substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255),
+        ]);
+    } catch (\Throwable $e) {
+        error_log('pa_audit failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Return recent platform-admin audit entries (newest first).
+ *
+ * @return array{status: string, data: array}
+ */
+function handle_get_audit_log(PDO $pdo, array $data): array
+{
+    $limit = (int) ($data['limit'] ?? 100);
+    $limit = max(1, min($limit, 500));
+
+    $action_filter = trim((string) ($data['action'] ?? ''));
+    $search        = trim((string) ($data['search'] ?? ''));
+    $where         = [];
+    $params        = [];
+
+    if ($action_filter !== '') {
+        if (!preg_match('/^[a-z0-9_]{1,64}$/', $action_filter)) {
+            http_response_code(400);
+            return ['status' => 'error', 'message' => 'Invalid action filter.'];
+        }
+        $where[]  = 'a.action = ?';
+        $params[] = $action_filter;
+    }
+    if ($search !== '') {
+        $escaped  = str_replace(['%', '_'], ['\\%', '\\_'], $search);
+        $where[]  = '(a.summary LIKE ? OR a.admin_name LIKE ? OR t.hoa_name LIKE ?)';
+        $like     = '%' . $escaped . '%';
+        $params[] = $like;
+        $params[] = $like;
+        $params[] = $like;
+    }
+
+    $where_sql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
+
+    $stmt = $pdo->prepare(
+        'SELECT a.id, a.admin_id, a.admin_name, a.tenant_id, t.hoa_name AS tenant_name,
+                a.action, a.target_type, a.target_id, a.summary, a.ip_address, a.created_at
+         FROM saas_platform_admin_actions a
+         LEFT JOIN saas_tenants t ON t.id = a.tenant_id
+         ' . $where_sql . '
+         ORDER BY a.id DESC
+         LIMIT ' . $limit
+    );
+    $stmt->execute($params);
+    return ['status' => 'success', 'data' => $stmt->fetchAll()];
+}
+
+/**
  * List all platform admin accounts.
  *
  * @return array{status: string, data: array}
@@ -178,10 +265,25 @@ function handle_reset_platform_admin_password(PDO $pdo, array $data): array
         ['email_sent' => $sent],
         'platform_admin', $target_id);
 
+    // Only hand the raw link back to the caller when they're resetting their OWN
+    // account (equivalent to a self-service "resend my link"). Resetting a
+    // *different* admin's password must stay email-only — otherwise the
+    // requesting admin could use the returned URL to hijack the target's
+    // account instead of the target ever seeing it.
+    $is_self = ($self_id > 0 && $target_id === $self_id);
+    if ($is_self) {
+        return [
+            'status'     => 'success',
+            'message'    => $sent ? 'Reset email sent.' : 'Reset link generated (email failed).',
+            'reset_url'  => $reset_url,
+            'expires_at' => $expires_at,
+        ];
+    }
+
     return [
-        'status'     => 'success',
-        'message'    => $sent ? 'Reset email sent.' : 'Reset link generated (email failed).',
-        'reset_url'  => $reset_url,
-        'expires_at' => $expires_at,
+        'status'  => 'success',
+        'message' => $sent
+            ? 'Reset email sent to ' . $u['email'] . '.'
+            : 'Could not email the reset link (SMTP failure) — use scripts/platform_admin_tool.php on the VPS to recover this account instead.',
     ];
 }

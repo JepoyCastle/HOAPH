@@ -23,12 +23,15 @@ function handle_platform_login(PDO $pdo, array $data): array
         return ['status' => 'error', 'message' => 'Username and password are required.'];
     }
 
-    // Rate limiting: max 10 attempts per IP in 15 min
-    $ip     = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-    $window = date('Y-m-d H:i:s', strtotime('-15 minutes'));
+    // Rate limiting is isolated from tenant-app logins via the pa: prefix.
+    // Only failed attempts are recorded — successful sign-ins must not lock the account.
+    $ip          = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+    $window      = date('Y-m-d H:i:s', strtotime('-15 minutes'));
+    $attempt_key = platform_admin_attempt_key($username);
 
     $stmt = $pdo->prepare(
-        'SELECT COUNT(*) FROM saas_login_attempts WHERE ip_address = ? AND attempted_at > ?'
+        "SELECT COUNT(*) FROM saas_login_attempts
+         WHERE ip_address = ? AND email LIKE 'pa:%' AND attempted_at > ?"
     );
     $stmt->execute([$ip, $window]);
     if ((int) $stmt->fetchColumn() >= 10) {
@@ -36,19 +39,14 @@ function handle_platform_login(PDO $pdo, array $data): array
         return ['status' => 'error', 'message' => 'Too many attempts. Please try again later.'];
     }
 
-    // Per-username lockout: 5 attempts per username per 15 min
     $stmt = $pdo->prepare(
         'SELECT COUNT(*) FROM saas_login_attempts WHERE email = ? AND attempted_at > ?'
     );
-    $stmt->execute([$username, $window]);
+    $stmt->execute([$attempt_key, $window]);
     if ((int) $stmt->fetchColumn() >= 5) {
         http_response_code(429);
         return ['status' => 'error', 'message' => 'Account temporarily locked. Try again later.'];
     }
-
-    // Record attempt (reuse email column for username — it's just for rate limiting)
-    $pdo->prepare('INSERT INTO saas_login_attempts (ip_address, email, attempted_at) VALUES (?, ?, NOW())')
-        ->execute([$ip, $username]);
 
     $stmt = $pdo->prepare(
         'SELECT id, tenant_id, full_name, email, password_hash, role, is_platform_admin
@@ -66,6 +64,8 @@ function handle_platform_login(PDO $pdo, array $data): array
     }
 
     if (!$valid) {
+        $pdo->prepare('INSERT INTO saas_login_attempts (ip_address, email, attempted_at) VALUES (?, ?, NOW())')
+            ->execute([$ip, $attempt_key]);
         http_response_code(401);
         return ['status' => 'error', 'message' => 'Invalid username or password.'];
     }
@@ -103,4 +103,12 @@ function handle_platform_logout(): array
     }
     session_destroy();
     return ['status' => 'success'];
+}
+
+/**
+ * Namespace platform-admin lockout rows so tenant SaaS logins cannot lock this panel.
+ */
+function platform_admin_attempt_key(string $username): string
+{
+    return 'pa:' . $username;
 }

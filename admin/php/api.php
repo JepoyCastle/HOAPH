@@ -45,13 +45,21 @@ if (!file_exists($db_path)) {
     // Fallback: on VPS, the path may differ
     $db_path = '/var/www/hoaph/php/db.php';
 }
-require_once $db_path;
-
-require_once __DIR__ . '/modules/platform_auth.php';
-require_once __DIR__ . '/modules/platform_password.php';
-require_once __DIR__ . '/modules/platform_tenants.php';
-require_once __DIR__ . '/modules/platform_files.php';
-require_once __DIR__ . '/modules/platform_stats.php';
+try {
+    require_once $db_path;
+    require_once __DIR__ . '/modules/platform_auth.php';
+    require_once __DIR__ . '/modules/platform_password.php';
+    require_once __DIR__ . '/modules/platform_tenants.php';
+    require_once __DIR__ . '/modules/platform_files.php';
+    require_once __DIR__ . '/modules/platform_stats.php';
+    require_once __DIR__ . '/modules/platform_admins.php';
+    require_once __DIR__ . '/modules/platform_tenant_actions.php';
+} catch (\Throwable $e) {
+    error_log('Platform Admin API bootstrap error: ' . $e->getMessage());
+    http_response_code(500);
+    echo json_encode(['status' => 'error', 'message' => 'An unexpected error occurred.']);
+    exit;
+}
 
 // ── Request parsing ──────────────────────────────────────────────────────────
 $method = $_SERVER['REQUEST_METHOD'];
@@ -149,6 +157,10 @@ try {
             $response = handle_update_tenant($pdo, $input);
             break;
 
+        case 'tenant_action':
+            $response = handle_tenant_action($pdo, $input);
+            break;
+
         case 'get_tenant_stats':
             $response = handle_get_tenant_stats($pdo);
             break;
@@ -165,6 +177,28 @@ try {
         // ── Platform Stats ───────────────────────────────────────────────
         case 'get_platform_stats':
             $response = handle_get_platform_stats($pdo);
+            break;
+
+        // ── Platform Admins ──────────────────────────────────────────────
+        case 'list_platform_admins':
+            $response = handle_list_platform_admins($pdo);
+            break;
+
+        case 'create_platform_admin':
+            $response = handle_create_platform_admin($pdo, $input);
+            break;
+
+        case 'revoke_platform_admin':
+            $response = handle_revoke_platform_admin($pdo, $input);
+            break;
+
+        case 'reset_platform_admin_password':
+            $response = handle_reset_platform_admin_password($pdo, $input);
+            break;
+
+        // ── Audit Log ────────────────────────────────────────────────────
+        case 'get_audit_log':
+            $response = handle_get_audit_log($pdo, $input);
             break;
 
         default:

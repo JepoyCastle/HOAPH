@@ -59,24 +59,71 @@ function handle_get_platform_stats(PDO $pdo): array
     );
     $stats['monthly_revenue'] = $stmt->fetchAll();
 
-    // Recent registrations (last 30 days)
+    // Recent registrations
     $stmt = $pdo->query(
         "SELECT COUNT(*) FROM saas_tenants WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)"
     );
     $stats['new_tenants_30d'] = (int) $stmt->fetchColumn();
 
+    $stmt = $pdo->query(
+        "SELECT COUNT(*) FROM saas_tenants WHERE created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)"
+    );
+    $stats['new_tenants_7d'] = (int) $stmt->fetchColumn();
+
+    // Recurring revenue from live subscriptions (yearly normalized to monthly)
+    $stmt = $pdo->query(
+        "SELECT COALESCE(SUM(
+                    CASE
+                        WHEN billing_cycle IN ('yearly', 'annual', 'annually') THEN amount / 12
+                        ELSE amount
+                    END
+                ), 0)
+         FROM saas_subscriptions
+         WHERE status IN ('active', 'trialing')"
+    );
+    $stats['mrr'] = (float) $stmt->fetchColumn();
+    $stats['arr'] = $stats['mrr'] * 12;
+
+    $stmt = $pdo->query(
+        "SELECT COALESCE(SUM(amount), 0) FROM saas_payments WHERE status = 'paid'"
+    );
+    $stats['revenue_total'] = (float) $stmt->fetchColumn();
+
     // Tenants with trial ending in 7 days
     $stmt = $pdo->query(
-        "SELECT t.id, t.hoa_name, t.slug, s.trial_ends_at
+        "SELECT t.id, t.hoa_name, t.slug, COALESCE(s.trial_ends_at, t.trial_ends_at) AS trial_ends_at
          FROM saas_tenants t
-         JOIN saas_subscriptions s ON s.tenant_id = t.id AND s.status = 'trialing'
-         WHERE s.trial_ends_at BETWEEN NOW() AND DATE_ADD(NOW(), INTERVAL 7 DAY)
-         ORDER BY s.trial_ends_at"
+         LEFT JOIN saas_subscriptions s ON s.tenant_id = t.id AND s.status = 'trialing'
+         WHERE COALESCE(s.trial_ends_at, t.trial_ends_at) BETWEEN NOW() AND DATE_ADD(NOW(), INTERVAL 7 DAY)
+           AND (s.id IS NOT NULL OR t.plan = 'trial')
+         ORDER BY trial_ends_at"
     );
     $stats['trials_expiring_soon'] = $stmt->fetchAll();
 
-    // phpMyAdmin link
-    $stats['phpmyadmin_url'] = 'https://159.198.41.23/phpmyadmin';
+    $stmt = $pdo->query(
+        "SELECT id, hoa_name, slug, plan, status, created_at
+         FROM saas_tenants
+         ORDER BY created_at DESC
+         LIMIT 8"
+    );
+    $stats['recent_tenants'] = $stmt->fetchAll();
+
+    $stats['recent_actions'] = [];
+    try {
+        $stmt = $pdo->query(
+            "SELECT a.admin_name, a.action, a.summary, a.tenant_id, a.created_at,
+                    t.hoa_name AS tenant_name
+             FROM saas_platform_admin_actions a
+             LEFT JOIN saas_tenants t ON t.id = a.tenant_id
+             ORDER BY a.id DESC
+             LIMIT 8"
+        );
+        $stats['recent_actions'] = $stmt->fetchAll();
+    } catch (\Throwable $e) {
+        error_log('Platform stats: recent_actions unavailable: ' . $e->getMessage());
+    }
+
+    $stats['phpmyadmin_url'] = 'https://admin.hoaph.site/#phpmyadmin';
 
     return ['status' => 'success', 'data' => $stats];
 }

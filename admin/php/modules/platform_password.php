@@ -8,15 +8,37 @@ declare(strict_types=1);
  * and is_email_verified=1 can receive reset emails.
  */
 
-// ── PHPMailer bootstrap ───────────────────────────────────────────────────────
-if (!class_exists('PHPMailer\PHPMailer\PHPMailer')) {
-    $pm = '/var/www/hoaph-app/PHPMailer/';
-    require_once $pm . 'Exception.php';
-    require_once $pm . 'PHPMailer.php';
-    require_once $pm . 'SMTP.php';
+/**
+ * Load PHPMailer from the local tree, Composer vendor, then known VPS paths.
+ * Must not fatal if the library is missing — that used to 500 the entire
+ * admin API (including login / forgot-password) with an empty body.
+ */
+function platform_ensure_phpmailer(): bool
+{
+    if (class_exists(\PHPMailer\PHPMailer\PHPMailer::class, false)) {
+        return true;
+    }
+    $root = dirname(__DIR__, 3);
+    $candidates = [
+        $root . '/app/PHPMailer/',
+        $root . '/app/php/PHPMailer/',
+        $root . '/PHPMailer/',
+        $root . '/vendor/phpmailer/phpmailer/src/',
+        '/var/www/hoaph-app/php/PHPMailer/',
+        '/var/www/hoaph-app/PHPMailer/',
+        '/var/www/hoaph/PHPMailer/',
+        '/var/www/hoaph/vendor/phpmailer/phpmailer/src/',
+    ];
+    foreach ($candidates as $pm) {
+        if (is_file($pm . 'PHPMailer.php') && is_file($pm . 'Exception.php') && is_file($pm . 'SMTP.php')) {
+            require_once $pm . 'Exception.php';
+            require_once $pm . 'PHPMailer.php';
+            require_once $pm . 'SMTP.php';
+            return class_exists(\PHPMailer\PHPMailer\PHPMailer::class, false);
+        }
+    }
+    return false;
 }
-use PHPMailer\PHPMailer\PHPMailer;
-use PHPMailer\PHPMailer\Exception as PHPMailerException;
 
 /**
  * Send a "forgot password" reset email to a platform admin.
@@ -229,12 +251,16 @@ function handle_platform_change_password(PDO $pdo, array $data, int $admin_id): 
     $row = $stmt->fetch();
 
     if (!$row || !password_verify($current, $row['password_hash'])) {
-        http_response_code(401);
+        http_response_code(403);
         return ['status' => 'error', 'message' => 'Current password is incorrect.'];
     }
 
     $pdo->prepare('UPDATE saas_users SET password_hash = ? WHERE id = ?')
         ->execute([password_hash($new_pw, PASSWORD_BCRYPT), $admin_id]);
+
+    if (function_exists('pa_audit')) {
+        pa_audit($pdo, 'change_password', null, 'Platform admin changed their own password', [], 'platform_admin', $admin_id);
+    }
 
     return ['status' => 'success', 'message' => 'Password changed successfully.'];
 }
@@ -249,7 +275,21 @@ function handle_platform_change_password(PDO $pdo, array $data, int $admin_id): 
  */
 function send_platform_admin_reset_email(string $to_email, string $to_name, string $token): bool
 {
-    $cfg = require '/etc/hoaph-saas/config.php';
+    $cfg_path = '/etc/hoaph-saas/config.php';
+    if (!is_file($cfg_path)) {
+        error_log('Platform admin password reset email skipped: SaaS config not found');
+        return false;
+    }
+    $cfg = require $cfg_path;
+    if (!is_array($cfg)) {
+        error_log('Platform admin password reset email skipped: SaaS config is invalid');
+        return false;
+    }
+
+    if (!platform_ensure_phpmailer()) {
+        error_log('Platform admin password reset email skipped: PHPMailer not available');
+        return false;
+    }
 
     // Reset URL points to admin panel (hash/token format matches JS router)
     $admin_url = rtrim($cfg['admin_url'] ?? str_replace('hoaph.site', 'admin.hoaph.site', rtrim($cfg['app_url'] ?? '', '/')), '/');
@@ -277,7 +317,7 @@ function send_platform_admin_reset_email(string $to_email, string $to_name, stri
     </div>
     HTML;
 
-    $mail = new PHPMailer(true);
+    $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
     try {
         $mail->isSMTP();
         $mail->Host       = $cfg['smtp_host']   ?? 'smtp.gmail.com';
@@ -301,7 +341,7 @@ function send_platform_admin_reset_email(string $to_email, string $to_name, stri
         $mail->AltBody  = "Reset your platform admin password: $reset_url\n\nThis link expires in 1 hour.";
         $mail->send();
         return true;
-    } catch (PHPMailerException $e) {
+    } catch (\Throwable $e) {
         error_log('Platform admin password reset email failed for ' . $to_email . ': ' . $e->getMessage());
         return false;
     }

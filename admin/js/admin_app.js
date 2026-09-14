@@ -8,6 +8,7 @@ const PlatformAdmin = {
     currentPage: 'dashboard',
     tenantsCache: null,
     statsCache: null,
+    navToken: 0,
 
     // ── Bootstrap ────────────────────────────────────────────────────────────
     async init() {
@@ -46,16 +47,33 @@ const PlatformAdmin = {
             : url;
 
         const res = await fetch(finalUrl, opts);
-        if (res.status === 401) {
-            this.user = null;
-            this.render();
-            return null;
+        const text = await res.text();
+        let parsed = null;
+        if (text) {
+            try {
+                parsed = JSON.parse(text);
+            } catch {
+                throw new Error('Invalid API response');
+            }
+        } else if (res.status !== 204) {
+            throw new Error('Empty API response');
         }
-        return res.json();
+
+        // Failed login / wrong current password also use 401/403. Only a
+        // mid-session 401 should dump the operator back to the login screen.
+        const authActions = ['login', 'forgot_password', 'validate_reset_token', 'reset_password', 'change_password'];
+        if (res.status === 401 && this.user && !authActions.includes(action)) {
+            this.user = null;
+            this.csrfToken = '';
+            this.toast(parsed?.message || 'Session expired. Please sign in again.', 'warning');
+            this.render();
+        }
+        return parsed;
     },
 
     // ── Router ───────────────────────────────────────────────────────────────
     navigate() {
+        const token = ++this.navToken;
         const hash = (location.hash || '#dashboard').replace('#', '');
         const [page, ...rest] = hash.split('/');
         this.currentPage = page;
@@ -78,22 +96,26 @@ const PlatformAdmin = {
         const content = document.getElementById('main-content');
         if (!content) return;
 
-        // Update active sidebar link
+        const sidebarPage = page === 'tenant' ? 'tenants' : page;
         document.querySelectorAll('.sidebar .nav-link').forEach(el => {
-            el.classList.toggle('active', /** @type {HTMLElement} */ (el).dataset.page === page);
+            el.classList.toggle('active', /** @type {HTMLElement} */ (el).dataset.page === sidebarPage);
         });
 
         switch (page) {
-            case 'dashboard':        this.renderDashboard(content); break;
-            case 'tenants':          this.renderTenants(content); break;
-            case 'tenant':           this.renderTenantDetail(content, rest[0], rest[1] || 'overview'); break;
-            case 'admins':           this.renderPlatformAdmins(content); break;
-            case 'audit':            this.renderAuditLog(content); break;
-            case 'files':            this.renderFileBrowser(content); break;
-            case 'phpmyadmin':       this.renderPhpMyAdmin(content); break;
+            case 'dashboard':        this.renderDashboard(content, token); break;
+            case 'tenants':          this.renderTenants(content, token); break;
+            case 'tenant':           this.renderTenantDetail(content, rest[0], rest[1] || 'overview', token); break;
+            case 'admins':           this.renderPlatformAdmins(content, token); break;
+            case 'audit':            this.renderAuditLog(content, token); break;
+            case 'files':            this.renderFileBrowser(content, token); break;
+            case 'phpmyadmin':       this.renderPhpMyAdmin(content, token); break;
             case 'change-password':  this.renderChangePassword(content); break;
-            default:                 this.renderDashboard(content); break;
+            default:                 this.renderDashboard(content, token); break;
         }
+    },
+
+    isNavCurrent(token) {
+        return token === this.navToken;
     },
 
     // ── Layout ───────────────────────────────────────────────────────────────
@@ -107,6 +129,7 @@ const PlatformAdmin = {
             <button id="sidebar-toggle" class="btn btn-dark d-md-none position-fixed" style="top:.5rem;left:.5rem;z-index:200;padding:.25rem .55rem;" aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="false">
                 <i class="bi bi-list"></i>
             </button>
+            <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
             <nav class="sidebar" id="sidebar" aria-label="Admin navigation">
                 <div class="brand">
                     <i class="bi bi-buildings me-2"></i>HOA PH Admin
@@ -148,12 +171,17 @@ const PlatformAdmin = {
         // and choosing a destination closes it again.
         const _sbToggle = document.getElementById('sidebar-toggle');
         const _sb = document.getElementById('sidebar');
-        _sbToggle?.addEventListener('click', () => {
-            const shown = _sb?.classList.toggle('show');
-            _sbToggle.setAttribute('aria-expanded', shown ? 'true' : 'false');
-        });
+        const _sbBackdrop = document.getElementById('sidebar-backdrop');
+        const setSidebar = (open) => {
+            _sb?.classList.toggle('show', open);
+            _sbBackdrop?.classList.toggle('show', open);
+            if (_sbBackdrop) _sbBackdrop.hidden = !open;
+            _sbToggle?.setAttribute('aria-expanded', open ? 'true' : 'false');
+        };
+        _sbToggle?.addEventListener('click', () => setSidebar(!_sb?.classList.contains('show')));
+        _sbBackdrop?.addEventListener('click', () => setSidebar(false));
         document.querySelectorAll('#sidebar .nav-link').forEach(link => {
-            link.addEventListener('click', () => _sb?.classList.remove('show'));
+            link.addEventListener('click', () => setSidebar(false));
         });
 
         document.getElementById('logout-link')?.addEventListener('click', async (e) => {
@@ -168,35 +196,49 @@ const PlatformAdmin = {
     // ── Login ────────────────────────────────────────────────────────────────
     renderLogin() {
         document.getElementById('app').innerHTML = `
+            <div class="login-wrap">
             <div id="login-page">
-                <div class="card bg-dark border-secondary">
+                <div class="card">
                     <div class="card-body p-4">
                         <div class="text-center mb-4">
                             <i class="bi bi-buildings fs-1 text-primary"></i>
-                            <h4 class="mt-2">Platform Admin</h4>
-                            <small class="text-muted">HOA PH SaaS Management</small>
+                            <h1 class="h4 mt-2 mb-1">Platform Admin</h1>
+                            <small class="text-secondary">HOA PH SaaS Management</small>
                         </div>
                         <form id="login-form">
                             <div class="mb-3">
-                                <label class="form-label">Username</label>
+                                <label class="form-label" for="login-username">Username</label>
                                 <input type="text" class="form-control" id="login-username" required autofocus autocomplete="username">
                             </div>
                             <div class="mb-3">
-                                <label class="form-label">Password</label>
-                                <input type="password" class="form-control" id="login-password" required autocomplete="current-password">
+                                <label class="form-label" for="login-password">Password</label>
+                                <div class="input-group">
+                                    <input type="password" class="form-control" id="login-password" required autocomplete="current-password">
+                                    <button class="btn btn-outline-secondary" type="button" id="login-toggle-pw" aria-label="Show password"><i class="bi bi-eye"></i></button>
+                                </div>
                             </div>
-                            <div id="login-error" class="alert alert-danger small d-none"></div>
+                            <div id="login-error" class="alert alert-danger small d-none" role="alert"></div>
                             <button type="submit" class="btn btn-primary w-100" id="login-btn">
                                 <i class="bi bi-shield-lock me-1"></i>Sign In
                             </button>
                             <div class="text-center mt-3">
-                                <a href="#forgot-password" class="text-muted small">Forgot password?</a>
+                                <a href="#forgot-password" class="text-secondary small">Forgot password?</a>
                             </div>
                         </form>
                     </div>
                 </div>
             </div>
+            </div>
         `;
+
+        document.getElementById('login-toggle-pw')?.addEventListener('click', () => {
+            const input = /** @type {HTMLInputElement} */ (document.getElementById('login-password'));
+            const btn = document.getElementById('login-toggle-pw');
+            const show = input.type === 'password';
+            input.type = show ? 'text' : 'password';
+            if (btn) btn.innerHTML = `<i class="bi bi-eye${show ? '-slash' : ''}"></i>`;
+            btn?.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+        });
 
         document.getElementById('login-form').addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -234,13 +276,14 @@ const PlatformAdmin = {
     // ── Forgot Password ──────────────────────────────────────────────────────
     renderForgotPassword() {
         document.getElementById('app').innerHTML = `
+            <div class="login-wrap">
             <div id="login-page">
-                <div class="card bg-dark border-secondary">
+                <div class="card">
                     <div class="card-body p-4">
                         <div class="text-center mb-4">
                             <i class="bi bi-buildings fs-1 text-primary"></i>
-                            <h4 class="mt-2">Reset Password</h4>
-                            <small class="text-muted">Platform Admin — HOA PH</small>
+                            <h1 class="h4 mt-2 mb-1">Reset Password</h1>
+                            <small class="text-secondary">Platform Admin — HOA PH</small>
                         </div>
                         <form id="forgot-form">
                             <div class="mb-3">
@@ -252,17 +295,18 @@ const PlatformAdmin = {
                                 <i class="bi bi-envelope me-1"></i>Send Reset Link
                             </button>
                             <div class="text-center mt-3">
-                                <a href="#" class="text-muted small" id="back-to-login">Back to login</a>
+                                <a href="#dashboard" class="text-secondary small" id="back-to-login">Back to login</a>
                             </div>
                         </form>
                     </div>
                 </div>
             </div>
+            </div>
         `;
 
         document.getElementById('back-to-login').addEventListener('click', (e) => {
             e.preventDefault();
-            history.replaceState(null, '', location.pathname + location.search);
+            location.hash = '';
             this.renderLogin();
         });
 
@@ -302,13 +346,14 @@ const PlatformAdmin = {
     // ── Reset Password (from email link) ─────────────────────────────────────
     renderResetPassword(token) {
         document.getElementById('app').innerHTML = `
+            <div class="login-wrap">
             <div id="login-page">
-                <div class="card bg-dark border-secondary">
+                <div class="card">
                     <div class="card-body p-4">
                         <div class="text-center mb-4">
                             <i class="bi bi-buildings fs-1 text-primary"></i>
-                            <h4 class="mt-2">Choose New Password</h4>
-                            <small class="text-muted">Platform Admin — HOA PH</small>
+                            <h1 class="h4 mt-2 mb-1">Choose New Password</h1>
+                            <small class="text-secondary">Platform Admin — HOA PH</small>
                         </div>
                         <div id="reset-checking" class="text-center py-3">
                             <div class="spinner-border spinner-border-sm me-2"></div>Validating link...
@@ -333,6 +378,7 @@ const PlatformAdmin = {
                         </div>
                     </div>
                 </div>
+            </div>
             </div>
         `;
 
@@ -403,16 +449,16 @@ const PlatformAdmin = {
                         <div class="card-body p-4">
                             <form id="change-pw-form">
                                 <div class="mb-3">
-                                    <label class="form-label">Current Password</label>
-                                    <input type="password" class="form-control" id="cpw-current" required>
+                                    <label class="form-label" for="cpw-current">Current Password</label>
+                                    <input type="password" class="form-control" id="cpw-current" required autocomplete="current-password">
                                 </div>
                                 <div class="mb-3">
-                                    <label class="form-label">New Password</label>
-                                    <input type="password" class="form-control" id="cpw-new" minlength="8" required>
+                                    <label class="form-label" for="cpw-new">New Password</label>
+                                    <input type="password" class="form-control" id="cpw-new" minlength="8" required autocomplete="new-password">
                                 </div>
                                 <div class="mb-3">
-                                    <label class="form-label">Confirm New Password</label>
-                                    <input type="password" class="form-control" id="cpw-confirm" minlength="8" required>
+                                    <label class="form-label" for="cpw-confirm">Confirm New Password</label>
+                                    <input type="password" class="form-control" id="cpw-confirm" minlength="8" required autocomplete="new-password">
                                 </div>
                                 <div id="cpw-msg" class="alert small d-none"></div>
                                 <button type="submit" class="btn btn-primary w-100" id="cpw-btn">
@@ -447,6 +493,10 @@ const PlatformAdmin = {
                 if (res?.status === 'success') {
                     btn.innerHTML = '<i class="bi bi-check me-1"></i>Password Updated';
                     /** @type {HTMLFormElement} */ (document.getElementById('change-pw-form')).reset();
+                    setTimeout(() => {
+                        btn.disabled = false;
+                        btn.innerHTML = '<i class="bi bi-lock me-1"></i>Update Password';
+                    }, 1500);
                 } else {
                     btn.disabled = false;
                     btn.innerHTML = '<i class="bi bi-lock me-1"></i>Update Password';
@@ -462,7 +512,7 @@ const PlatformAdmin = {
     },
 
     // ── Dashboard ────────────────────────────────────────────────────────────
-    async renderDashboard(container) {
+    async renderDashboard(container, token = this.navToken) {
         container.innerHTML = `
             <div class="topbar">
                 <h4 class="mb-0"><i class="bi bi-speedometer2 me-2"></i>Dashboard</h4>
@@ -472,8 +522,12 @@ const PlatformAdmin = {
         `;
 
         const res = await this.api('get_platform_stats');
+        if (!this.isNavCurrent(token)) return;
         if (res?.status !== 'success') {
-            container.innerHTML += '<div class="alert alert-danger">Failed to load stats.</div>';
+            container.innerHTML = `
+                <div class="topbar"><h4 class="mb-0"><i class="bi bi-speedometer2 me-2"></i>Dashboard</h4></div>
+                <div class="alert alert-danger">Failed to load stats.</div>
+            `;
             return;
         }
 
@@ -490,16 +544,16 @@ const PlatformAdmin = {
             <!-- Stat Cards -->
             <div class="row g-3 mb-4">
                 <div class="col-6 col-lg-3">
-                    <div class="stat-card">
+                    <a href="#tenants" class="stat-card clickable d-block">
                         <div class="stat-value text-primary">${s.total_tenants || 0}</div>
                         <div class="stat-label">Total Tenants</div>
-                    </div>
+                    </a>
                 </div>
                 <div class="col-6 col-lg-3">
-                    <div class="stat-card">
+                    <a href="#tenants" class="stat-card clickable d-block" id="dash-filter-active">
                         <div class="stat-value text-success">${byStatus['active'] || 0}</div>
                         <div class="stat-label">Active</div>
-                    </div>
+                    </a>
                 </div>
                 <div class="col-6 col-lg-3">
                     <div class="stat-card">
@@ -611,6 +665,28 @@ const PlatformAdmin = {
             </div>
             ` : ''}
 
+            ${(s.recent_tenants || []).length ? `
+            <div class="card bg-dark border-secondary mb-4">
+                <div class="card-header d-flex justify-content-between"><strong>Recent Tenants</strong><a href="#tenants" class="small text-info">View all →</a></div>
+                <div class="card-body p-0">
+                    <table class="table table-dark-custom table-sm mb-0">
+                        <thead><tr><th scope="col">HOA Name</th><th scope="col">Slug</th><th scope="col">Plan</th><th scope="col">Status</th><th scope="col">Created</th></tr></thead>
+                        <tbody>
+                            ${s.recent_tenants.map(t => `
+                                <tr>
+                                    <td><a href="#tenant/${t.id}" class="text-info">${this.esc(t.hoa_name)}</a></td>
+                                    <td class="text-muted small">${this.esc(t.slug)}</td>
+                                    <td><span class="badge badge-plan-${t.plan}">${t.plan}</span></td>
+                                    <td><span class="badge badge-status-${t.status}">${t.status}</span></td>
+                                    <td class="small text-muted">${new Date(t.created_at).toLocaleDateString()}</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            ` : '<div class="alert alert-secondary">No tenants yet. New HOA signups will appear here.</div>'}
+
             <!-- Recent Admin Actions -->
             ${(s.recent_actions || []).length ? `
             <div class="card bg-dark border-secondary">
@@ -624,7 +700,7 @@ const PlatformAdmin = {
                                     <td class="small">${new Date(a.created_at).toLocaleString()}</td>
                                     <td class="small">${this.esc(a.admin_name)}</td>
                                     <td><span class="badge bg-secondary">${this.esc(a.action)}</span></td>
-                                    <td class="small">${a.tenant_id ? `<a href="#tenant/${a.tenant_id}" class="text-info">#${a.tenant_id}</a> · ` : ''}${this.esc(a.summary)}</td>
+                                    <td class="small">${a.tenant_id ? `<a href="#tenant/${a.tenant_id}" class="text-info">${this.esc(a.tenant_name || '#' + a.tenant_id)}</a> · ` : ''}${this.esc(a.summary)}</td>
                                 </tr>
                             `).join('')}
                         </tbody>
@@ -636,14 +712,14 @@ const PlatformAdmin = {
     },
 
     // ── Tenants List ─────────────────────────────────────────────────────────
-    async renderTenants(container) {
+    async renderTenants(container, token = this.navToken) {
         container.innerHTML = `
             <div class="topbar">
                 <h4 class="mb-0"><i class="bi bi-building me-2"></i>Tenants</h4>
             </div>
             <div class="row g-2 mb-3">
                 <div class="col-md-4">
-                    <input type="text" class="form-control form-control-sm" id="tenant-search" placeholder="Search by name, slug, or DB...">
+                    <input type="text" class="form-control form-control-sm" id="tenant-search" placeholder="Search name, slug, owner, or email...">
                 </div>
                 <div class="col-md-3">
                     <select class="form-select form-select-sm" id="tenant-status-filter">
@@ -688,6 +764,7 @@ const PlatformAdmin = {
             tbl.innerHTML = '<div class="text-center p-4"><div class="spinner-border"></div></div>';
 
             const res = await this.api('get_tenants', { search, status, plan, tag });
+            if (!this.isNavCurrent(token)) return;
             if (res?.status !== 'success') {
                 tbl.innerHTML = '<div class="alert alert-danger">Failed to load tenants.</div>';
                 return;
@@ -719,9 +796,7 @@ const PlatformAdmin = {
                         </thead>
                         <tbody>
                             ${tenants.map(t => {
-                                const trialBadge = t.trial_days_remaining != null && t.plan === 'trial'
-                                    ? `<span class="badge ${t.trial_days_remaining <= 3 ? 'bg-danger' : t.trial_days_remaining <= 7 ? 'bg-warning text-dark' : 'bg-secondary'} ms-1" title="Trial days remaining">${t.trial_days_remaining}d</span>`
-                                    : '';
+                                const trialBadge = this.trialBadge(t);
                                 const verifiedIcon = t.owner_email_verified
                                     ? '<i class="bi bi-patch-check-fill text-success" title="Email verified"></i>'
                                     : '<i class="bi bi-exclamation-circle text-warning" title="Email not verified"></i>';
@@ -779,12 +854,13 @@ const PlatformAdmin = {
     },
 
     // ── Tenant Detail ────────────────────────────────────────────────────────
-    async renderTenantDetail(container, tenantId, activeTab = 'overview') {
+    async renderTenantDetail(container, tenantId, activeTab = 'overview', token = this.navToken) {
         if (!tenantId) { location.hash = '#tenants'; return; }
 
         container.innerHTML = '<div class="text-center p-5"><div class="spinner-border"></div></div>';
 
         const res = await this.api('get_tenant_detail', { tenant_id: tenantId });
+        if (!this.isNavCurrent(token)) return;
         if (res?.status !== 'success') {
             container.innerHTML = `<div class="alert alert-danger">${this.esc(res?.message || 'Failed to load tenant.')}</div>`;
             return;
@@ -794,15 +870,14 @@ const PlatformAdmin = {
         const creds = t.db_credentials;
         const dbHealth = t.db_health || { status: 'unknown', message: '' };
         const dbBadge = ({ ok: 'success', degraded: 'warning text-dark', error: 'danger', unknown: 'secondary' })[dbHealth.status] || 'secondary';
-        const trialPill = t.trial_days_remaining != null
-            ? `<span class="badge ${t.trial_days_remaining <= 3 ? 'bg-danger' : t.trial_days_remaining <= 7 ? 'bg-warning text-dark' : 'bg-secondary'} ms-1">Trial: ${t.trial_days_remaining}d left</span>` : '';
+        const trialPill = this.trialBadge(t, true);
 
         container.innerHTML = `
             <div class="topbar">
                 <div>
                     <a href="#tenants" class="text-muted small"><i class="bi bi-arrow-left me-1"></i>Back to Tenants</a>
                     <h4 class="mb-0 mt-1">${this.esc(t.hoa_name)} ${trialPill}
-                        <span class="badge bg-${dbBadge} ms-1"><i class="bi bi-database me-1"></i>${this.esc(dbHealth.status)}</span>
+                        <span class="badge bg-${dbBadge} ms-1" id="db-health-badge"><i class="bi bi-database me-1"></i>${this.esc(dbHealth.status)}</span>
                     </h4>
                 </div>
                 <div class="d-flex gap-2">
@@ -817,6 +892,20 @@ const PlatformAdmin = {
                 <div class="col-md-3"><div class="stat-card"><div class="stat-value text-info">${t.homeowner_count ?? '—'}</div><div class="stat-label">Homeowners</div></div></div>
                 <div class="col-md-3"><div class="stat-card"><div class="stat-value text-success">₱${this.formatMoney(t.paid_total || 0)}</div><div class="stat-label">Paid Lifetime</div></div></div>
                 <div class="col-md-3"><div class="stat-card"><div class="stat-value text-warning">${t.db_size_mb != null ? t.db_size_mb + ' MB' : '—'}</div><div class="stat-label">DB Size</div></div></div>
+            </div>
+
+            <!-- Onboarding completeness (read-only — officer roster + COA have no in-app management screen yet, so this is visibility for support, not an action to take) -->
+            <div class="card bg-dark border-secondary mb-3">
+                <div class="card-body py-2 d-flex align-items-center flex-wrap gap-3 small">
+                    <strong class="text-muted"><i class="bi bi-clipboard-check me-1"></i>Onboarding:</strong>
+                    ${Number(t.wizard_completed) === 1
+                        ? '<span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>Setup wizard done</span>'
+                        : '<span class="badge bg-warning text-dark"><i class="bi bi-hourglass-split me-1"></i>Setup wizard pending</span>'}
+                    <span>${t.officer_count ?? 0} officer(s) on roster</span>
+                    ${t.coa_seeded
+                        ? '<span class="badge bg-success bg-opacity-25 text-success"><i class="bi bi-check-lg me-1"></i>Chart of Accounts seeded</span>'
+                        : '<span class="badge bg-warning bg-opacity-25 text-warning"><i class="bi bi-exclamation-triangle me-1"></i>Chart of Accounts empty</span>'}
+                </div>
             </div>
 
             <!-- Tabs -->
@@ -893,8 +982,8 @@ const PlatformAdmin = {
                                 <div class="mb-2"><small class="text-muted">Database</small><div class="cred-cell d-flex justify-content-between">${this.esc(creds.db_name)} <i class="bi bi-clipboard copy-btn" data-copy="${this.esc(creds.db_name)}" title="Copy"></i></div></div>
                                 <div class="mb-2"><small class="text-muted">User</small><div class="cred-cell d-flex justify-content-between">${this.esc(creds.db_user)} <i class="bi bi-clipboard copy-btn" data-copy="${this.esc(creds.db_user)}" title="Copy"></i></div></div>
                                 <div class="mb-2"><small class="text-muted">Password</small><div class="cred-cell">${this.esc(creds.db_pass_masked || '••••••••')}</div></div>
-                                <div class="alert alert-${dbBadge} small p-2 mb-0">${this.esc(dbHealth.message || '')}</div>
-                            ` : `<span class="text-muted">No credentials available.</span><div class="alert alert-${dbBadge} small p-2 mt-2 mb-0">${this.esc(dbHealth.message || '')}</div>`}
+                                <div class="alert alert-${dbBadge} small p-2 mb-0" id="db-health-alert">${this.esc(dbHealth.message || '')}</div>
+                            ` : `<span class="text-muted">No credentials available.</span><div class="alert alert-${dbBadge} small p-2 mt-2 mb-0" id="db-health-alert">${this.esc(dbHealth.message || '')}</div>`}
                         </div>
                     </div>
                 </div>
@@ -943,9 +1032,16 @@ const PlatformAdmin = {
         // Wire copy buttons
         container.querySelectorAll('.copy-btn').forEach(btn => {
             btn.addEventListener('click', () => {
-                navigator.clipboard.writeText(/** @type {HTMLElement} */ (btn).dataset.copy);
-                btn.className = 'bi bi-clipboard-check copy-btn text-success';
-                setTimeout(() => { btn.className = 'bi bi-clipboard copy-btn'; }, 2000);
+                const value = /** @type {HTMLElement} */ (btn).dataset.copy || '';
+                const done = () => {
+                    btn.className = 'bi bi-clipboard-check copy-btn text-success';
+                    setTimeout(() => { btn.className = 'bi bi-clipboard copy-btn'; }, 2000);
+                };
+                if (navigator.clipboard?.writeText) {
+                    navigator.clipboard.writeText(value).then(done).catch(() => this.toast('Copy failed', 'danger'));
+                } else {
+                    this.toast('Copy is not available in this browser', 'warning');
+                }
             });
         });
     },
@@ -1136,9 +1232,14 @@ const PlatformAdmin = {
         const payload = { tenant_id: Number.parseInt(tenantId), op };
 
         if (op === 'extend_trial') {
-            const days = globalThis.prompt('Extend trial by how many days?', '14');
-            if (!days) return;
-            payload.days = Number.parseInt(days);
+            const raw = globalThis.prompt('Extend trial by how many days?', '14');
+            if (raw === null) return;
+            const days = Number.parseInt(String(raw).trim(), 10);
+            if (!Number.isFinite(days) || days < 1 || days > 365) {
+                this.toast('Enter a whole number of days between 1 and 365.', 'warning');
+                return;
+            }
+            payload.days = days;
         }
         if (op === 'cancel' || op === 'suspend') {
             const reason = globalThis.prompt(`${labels[op]} — reason (optional):`, '');
@@ -1160,16 +1261,35 @@ const PlatformAdmin = {
         // Special-case responses
         if (op === 'set_temp_password' && res.temp_password) {
             globalThis.prompt('Temporary password (copy now — will not be shown again):', res.temp_password);
+            if (navigator.clipboard?.writeText) {
+                navigator.clipboard.writeText(res.temp_password).catch(() => {});
+            }
         } else if (op === 'send_password_reset' && res.reset_url) {
             globalThis.prompt('Password reset link:', res.reset_url);
         } else if (op === 'refresh_db_health' && res.data) {
+            // Patch the badge/alert in place — a full renderTenantDetail() reload would
+            // re-fetch from the backend, which doesn't persist this probe result, and the
+            // freshly-probed status would immediately be overwritten by "unknown" again.
+            const dbBadgeClass = ({ ok: 'success', degraded: 'warning text-dark', error: 'danger', unknown: 'secondary' })[res.data.status] || 'secondary';
+            const badge = document.getElementById('db-health-badge');
+            if (badge) {
+                badge.className = `badge bg-${dbBadgeClass} ms-1`;
+                badge.innerHTML = `<i class="bi bi-database me-1"></i>${this.esc(res.data.status)}`;
+            }
+            const alertBox = document.getElementById('db-health-alert');
+            if (alertBox) {
+                alertBox.className = `alert alert-${dbBadgeClass} small p-2 mb-0`;
+                alertBox.textContent = res.data.message || '';
+            }
             this.toast(`DB: ${res.data.message}`, res.data.status === 'ok' ? 'success' : 'warning');
         }
 
-        this.toast(res.message || 'Done', 'success');
+        if (op !== 'refresh_db_health') {
+            this.toast(res.message || 'Done', 'success');
+        }
 
         // Reload detail
-        if (op !== 'set_temp_password' && op !== 'send_password_reset') {
+        if (!['set_temp_password', 'send_password_reset', 'refresh_db_health'].includes(op)) {
             this.renderTenantDetail(container, tenantId, activeTab);
         }
     },
@@ -1177,7 +1297,7 @@ const PlatformAdmin = {
     // ── File Browser ─────────────────────────────────────────────────────────
     fileBrowserPath: '',
 
-    async renderFileBrowser(container) {
+    async renderFileBrowser(container, token = this.navToken) {
         container.innerHTML = `
             <div class="topbar">
                 <h4 class="mb-0"><i class="bi bi-folder2-open me-2"></i>File Browser</h4>
@@ -1209,11 +1329,13 @@ const PlatformAdmin = {
         `;
 
         const loadDir = async (path) => {
+            if (!this.isNavCurrent(token)) return;
             this.fileBrowserPath = path;
             const tree = document.getElementById('fb-tree');
             tree.innerHTML = '<div class="text-center p-3"><div class="spinner-border spinner-border-sm"></div></div>';
 
             const res = await this.api('browse_files', { path });
+            if (!this.isNavCurrent(token)) return;
             if (res?.status !== 'success') {
                 tree.innerHTML = `<div class="p-3 text-danger small">${this.esc(res?.message || 'Failed')}</div>`;
                 return;
@@ -1280,25 +1402,24 @@ const PlatformAdmin = {
             loadDir((parent && parent !== this.fileBrowserPath) ? parent : '');
         });
 
+        if (!this.isNavCurrent(token)) return;
         await loadDir('');
     },
 
     // ── phpMyAdmin ───────────────────────────────────────────────────────────
-    async renderPhpMyAdmin(container) {
+    async renderPhpMyAdmin(container, token = this.navToken) {
         container.innerHTML = `
             <div class="topbar">
                 <h4 class="mb-0"><i class="bi bi-database me-2"></i>phpMyAdmin Access</h4>
             </div>
             <div class="card bg-dark border-secondary mb-3">
                 <div class="card-body">
-                    <p>Access the shared phpMyAdmin installation. Each tenant has its own database — log in with the tenant's DB credentials.</p>
-                    <a href="https://159.198.41.23/phpmyadmin" target="_blank" rel="noopener" class="btn btn-primary">
-                        <i class="bi bi-box-arrow-up-right me-1"></i>Open phpMyAdmin
-                    </a>
+                    <p class="mb-2">phpMyAdmin is not exposed on the public admin host. Open a tenant's database from its detail page credentials over an SSH tunnel, or from the VPS itself.</p>
+                    <p class="text-muted small mb-0">Database names and row counts for live tenants are listed below. Passwords stay on the tenant detail page.</p>
                 </div>
             </div>
             <div class="card bg-dark border-secondary">
-                <div class="card-header"><strong>Tenant Database Credentials</strong></div>
+                <div class="card-header"><strong>Active Tenant Databases</strong></div>
                 <div class="card-body p-0">
                     <div id="pma-tenants-loading" class="text-center p-4"><div class="spinner-border"></div></div>
                     <div id="pma-tenants-table"></div>
@@ -1306,9 +1427,10 @@ const PlatformAdmin = {
             </div>
         `;
 
-        // Load tenant list to show DB names
         const res = await this.api('get_tenant_stats');
-        document.getElementById('pma-tenants-loading').style.display = 'none';
+        if (!this.isNavCurrent(token)) return;
+        const loading = document.getElementById('pma-tenants-loading');
+        if (loading) loading.style.display = 'none';
 
         if (res?.status !== 'success') {
             document.getElementById('pma-tenants-table').innerHTML = '<div class="p-3 text-danger">Failed to load.</div>';
@@ -1349,7 +1471,7 @@ const PlatformAdmin = {
     },
 
     // ── Platform Admins ──────────────────────────────────────────────────────
-    async renderPlatformAdmins(container) {
+    async renderPlatformAdmins(container, token = this.navToken) {
         container.innerHTML = `
             <div class="topbar">
                 <h4 class="mb-0"><i class="bi bi-shield-lock me-2"></i>Platform Admins</h4>
@@ -1365,7 +1487,7 @@ const PlatformAdmin = {
                         <div class="col-md-6"><label class="form-label small">Full name</label><input type="text" class="form-control form-control-sm" id="newadm-name"></div>
                         <div class="col-md-6"><label class="form-label small">Email</label><input type="email" class="form-control form-control-sm" id="newadm-email"></div>
                         <div class="col-md-6"><label class="form-label small">Username</label><input type="text" class="form-control form-control-sm" id="newadm-username"></div>
-                        <div class="col-md-6"><label class="form-label small">Password (≥ 8 chars)</label><input type="text" class="form-control form-control-sm" id="newadm-password"></div>
+                        <div class="col-md-6"><label class="form-label small" for="newadm-password">Password (≥ 8 chars)</label><input type="password" class="form-control form-control-sm" id="newadm-password" autocomplete="new-password"></div>
                     </div>
                     <button class="btn btn-sm btn-success mt-3" id="newadm-submit"><i class="bi bi-check-lg me-1"></i>Create</button>
                     <button class="btn btn-sm btn-outline-secondary mt-3" id="newadm-cancel">Cancel</button>
@@ -1375,6 +1497,7 @@ const PlatformAdmin = {
 
         const load = async () => {
             const res = await this.api('list_platform_admins');
+            if (!this.isNavCurrent(token)) return;
             const wrap = document.getElementById('admins-table');
             if (res?.status !== 'success') {
                 wrap.innerHTML = '<div class="card-body text-danger">Failed to load admins.</div>';
@@ -1445,11 +1568,21 @@ const PlatformAdmin = {
     },
 
     // ── Audit Log ────────────────────────────────────────────────────────────
-    async renderAuditLog(container) {
+    async renderAuditLog(container, token = this.navToken) {
         container.innerHTML = `
             <div class="topbar">
                 <h4 class="mb-0"><i class="bi bi-journal-text me-2"></i>Audit Log</h4>
                 <button class="btn btn-sm btn-outline-secondary" id="audit-refresh"><i class="bi bi-arrow-clockwise"></i></button>
+            </div>
+            <div class="row g-2 mb-3">
+                <div class="col-md-6">
+                    <input type="text" class="form-control form-control-sm" id="audit-search" placeholder="Search summary, admin, or tenant...">
+                </div>
+                <div class="col-md-4">
+                    <select class="form-select form-select-sm" id="audit-action-filter">
+                        <option value="">All actions</option>
+                    </select>
+                </div>
             </div>
             <div class="card bg-dark border-secondary">
                 <div class="card-body p-0" id="audit-body">
@@ -1459,22 +1592,36 @@ const PlatformAdmin = {
         `;
 
         const load = async () => {
-            const res = await this.api('get_audit_log', { limit: 200 });
+            const search = /** @type {HTMLInputElement} */ (document.getElementById('audit-search'))?.value || '';
+            const action = /** @type {HTMLSelectElement} */ (document.getElementById('audit-action-filter'))?.value || '';
+            const res = await this.api('get_audit_log', { limit: 200, search, action });
+            if (!this.isNavCurrent(token)) return;
             const body = document.getElementById('audit-body');
             if (res?.status !== 'success') {
                 body.innerHTML = '<div class="p-3 text-danger">Failed to load audit log.</div>';
                 return;
             }
+            const rows = res.data || [];
+            const actionSelect = /** @type {HTMLSelectElement} */ (document.getElementById('audit-action-filter'));
+            if (actionSelect && actionSelect.options.length <= 1) {
+                const actions = [...new Set(rows.map(a => a.action).filter(Boolean))].sort();
+                for (const name of actions) {
+                    const opt = document.createElement('option');
+                    opt.value = name;
+                    opt.textContent = name;
+                    actionSelect.appendChild(opt);
+                }
+            }
             body.innerHTML = `
                 <table class="table table-dark-custom table-sm mb-0">
                     <thead><tr><th scope="col">When</th><th scope="col">Admin</th><th scope="col">Action</th><th scope="col">Tenant</th><th scope="col">Summary</th><th scope="col">IP</th></tr></thead>
                     <tbody>
-                        ${(res.data || []).map(a => `
+                        ${rows.map(a => `
                             <tr>
                                 <td class="small">${new Date(a.created_at).toLocaleString()}</td>
                                 <td class="small">${this.esc(a.admin_name)}</td>
                                 <td><span class="badge bg-secondary">${this.esc(a.action)}</span></td>
-                                <td class="small">${a.tenant_id ? `<a href="#tenant/${a.tenant_id}" class="text-info">#${a.tenant_id}</a>` : '—'}</td>
+                                <td class="small">${a.tenant_id ? `<a href="#tenant/${a.tenant_id}" class="text-info">${this.esc(a.tenant_name || '#' + a.tenant_id)}</a>` : '—'}</td>
                                 <td class="small">${this.esc(a.summary)}</td>
                                 <td class="small text-muted">${this.esc(a.ip_address || '—')}</td>
                             </tr>
@@ -1483,6 +1630,12 @@ const PlatformAdmin = {
                 </table>`;
         };
 
+        let debounce;
+        document.getElementById('audit-search')?.addEventListener('input', () => {
+            clearTimeout(debounce);
+            debounce = setTimeout(load, 350);
+        });
+        document.getElementById('audit-action-filter')?.addEventListener('change', load);
         document.getElementById('audit-refresh').addEventListener('click', load);
         await load();
     },
@@ -1511,6 +1664,20 @@ const PlatformAdmin = {
         const div = document.createElement('div');
         div.textContent = String(str);
         return div.innerHTML;
+    },
+
+    trialBadge(t, verbose = false) {
+        const days = t.trial_days_remaining;
+        if (days == null || (t.plan !== 'trial' && t.sub_status !== 'trialing')) {
+            return '';
+        }
+        if (days < 0) {
+            const label = verbose ? `Trial expired ${Math.abs(days)}d ago` : `expired ${Math.abs(days)}d`;
+            return `<span class="badge bg-danger ms-1" title="Trial ended ${this.esc(t.trial_ends_at || '')}">${label}</span>`;
+        }
+        const tone = days <= 3 ? 'bg-danger' : days <= 7 ? 'bg-warning text-dark' : 'bg-secondary';
+        const label = verbose ? `Trial: ${days}d left` : `${days}d`;
+        return `<span class="badge ${tone} ms-1" title="Trial days remaining">${label}</span>`;
     },
 
     formatMoney(val) {
