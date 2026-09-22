@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <title>Guard Portal</title>
+  <meta name="theme-color" content="#1e3a5f">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Guard Portal">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon"
+    href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%231e3a5f'/><text y='.9em' font-size='60' x='50%' dominant-baseline='auto' text-anchor='middle' fill='white'>&#128737;</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../resources/js/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="./css/guard.css?v=1">
+</head>
+
+<body>
+
+  <!-- Login -->
+  <div id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div id="auth-logo-wrap" class="auth-logo-wrap">
+          <i id="auth-logo-icon" class="bi bi-shield-check auth-logo-icon"></i>
+          <img id="auth-logo-img" class="auth-logo-img" src="" alt="" hidden>
+        </div>
+        <p class="auth-label">Guard Portal</p>
+        <h1 id="auth-hoa-name">Guard Portal</h1>
+        <p id="auth-subtitle" class="auth-subtitle">Gate security sign-in</p>
+      </div>
+
+      <form id="login-form" class="auth-form" autocomplete="on">
+        <div class="field">
+          <label for="login-user">Username</label>
+          <input id="login-user" name="username" type="text" required autocomplete="username" autocapitalize="none">
+        </div>
+        <div class="field">
+          <label for="login-pass">Password</label>
+          <div class="pw-wrap">
+            <input id="login-pass" name="password" type="password" required autocomplete="current-password">
+            <button type="button" class="pw-toggle" data-target="login-pass" aria-label="Show password">
+              <i class="bi bi-eye"></i>
+            </button>
+          </div>
+        </div>
+        <p id="login-error" class="form-error" hidden></p>
+        <button type="submit" class="btn btn-primary btn-block" id="login-btn">
+          <i class="bi bi-box-arrow-in-right"></i> Sign in
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- App shell -->
+  <div id="app-shell" class="app-shell" hidden>
+    <header class="app-header">
+      <div class="header-brand">
+        <img id="header-logo" class="header-logo" src="" alt="" hidden>
+        <div>
+          <div id="header-title" class="header-title">Guard Portal</div>
+          <div id="header-guard" class="header-sub"></div>
+        </div>
+      </div>
+      <button type="button" class="icon-btn" id="btn-logout" title="Sign out">
+        <i class="bi bi-box-arrow-right"></i>
+      </button>
+    </header>
+
+    <main id="main-content" class="main-content" role="main"></main>
+
+    <nav class="bottom-nav" id="bottom-nav" aria-label="Main navigation">
+      <button type="button" class="nav-item active" data-page="dashboard">
+        <i class="bi bi-speedometer2"></i><span>Home</span>
+      </button>
+      <button type="button" class="nav-item" data-page="verify">
+        <i class="bi bi-qr-code-scan"></i><span>Verify</span>
+      </button>
+      <button type="button" class="nav-item" data-page="permits" data-module="construction_permits">
+        <i class="bi bi-hammer"></i><span>Permits</span>
+      </button>
+      <button type="button" class="nav-item" data-page="more">
+        <i class="bi bi-grid"></i><span>More</span>
+      </button>
+    </nav>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="./js/guard-app.js?v=1"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(function () {});
+    }
+  </script>
+</body>
+
+</html>

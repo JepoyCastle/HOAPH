@@ -178,6 +178,30 @@ if ($action === 'check_session') {
     ]]);
 }
 
+// Public branding endpoint (no auth) — used by guard SPA boot
+if ($action === 'get_guard_settings') {
+    $keys = [
+        'hoa_name', 'company_name', 'subdivision_name', 'logo',
+        'hoa_address', 'hoa_phone',
+        'portal_primary_color', 'portal_accent_color',
+        'module_construction_permits_enabled',
+    ];
+    $ph = implode(',', array_fill(0, count($keys), '?'));
+    $s = $pdo->prepare("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ($ph)");
+    $s->execute($keys);
+    $out = [];
+    foreach ($s->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $out[$r['setting_key']] = $r['setting_value'];
+    }
+    if (empty($out['hoa_name']) && !empty($out['company_name'])) {
+        $out['hoa_name'] = $out['company_name'];
+    }
+    if (empty($out['hoa_name'])) {
+        $out['hoa_name'] = 'HOA';
+    }
+    resp(['status' => 'success', 'data' => $out]);
+}
+
 // ── Auth wall ──────────────────────────────────────────────────────────────
 if (empty($_SESSION['guard_id'])) resp(['status' => 'error', 'message' => 'Not authenticated.'], 401);
 
@@ -568,6 +592,15 @@ case 'dashboard':
     $unread= $pdo->query("SELECT COUNT(*) FROM gate_messages WHERE sender_type='homeowner' AND is_read=0")->fetchColumn();
     $watch = $pdo->query("SELECT COUNT(*) FROM gate_watchlist WHERE status='active'")->fetchColumn();
 
+    $activePermits = 0;
+    try {
+        $activePermits = (int)$pdo->query(
+            "SELECT COUNT(*) FROM construction_permits WHERE status = 'active'"
+        )->fetchColumn();
+    } catch (Throwable $e) {
+        $activePermits = 0;
+    }
+
     // Important notes (last 3 days)
     $nStmt = $pdo->query("SELECT n.*, u.full_name AS guard_name FROM gate_shift_notes n LEFT JOIN users u ON n.guard_user_id=u.id WHERE n.important_flag=1 AND n.shift_date >= DATE_SUB(CURDATE(), INTERVAL 3 DAY) ORDER BY n.shift_date DESC LIMIT 5");
     $importantNotes = $nStmt->fetchAll();
@@ -588,6 +621,7 @@ case 'dashboard':
         'open_incidents'   => (int)$inc,
         'unread_messages'  => (int)$unread,
         'active_watchlist' => (int)$watch,
+        'active_permits'   => $activePermits,
         'important_notes'  => $importantNotes,
         'warnings_today'   => $todayWarnings,
         'visitors_still_in'=> $stillIn,
@@ -751,6 +785,94 @@ case 'verify_otp':
 case 'disable_otp':
     $pdo->prepare("UPDATE users SET otp_enabled=0 WHERE id=?")->execute([$guard_id]);
     resp(['status' => 'success', 'message' => 'OTP disabled.']);
+
+// ── Construction permits (gate verify) ─────────────────────────────────────
+case 'get_active_permits':
+    if (get_setting($pdo, 'module_construction_permits_enabled', '1') === '0') {
+        resp(['status' => 'error', 'message' => 'Construction permits module is disabled.'], 423);
+    }
+    $stmt = $pdo->query(
+        "SELECT cp.id, cp.permit_number, cp.status, cp.bond_type_code, cp.permit_type,
+                cp.project_description, cp.contractor_name, cp.contractor_contact,
+                cp.estimated_start_date, cp.estimated_end_date,
+                CONCAT('Blk ', p.block, ' Lot ', p.lot) AS property_label,
+                p.block, p.lot,
+                CONCAT(o.first_name, ' ', o.last_name) AS owner_name,
+                (SELECT COUNT(*) FROM construction_workers cw
+                  WHERE cw.permit_id = cp.id AND cw.status = 'active') AS worker_count
+         FROM construction_permits cp
+         LEFT JOIN properties p ON cp.property_id = p.id
+         LEFT JOIN owners o ON p.owner_id = o.id
+         WHERE cp.status = 'active'
+         ORDER BY p.block, p.lot, cp.created_at DESC"
+    );
+    resp(['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)]);
+
+case 'get_permit_workers':
+    if (get_setting($pdo, 'module_construction_permits_enabled', '1') === '0') {
+        resp(['status' => 'error', 'message' => 'Construction permits module is disabled.'], 423);
+    }
+    $permit_id = (int)($_GET['permit_id'] ?? $input['permit_id'] ?? 0);
+    if (!$permit_id) resp(['status' => 'error', 'message' => 'Permit ID required.'], 400);
+
+    $stmt = $pdo->prepare(
+        "SELECT cp.id, cp.permit_number, cp.status, cp.bond_type_code, cp.permit_type,
+                cp.project_description, cp.contractor_name, cp.contractor_contact,
+                cp.estimated_start_date, cp.estimated_end_date,
+                cp.working_hours_start, cp.working_hours_end, cp.working_days,
+                CONCAT('Blk ', p.block, ' Lot ', p.lot) AS property_label,
+                CONCAT(o.first_name, ' ', o.last_name) AS owner_name
+         FROM construction_permits cp
+         LEFT JOIN properties p ON cp.property_id = p.id
+         LEFT JOIN owners o ON p.owner_id = o.id
+         WHERE cp.id = ?"
+    );
+    $stmt->execute([$permit_id]);
+    $permit = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$permit) resp(['status' => 'error', 'message' => 'Permit not found.'], 404);
+
+    $wStmt = $pdo->prepare(
+        "SELECT id, worker_name, role, id_number, status, permit_card_number,
+                valid_from, valid_until, pass_code
+         FROM construction_workers
+         WHERE permit_id = ?
+         ORDER BY worker_name"
+    );
+    $wStmt->execute([$permit_id]);
+    $workers = $wStmt->fetchAll(PDO::FETCH_ASSOC);
+    // Never expose full pass_code to the list UI — only a short hint for matching
+    foreach ($workers as &$w) {
+        $code = (string)($w['pass_code'] ?? '');
+        $w['pass_code_hint'] = $code !== '' ? (substr($code, 0, 6) . '…') : null;
+        unset($w['pass_code']);
+    }
+    unset($w);
+
+    resp(['status' => 'success', 'data' => [
+        'permit' => $permit,
+        'workers' => $workers,
+        'is_valid' => ($permit['status'] === 'active'),
+        'message' => $permit['status'] === 'active'
+            ? 'Active construction permit — workers authorized when within hours.'
+            : 'Permit is NOT active (status: ' . $permit['status'] . ').',
+    ]]);
+
+case 'scan_worker_permit':
+    if (get_setting($pdo, 'module_construction_permits_enabled', '1') === '0') {
+        resp(['status' => 'error', 'message' => 'Construction permits module is disabled.'], 423);
+    }
+    require_once __DIR__ . '/modules/construction_permits.php';
+    $pass_code = trim((string)($input['pass_code'] ?? $_GET['pass_code'] ?? $_GET['code'] ?? ''));
+    $violation = !empty($input['violation_flag']) || !empty($_GET['violation_flag']);
+    $result = handle_scan_worker_permit(
+        $pdo,
+        ['pass_code' => $pass_code, 'violation_flag' => $violation],
+        $guard_id,
+        'guard',
+        true
+    );
+    $code = ($result['status'] ?? '') === 'success' ? 200 : 400;
+    resp($result, $code);
 
 default:
     resp(['status' => 'error', 'message' => 'Unknown action.'], 400);
