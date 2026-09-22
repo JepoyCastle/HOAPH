@@ -226,6 +226,7 @@ $targetMappings = [ordered]@{
         # footer stylesheet that was never copied up.
         (New-Mapping -LocalRelativePath 'marketing-footer.css' -RemotePath '/var/www/hoaph/marketing-footer.css' -Type 'file'),
         (New-Mapping -LocalRelativePath 'marketing-carousel.css' -RemotePath '/var/www/hoaph/marketing-carousel.css' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'marketing-theme.css' -RemotePath '/var/www/hoaph/marketing-theme.css' -Type 'file'),
         (New-Mapping -LocalRelativePath '.htaccess' -RemotePath '/var/www/hoaph/.htaccess' -Type 'file'),
         (New-Mapping -LocalRelativePath 'js' -RemotePath '/var/www/hoaph/js' -Type 'dir'),
         (New-Mapping -LocalRelativePath 'php' -RemotePath '/var/www/hoaph/php' -Type 'dir'),

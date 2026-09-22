@@ -100,7 +100,11 @@
 
         /* ── Sections ────────────────────────── */
         section { padding: 5rem 0; }
-        section:nth-child(even) { background: var(--bg-alt); }
+        /* Positional striping retired: this page's section order now changes
+           (the carousel rail moved up under the hero), and an unqualified
+           nth-child rule repaints bands at random when that happens. Bands
+           are assigned explicitly with .mk-band — see marketing-theme.css.
+           section:nth-child(even) { background: var(--bg-alt); } */
 
         .section-label {
             font-size: 0.75rem;
@@ -707,7 +711,8 @@
         .faq-section { background: var(--bg) !important; }
     </style>
     <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
-    <link href="/marketing-carousel.css?v=20260922b" rel="stylesheet">
+    <link href="/marketing-theme.css?v=20260922c" rel="stylesheet">
+    <link href="/marketing-carousel.css?v=20260922c" rel="stylesheet">
 </head>
 <body>
 
@@ -757,50 +762,266 @@
 <!-- ═══════════════ HERO ═══════════════ -->
 <section class="hero">
     <div class="container">
-        <div class="row align-items-center">
-            <div class="col-lg-7">
-                <div class="hero-badge"><i class="bi bi-rocket-takeoff me-1"></i> Production-Ready &amp; Actively Deployed</div>
-                <h1>The Complete HOA<br>Management Platform</h1>
-                <p class="lead mb-4">Automate billing, enforce late penalties, run double-entry accounting, generate financial reports, track payments, manage properties, communicate with homeowners, and run your HOA like a professional enterprise — all from one system, already live and proven in daily use.</p>
-                <div class="d-flex gap-3 flex-wrap">
-                    <a href="/pricing.html" class="btn btn-primary-custom btn-lg"><i class="bi bi-tag me-1"></i> View Pricing</a>
-                    <a href="#features" class="btn btn-outline-custom btn-lg"><i class="bi bi-grid me-1"></i> Explore Features</a>
+        <div class="hero-badge">
+            <i class="bi bi-rocket-takeoff me-1" aria-hidden="true"></i>
+            Production-Ready &amp; Actively Deployed
+        </div>
+        <h1>The Complete HOA Management Platform</h1>
+        <p class="lead mb-4">Automated billing, double-entry accounting,
+            financial reports, and homeowner self-service &mdash; all from one
+            system, already live and proven in daily use.</p>
+        <div class="d-flex gap-3 flex-wrap justify-content-center">
+            <a href="/pricing.html" class="btn btn-primary-custom btn-lg">View Pricing</a>
+            <a href="#features" class="btn btn-outline-custom btn-lg">Explore Features</a>
+        </div>
+
+        <!-- Figures set as plain type rather than tiles; see .hero-stat in
+             marketing-theme.css. -->
+        <div class="row g-4 mk-hero-stats">
+            <div class="col-6 col-lg-3">
+                <div class="hero-stat">
+                    <span class="number">56+</span>
+                    <span class="label">Features</span>
                 </div>
             </div>
-            <div class="col-lg-5 mt-4 mt-lg-0">
-                <div class="row g-3">
-                    <div class="col-6">
-                        <div class="hero-stat" style="background:rgba(255,255,255,0.1);border-radius:16px">
-                            <span class="number">56+</span>
-                            <span class="label">Features</span>
-                        </div>
-                    </div>
-                    <div class="col-6">
-                        <div class="hero-stat" style="background:rgba(255,255,255,0.1);border-radius:16px">
-                            <span class="number">43+</span>
-                            <span class="label">Live &amp; Deployed</span>
-                        </div>
-                    </div>
-                    <div class="col-6">
-                        <div class="hero-stat" style="background:rgba(255,255,255,0.1);border-radius:16px">
-                            <span class="number">3</span>
-                            <span class="label">User Portals</span>
-                        </div>
-                    </div>
-                    <div class="col-6">
-                        <div class="hero-stat" style="background:rgba(255,255,255,0.1);border-radius:16px">
-                            <span class="number">24/7</span>
-                            <span class="label">Cloud Access</span>
-                        </div>
-                    </div>
+            <div class="col-6 col-lg-3">
+                <div class="hero-stat">
+                    <span class="number">43+</span>
+                    <span class="label">Live &amp; Deployed</span>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="hero-stat">
+                    <span class="number">3</span>
+                    <span class="label">User Portals</span>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="hero-stat">
+                    <span class="number">24/7</span>
+                    <span class="label">Cloud Access</span>
                 </div>
             </div>
         </div>
     </div>
 </section>
 
+<!-- ═══════════════ IN ACTION (SHOWCASE CAROUSEL) ═══════════════ -->
+<!-- ═══════════════ See It In Action ═══════════════ -->
+<!-- Drag-to-snap rail. Styles: /marketing-carousel.css
+     Behaviour: /js/showcase_carousel.js (every [data-sc-root] boots itself). -->
+<section class="sc-section" id="showcase" data-sc-root data-sc-noun="Screen">
+    <div class="container">
+        <div class="sc-head">
+            <div>
+                <p class="sc-eyebrow">See It In Action</p>
+                <h2 class="sc-title">The screens that replace the spreadsheets</h2>
+                <p class="sc-sub">Seven of the places your officers, homeowners, and guards actually work — drag the rail to browse.</p>
+            </div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1"
+                        aria-label="Previous screen">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1"
+                        aria-label="Next screen">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Full-bleed: the partial prev/next cards reach the screen edges. -->
+    <div class="sc-viewport" data-sc-viewport tabindex="0" role="region"
+         aria-roledescription="carousel" aria-label="Product screens">
+        <div class="sc-track" data-sc-track>
+
+            <!-- 1 · The whole HOA on one screen -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="1 of 7: The whole HOA on one screen">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Line chart trending upward on a laptop screen"
+                             loading="eager" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Dashboard</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Officers · Board</p>
+                            <h3>The whole HOA on one screen</h3>
+                            <p class="sc-blurb">KPIs and charts the board actually asks for — collection rate, dues posted, and who is behind — updated as payments are recorded.</p>
+                            <a class="sc-cta" href="/boards.html">For boards &amp; officers <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 2 · Dues posted for every property, on schedule -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="2 of 7: Dues posted for every property, on schedule">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Overhead view of a shared desk covered with laptops, phones and notebooks"
+                             loading="eager" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Billing</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Billing · Monthly run</p>
+                            <h3>Dues posted for every property, on schedule</h3>
+                            <p class="sc-blurb">On your configured date the system computes ₱/sqm × lot area and posts dues for every billable property. No manual computation, no missed lots.</p>
+                            <a class="sc-cta" href="#automation">See how automation works <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 3 · SOAs generated and emailed in bulk -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="3 of 7: SOAs generated and emailed in bulk">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Two people working at laptops on opposite sides of a table"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Statements</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Statements · PDF + email</p>
+                            <h3>SOAs generated and emailed in bulk</h3>
+                            <p class="sc-blurb">Previous balance, current charges, penalties, and payments — rendered as a professional PDF and delivered to every homeowner without manual follow-up.</p>
+                            <a class="sc-cta" href="#features">Explore all features <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 4 · Every account classified, continuously -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="4 of 7: Every account classified, continuously">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Small team talking around a monitor in an open-plan office"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Collections</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Collections · Penalties</p>
+                            <h3>Every account classified, continuously</h3>
+                            <p class="sc-blurb">Good Standing, Delinquent, or On Terms — assigned automatically, with late penalties applied after your grace period and overdue reminders emailed on your schedule.</p>
+                            <a class="sc-cta" href="#automation">See the reminder engine <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 5 · Double-entry books, twelve ready reports -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="5 of 7: Double-entry books, twelve ready reports">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Several people taking notes around a wooden meeting table"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Accounting</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Accounting · Audit trail</p>
+                            <h3>Double-entry books, twelve ready reports</h3>
+                            <p class="sc-blurb">Every collection and disbursement hits the ledger properly, so the audit trail and the reports you hand the board always agree.</p>
+                            <a class="sc-cta" href="#features">See the report list <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 6 · Homeowners stop calling the office -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="6 of 7: Homeowners stop calling the office">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Person working on a laptop at a small round table"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Portal</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Homeowners · Self-service</p>
+                            <h3>Homeowners stop calling the office</h3>
+                            <p class="sc-blurb">Balance, SOA, and payment history in one place — plus car sticker registration, visitor pre-registration, and a direct line to the HOA office.</p>
+                            <a class="sc-cta" href="/homeowners.html">For homeowners <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 7 · Standing checked before the boom lifts -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="7 of 7: Standing checked before the boom lifts">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Two colleagues reviewing information together on a desktop monitor"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Gate</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Security · Gate</p>
+                            <h3>Standing checked before the boom lifts</h3>
+                            <p class="sc-blurb">Instant plate and sticker lookup that surfaces the owner's standing at the gate, with entry and exit logged and visitors checked in as they arrive.</p>
+                            <a class="sc-cta" href="#portals">See all three portals <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="sc-foot">
+            <div class="sc-dots" data-sc-dots></div>
+            <div class="sc-rail"><i data-sc-rail></i></div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1"
+                        aria-label="Previous screen">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1"
+                        aria-label="Next screen">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <p class="sc-live" data-sc-live aria-live="polite" aria-atomic="true"></p>
+</section>
+
 <!-- ═══════════════ PAIN POINTS ═══════════════ -->
-<section>
+<section class="mk-band">
     <div class="container">
         <div class="text-center mb-5">
             <div class="section-label">The Problem</div>
@@ -809,22 +1030,22 @@
         </div>
         <div class="row g-4">
             <div class="col-md-4">
-                <div class="text-center p-4">
-                    <div class="display-4 mb-3">📊</div>
+                <div class="mk-problem">
+                    <div class="mk-problem-icon"><i class="bi bi-file-earmark-excel" aria-hidden="true"></i></div>
                     <h5>Spreadsheet Chaos</h5>
                     <p class="text-muted">Multiple Excel files, version confusion, formula errors, and no audit trail. One wrong edit can corrupt months of financial data.</p>
                 </div>
             </div>
             <div class="col-md-4">
-                <div class="text-center p-4">
-                    <div class="display-4 mb-3">⏰</div>
+                <div class="mk-problem">
+                    <div class="mk-problem-icon"><i class="bi bi-hourglass-split" aria-hidden="true"></i></div>
                     <h5>Time-Consuming Manual Work</h5>
                     <p class="text-muted">Officers spend 20+ hours/month manually computing dues, generating SOAs, tracking payments, and sending notices one by one.</p>
                 </div>
             </div>
             <div class="col-md-4">
-                <div class="text-center p-4">
-                    <div class="display-4 mb-3">💸</div>
+                <div class="mk-problem">
+                    <div class="mk-problem-icon"><i class="bi bi-graph-down-arrow" aria-hidden="true"></i></div>
                     <h5>Revenue Leakage</h5>
                     <p class="text-muted">Without proper tracking, delinquencies pile up, payment terms go unmonitored, and collection rates stay below 70%.</p>
                 </div>
@@ -1156,7 +1377,7 @@
 </section>
 
 <!-- ═══════════════ AUTOMATION ═══════════════ -->
-<section id="automation">
+<section id="automation" class="mk-band">
     <div class="container">
         <div class="row align-items-center">
             <div class="col-lg-5 mb-4 mb-lg-0">
@@ -1248,8 +1469,8 @@
         </div>
         <div class="row g-4">
             <div class="col-lg-4">
-                <div class="feature-card text-center" style="border-top: 4px solid var(--primary)">
-                    <div class="display-3 mb-3">🏢</div>
+                <div class="feature-card text-center">
+                    <div class="mk-portal-icon"><i class="bi bi-building" aria-hidden="true"></i></div>
                     <h5>HOA Management System</h5>
                     <p class="small text-muted mb-1"><i class="bi bi-globe me-1"></i> yourhoa.hoaph.site</p>
                     <p>The main system for HOA officers, cashiers, auditors, and admin staff.</p>
@@ -1265,8 +1486,8 @@
                 </div>
             </div>
             <div class="col-lg-4">
-                <div class="feature-card text-center" style="border-top: 4px solid #2563eb">
-                    <div class="display-3 mb-3">🏠</div>
+                <div class="feature-card text-center">
+                    <div class="mk-portal-icon"><i class="bi bi-house-door" aria-hidden="true"></i></div>
                     <h5>Homeowner Portal</h5>
                     <p class="small text-muted mb-1"><i class="bi bi-globe me-1"></i> yourhoa.hoaph.site/portal</p>
                     <p>Self-service portal where homeowners view their account, balance, and communicate with the HOA.</p>
@@ -1282,8 +1503,8 @@
                 </div>
             </div>
             <div class="col-lg-4">
-                <div class="feature-card text-center" style="border-top: 4px solid #ea580c">
-                    <div class="display-3 mb-3">🛡️</div>
+                <div class="feature-card text-center">
+                    <div class="mk-portal-icon"><i class="bi bi-shield-check" aria-hidden="true"></i></div>
                     <h5>Guard Gate Portal</h5>
                     <p class="small text-muted mb-1"><i class="bi bi-globe me-1"></i> yourhoa.hoaph.site/guardportal</p>
                     <p>Gate security portal for instant vehicle lookup, visitor check-in, incident reporting, and shift handover.</p>
@@ -1300,220 +1521,6 @@
             </div>
         </div>
     </div>
-</section>
-
-<!-- ═══════════════ IN ACTION (SHOWCASE CAROUSEL) ═══════════════ -->
-<!-- ═══════════════ See It In Action ═══════════════ -->
-<!-- Drag-to-snap rail. Styles: /marketing-carousel.css
-     Behaviour: /js/showcase_carousel.js (every [data-sc-root] boots itself). -->
-<section class="sc-section" id="showcase" data-sc-root data-sc-noun="Screen">
-    <div class="container">
-        <div class="sc-head">
-            <div>
-                <p class="sc-eyebrow">See It In Action</p>
-                <h2 class="sc-title">The screens that replace the spreadsheets</h2>
-                <p class="sc-sub">Seven of the places your officers, homeowners, and guards actually work — drag the rail to browse.</p>
-            </div>
-            <div class="sc-arrows">
-                <button type="button" class="sc-arrow" data-sc-nav="-1"
-                        aria-label="Previous screen">
-                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
-                </button>
-                <button type="button" class="sc-arrow" data-sc-nav="1"
-                        aria-label="Next screen">
-                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
-                </button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Full-bleed: the partial prev/next cards reach the screen edges. -->
-    <div class="sc-viewport" data-sc-viewport tabindex="0" role="region"
-         aria-roledescription="carousel" aria-label="Product screens">
-        <div class="sc-track" data-sc-track>
-
-            <!-- 1 · The whole HOA on one screen -->
-            <article class="sc-card" role="group" aria-roledescription="slide"
-                     aria-label="1 of 7: The whole HOA on one screen">
-                <div class="sc-card-inner">
-                    <div class="sc-figure">
-                        <img class="sc-img"
-                             src="https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
-                             srcset="https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
-                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
-                             alt="Line chart trending upward on a laptop screen"
-                             loading="eager" decoding="async" draggable="false">
-                        <div class="sc-scrim" aria-hidden="true"></div>
-                        <span class="sc-tag">Dashboard</span>
-                        <div class="sc-copy">
-                            <p class="sc-meta">Officers · Board</p>
-                            <h3>The whole HOA on one screen</h3>
-                            <p class="sc-blurb">KPIs and charts the board actually asks for — collection rate, dues posted, and who is behind — updated as payments are recorded.</p>
-                            <a class="sc-cta" href="/boards.html">For boards &amp; officers <span aria-hidden="true">&rarr;</span></a>
-                        </div>
-                    </div>
-                </div>
-            </article>
-
-            <!-- 2 · Dues posted for every property, on schedule -->
-            <article class="sc-card" role="group" aria-roledescription="slide"
-                     aria-label="2 of 7: Dues posted for every property, on schedule">
-                <div class="sc-card-inner">
-                    <div class="sc-figure">
-                        <img class="sc-img"
-                             src="https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
-                             srcset="https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
-                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
-                             alt="Overhead view of a shared desk covered with laptops, phones and notebooks"
-                             loading="eager" decoding="async" draggable="false">
-                        <div class="sc-scrim" aria-hidden="true"></div>
-                        <span class="sc-tag">Billing</span>
-                        <div class="sc-copy">
-                            <p class="sc-meta">Billing · Monthly run</p>
-                            <h3>Dues posted for every property, on schedule</h3>
-                            <p class="sc-blurb">On your configured date the system computes ₱/sqm × lot area and posts dues for every billable property. No manual computation, no missed lots.</p>
-                            <a class="sc-cta" href="#automation">See how automation works <span aria-hidden="true">&rarr;</span></a>
-                        </div>
-                    </div>
-                </div>
-            </article>
-
-            <!-- 3 · SOAs generated and emailed in bulk -->
-            <article class="sc-card" role="group" aria-roledescription="slide"
-                     aria-label="3 of 7: SOAs generated and emailed in bulk">
-                <div class="sc-card-inner">
-                    <div class="sc-figure">
-                        <img class="sc-img"
-                             src="https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
-                             srcset="https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
-                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
-                             alt="Two people working at laptops on opposite sides of a table"
-                             loading="lazy" decoding="async" draggable="false">
-                        <div class="sc-scrim" aria-hidden="true"></div>
-                        <span class="sc-tag">Statements</span>
-                        <div class="sc-copy">
-                            <p class="sc-meta">Statements · PDF + email</p>
-                            <h3>SOAs generated and emailed in bulk</h3>
-                            <p class="sc-blurb">Previous balance, current charges, penalties, and payments — rendered as a professional PDF and delivered to every homeowner without manual follow-up.</p>
-                            <a class="sc-cta" href="#features">Explore all features <span aria-hidden="true">&rarr;</span></a>
-                        </div>
-                    </div>
-                </div>
-            </article>
-
-            <!-- 4 · Every account classified, continuously -->
-            <article class="sc-card" role="group" aria-roledescription="slide"
-                     aria-label="4 of 7: Every account classified, continuously">
-                <div class="sc-card-inner">
-                    <div class="sc-figure">
-                        <img class="sc-img"
-                             src="https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
-                             srcset="https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
-                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
-                             alt="Small team talking around a monitor in an open-plan office"
-                             loading="lazy" decoding="async" draggable="false">
-                        <div class="sc-scrim" aria-hidden="true"></div>
-                        <span class="sc-tag">Collections</span>
-                        <div class="sc-copy">
-                            <p class="sc-meta">Collections · Penalties</p>
-                            <h3>Every account classified, continuously</h3>
-                            <p class="sc-blurb">Good Standing, Delinquent, or On Terms — assigned automatically, with late penalties applied after your grace period and overdue reminders emailed on your schedule.</p>
-                            <a class="sc-cta" href="#automation">See the reminder engine <span aria-hidden="true">&rarr;</span></a>
-                        </div>
-                    </div>
-                </div>
-            </article>
-
-            <!-- 5 · Double-entry books, twelve ready reports -->
-            <article class="sc-card" role="group" aria-roledescription="slide"
-                     aria-label="5 of 7: Double-entry books, twelve ready reports">
-                <div class="sc-card-inner">
-                    <div class="sc-figure">
-                        <img class="sc-img"
-                             src="https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
-                             srcset="https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
-                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
-                             alt="Several people taking notes around a wooden meeting table"
-                             loading="lazy" decoding="async" draggable="false">
-                        <div class="sc-scrim" aria-hidden="true"></div>
-                        <span class="sc-tag">Accounting</span>
-                        <div class="sc-copy">
-                            <p class="sc-meta">Accounting · Audit trail</p>
-                            <h3>Double-entry books, twelve ready reports</h3>
-                            <p class="sc-blurb">Every collection and disbursement hits the ledger properly, so the audit trail and the reports you hand the board always agree.</p>
-                            <a class="sc-cta" href="#features">See the report list <span aria-hidden="true">&rarr;</span></a>
-                        </div>
-                    </div>
-                </div>
-            </article>
-
-            <!-- 6 · Homeowners stop calling the office -->
-            <article class="sc-card" role="group" aria-roledescription="slide"
-                     aria-label="6 of 7: Homeowners stop calling the office">
-                <div class="sc-card-inner">
-                    <div class="sc-figure">
-                        <img class="sc-img"
-                             src="https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
-                             srcset="https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
-                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
-                             alt="Person working on a laptop at a small round table"
-                             loading="lazy" decoding="async" draggable="false">
-                        <div class="sc-scrim" aria-hidden="true"></div>
-                        <span class="sc-tag">Portal</span>
-                        <div class="sc-copy">
-                            <p class="sc-meta">Homeowners · Self-service</p>
-                            <h3>Homeowners stop calling the office</h3>
-                            <p class="sc-blurb">Balance, SOA, and payment history in one place — plus car sticker registration, visitor pre-registration, and a direct line to the HOA office.</p>
-                            <a class="sc-cta" href="/homeowners.html">For homeowners <span aria-hidden="true">&rarr;</span></a>
-                        </div>
-                    </div>
-                </div>
-            </article>
-
-            <!-- 7 · Standing checked before the boom lifts -->
-            <article class="sc-card" role="group" aria-roledescription="slide"
-                     aria-label="7 of 7: Standing checked before the boom lifts">
-                <div class="sc-card-inner">
-                    <div class="sc-figure">
-                        <img class="sc-img"
-                             src="https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
-                             srcset="https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
-                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
-                             alt="Two colleagues reviewing information together on a desktop monitor"
-                             loading="lazy" decoding="async" draggable="false">
-                        <div class="sc-scrim" aria-hidden="true"></div>
-                        <span class="sc-tag">Gate</span>
-                        <div class="sc-copy">
-                            <p class="sc-meta">Security · Gate</p>
-                            <h3>Standing checked before the boom lifts</h3>
-                            <p class="sc-blurb">Instant plate and sticker lookup that surfaces the owner's standing at the gate, with entry and exit logged and visitors checked in as they arrive.</p>
-                            <a class="sc-cta" href="#portals">See all three portals <span aria-hidden="true">&rarr;</span></a>
-                        </div>
-                    </div>
-                </div>
-            </article>
-
-        </div>
-    </div>
-
-    <div class="container">
-        <div class="sc-foot">
-            <div class="sc-dots" data-sc-dots></div>
-            <div class="sc-rail"><i data-sc-rail></i></div>
-            <div class="sc-arrows">
-                <button type="button" class="sc-arrow" data-sc-nav="-1"
-                        aria-label="Previous screen">
-                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
-                </button>
-                <button type="button" class="sc-arrow" data-sc-nav="1"
-                        aria-label="Next screen">
-                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
-                </button>
-            </div>
-        </div>
-    </div>
-
-    <p class="sc-live" data-sc-live aria-live="polite" aria-atomic="true"></p>
 </section>
 
 <!-- ═══════════════ FAQ ═══════════════ -->
@@ -1657,6 +1664,6 @@
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="/js/saas_wizard.js?v=20260820a"></script>
 <script src="/js/saas_app.js?v=20260820a"></script>
-<script src="/js/showcase_carousel.js?v=20260922b" defer></script>
+<script src="/js/showcase_carousel.js?v=20260922c" defer></script>
 </body>
 </html>
