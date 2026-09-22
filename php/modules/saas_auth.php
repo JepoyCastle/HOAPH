@@ -517,12 +517,15 @@ function handle_saas_register(PDO $pdo, array $data): array
         return ['status' => 'error', 'message' => 'Registration failed. Please try again.'];
     }
 
-    // Email failure is non-fatal — user is registered and can request a resend
-    send_verification_email($email, $full_name, $token);
+    // Account is created even if SMTP fails; tell the user the truth so they
+    // can use Resend instead of waiting for an email that will never arrive.
+    $mailed = send_verification_email($email, $full_name, $token);
 
     return [
         'status'  => 'success',
-        'message' => 'Account created! Please check your email to verify your address.',
+        'message' => $mailed
+            ? 'Account created! Please check your email to verify your address.'
+            : 'Account created, but the verification email could not be sent. Use Resend on the login page, or email hoamsph@gmail.com.',
     ];
 }
 

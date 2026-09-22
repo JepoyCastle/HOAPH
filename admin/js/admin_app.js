@@ -73,6 +73,7 @@ const PlatformAdmin = {
 
     // ── Router ───────────────────────────────────────────────────────────────
     navigate() {
+        this.hideGuideTip?.();
         const token = ++this.navToken;
         const hash = (location.hash || '#dashboard').replace('#', '');
         const [page, ...rest] = hash.split('/');
@@ -207,11 +208,15 @@ const PlatformAdmin = {
                         </div>
                         <form id="login-form">
                             <div class="mb-3">
-                                <label class="form-label" for="login-username">Username</label>
+                                <label class="form-label" for="login-username">Username
+                                    <button type="button" class="guide-help-btn" data-guide-title="Username" data-guide="Use your platform admin username, not the tenant officer login." aria-label="Username help">?</button>
+                                </label>
                                 <input type="text" class="form-control" id="login-username" required autofocus autocomplete="username">
                             </div>
                             <div class="mb-3">
-                                <label class="form-label" for="login-password">Password</label>
+                                <label class="form-label" for="login-password">Password
+                                    <button type="button" class="guide-help-btn" data-guide-title="Password" data-guide="Forgot it? Use the link under Sign In. The reset email only works for verified platform admin accounts." aria-label="Password help">?</button>
+                                </label>
                                 <div class="input-group">
                                     <input type="password" class="form-control" id="login-password" required autocomplete="current-password">
                                     <button class="btn btn-outline-secondary" type="button" id="login-toggle-pw" aria-label="Show password"><i class="bi bi-eye"></i></button>
@@ -271,6 +276,8 @@ const PlatformAdmin = {
                 btn.innerHTML = '<i class="bi bi-shield-lock me-1"></i>Sign In';
             }
         });
+        this.bindGuideHelp();
+        this.maybeStartAdminGuide('login');
     },
 
     // ── Forgot Password ──────────────────────────────────────────────────────
@@ -287,8 +294,8 @@ const PlatformAdmin = {
                         </div>
                         <form id="forgot-form">
                             <div class="mb-3">
-                                <label class="form-label">Email address</label>
-                                <input type="email" class="form-control" id="forgot-email" required autofocus>
+                                <label class="form-label" for="forgot-email">Email address</label>
+                                <input type="email" class="form-control" id="forgot-email" required autofocus autocomplete="email">
                             </div>
                             <div id="forgot-msg" class="alert small d-none"></div>
                             <button type="submit" class="btn btn-primary w-100" id="forgot-btn">
@@ -603,7 +610,7 @@ const PlatformAdmin = {
                     <div class="card bg-dark border-secondary">
                         <div class="card-header"><strong>Tenants by Plan</strong></div>
                         <div class="card-body">
-                            ${['trial', 'community', 'standard', 'professional', 'enterprise'].map(p => `
+                            ${['trial', 'community'].map(p => `
                                 <div class="d-flex justify-content-between align-items-center mb-2">
                                     <span><span class="badge badge-plan-${p} me-2">${p}</span></span>
                                     <strong>${byPlan[p] || 0}</strong>
@@ -1731,6 +1738,108 @@ const PlatformAdmin = {
             pdf: 'bi-filetype-pdf text-danger',
         };
         return map[ext] || 'bi-file-earmark text-secondary';
+    },
+
+    bindGuideHelp() {
+        document.querySelectorAll('.guide-help-btn').forEach((btn) => {
+            if (btn.dataset.gtBound) return;
+            btn.dataset.gtBound = '1';
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.showGuideTip(btn, {
+                    title: btn.getAttribute('data-guide-title') || '',
+                    text: btn.getAttribute('data-guide') || '',
+                });
+            });
+        });
+    },
+
+    hideGuideTip() {
+        document.querySelectorAll('.guide-tip-target').forEach((el) => el.classList.remove('guide-tip-target'));
+        this._guideTip?.remove();
+        this._guideTip = null;
+    },
+
+    showGuideTip(target, opts = {}) {
+        const el = typeof target === 'string' ? document.querySelector(target) : target;
+        if (!el) return;
+        this.hideGuideTip();
+        el.classList.add('guide-tip-target');
+        const tip = document.createElement('div');
+        tip.className = 'guide-tip';
+        tip.setAttribute('role', 'dialog');
+        const title = opts.title ? `<div class="guide-tip-title">${this.esc(opts.title)}</div>` : '';
+        const step = (opts.step && opts.total) ? `<span class="guide-tip-step">${opts.step} of ${opts.total}</span>` : '';
+        const actions = opts.tour
+            ? `<div class="guide-tip-actions"><button type="button" class="btn btn-sm btn-outline-light" data-gt="skip">Skip</button><button type="button" class="btn btn-sm btn-warning" data-gt="next">${opts.step >= opts.total ? 'Done' : 'Next'}</button></div>`
+            : '';
+        tip.innerHTML = `<div class="guide-tip-row"><span class="guide-tip-icon" aria-hidden="true">!</span><div>${title}<p class="guide-tip-text mb-0">${this.esc(opts.text || '')}</p>${step}${actions}</div></div><span class="guide-tip-caret"></span>`;
+        document.body.appendChild(tip);
+        this._guideTip = tip;
+        const r = el.getBoundingClientRect();
+        requestAnimationFrame(() => {
+            const t = tip.getBoundingClientRect();
+            let top = r.bottom + 12;
+            let left = Math.max(12, Math.min(r.left + r.width / 2 - t.width / 2, window.innerWidth - t.width - 12));
+            let caretTop = -5;
+            if (top + t.height > window.innerHeight - 8) {
+                top = r.top - t.height - 12;
+                caretTop = t.height - 5;
+            }
+            tip.style.top = `${Math.max(8, top)}px`;
+            tip.style.left = `${left}px`;
+            const caret = tip.querySelector('.guide-tip-caret');
+            if (caret) {
+                caret.style.top = `${caretTop}px`;
+                caret.style.left = `${Math.max(12, Math.min(r.left + r.width / 2 - left - 5, t.width - 18))}px`;
+            }
+        });
+        tip.querySelector('[data-gt="next"]')?.addEventListener('click', () => opts.onNext?.());
+        tip.querySelector('[data-gt="skip"]')?.addEventListener('click', () => opts.onSkip?.());
+        if (!opts.tour) {
+            const dismiss = (ev) => {
+                if (tip.contains(ev.target) || el.contains(ev.target)) return;
+                this.hideGuideTip();
+                document.removeEventListener('click', dismiss, true);
+            };
+            setTimeout(() => document.addEventListener('click', dismiss, true), 0);
+        }
+    },
+
+    maybeStartAdminGuide(page) {
+        const key = `admin_guide_${page}`;
+        if (localStorage.getItem(key)) return;
+        const steps = page === 'login' ? [
+            { sel: '#login-username', title: 'Username', text: 'This is the platform admin username, not an HOA officer login.' },
+            { sel: '#login-password', title: 'Password', text: 'Use Forgot password if you need a reset link sent to the verified admin email.' },
+        ] : [];
+        const resolved = steps.map((s) => ({ ...s, el: document.querySelector(s.sel) })).filter((s) => s.el);
+        if (!resolved.length) return;
+        let i = 0;
+        const show = () => {
+            this.showGuideTip(resolved[i].el, {
+                title: resolved[i].title,
+                text: resolved[i].text,
+                step: i + 1,
+                total: resolved.length,
+                tour: true,
+                onNext: () => {
+                    i += 1;
+                    if (i >= resolved.length) {
+                        localStorage.setItem(key, '1');
+                        this.hideGuideTip();
+                        return;
+                    }
+                    show();
+                },
+                onSkip: () => {
+                    localStorage.setItem(key, '1');
+                    this.hideGuideTip();
+                },
+            });
+        };
+        setTimeout(show, 400);
     },
 };
 

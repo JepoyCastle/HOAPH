@@ -188,7 +188,7 @@ function handle_saas_delete_account(PDO $pdo, int $user_id, int $tenant_id, arra
     $pdo->beginTransaction();
     try {
         // First, collect user IDs and emails for this tenant (needed for tables without tenant_id)
-        $user_stmt = $pdo->prepare('SELECT id, email FROM saas_users WHERE tenant_id = ?');
+        $user_stmt = $pdo->prepare('SELECT id, email FROM saas_users WHERE tenant_id = ? AND COALESCE(is_platform_admin, 0) = 0');
         $user_stmt->execute([$tenant_id]);
         $tenant_users = $user_stmt->fetchAll(\PDO::FETCH_ASSOC);
         $user_ids = array_column($tenant_users, 'id');
@@ -219,6 +219,10 @@ function handle_saas_delete_account(PDO $pdo, int $user_id, int $tenant_id, arra
         foreach ($tables_with_tenant_id as $table) {
             if (!preg_match('/^[a-z_]+$/', $table)) {
                 throw new \RuntimeException('Invalid table name in cleanup: ' . $table);
+            }
+            if ($table === 'saas_users') {
+                $pdo->prepare('DELETE FROM saas_users WHERE tenant_id = ? AND COALESCE(is_platform_admin, 0) = 0')->execute([$tenant_id]);
+                continue;
             }
             $pdo->prepare("DELETE FROM `{$table}` WHERE tenant_id = ?")->execute([$tenant_id]);
         }

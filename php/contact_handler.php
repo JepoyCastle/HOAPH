@@ -7,6 +7,9 @@
 
 declare(strict_types=1);
 
+use PHPMailer\PHPMailer\PHPMailer;
+use PHPMailer\PHPMailer\Exception as MailerException;
+
 // --- Helpers -------------------------------------------------------------------
 
 function json_response(bool $success, string $message = ''): never
@@ -14,6 +17,40 @@ function json_response(bool $success, string $message = ''): never
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode(['success' => $success, 'message' => $message], JSON_UNESCAPED_UNICODE);
     exit;
+}
+
+function contact_ensure_phpmailer(): bool
+{
+    if (class_exists(PHPMailer::class, false)) {
+        return true;
+    }
+    $root = dirname(__DIR__);
+    $candidates = [
+        $root . '/vendor/autoload.php',
+        $root . '/app/php/PHPMailer/PHPMailer.php',
+        $root . '/app/PHPMailer/PHPMailer.php',
+        $root . '/PHPMailer/PHPMailer.php',
+        '/var/www/hoaph-app/php/PHPMailer/PHPMailer.php',
+        '/var/www/hoaph-app/PHPMailer/PHPMailer.php',
+        '/var/www/hoaph/PHPMailer/PHPMailer.php',
+    ];
+    foreach ($candidates as $path) {
+        if (!is_file($path)) {
+            continue;
+        }
+        if (str_ends_with($path, 'autoload.php')) {
+            require_once $path;
+        } else {
+            $dir = dirname($path);
+            require_once $dir . '/Exception.php';
+            require_once $dir . '/PHPMailer.php';
+            require_once $dir . '/SMTP.php';
+        }
+        if (class_exists(PHPMailer::class, false)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // --- Gate: POST only ----------------------------------------------------------
@@ -33,8 +70,11 @@ if (!file_exists($configPath)) {
 
 $cfg = require $configPath;
 
-$smtpUser = $cfg['smtp_user']     ?? '';
-$smtpPass = $cfg['smtp_password'] ?? '';
+$smtpUser = (string)($cfg['smtp_user'] ?? '');
+$smtpPass = (string)($cfg['smtp_pass'] ?? $cfg['smtp_password'] ?? '');
+$smtpHost = (string)($cfg['smtp_host'] ?? 'smtp.gmail.com');
+$smtpPort = (int)($cfg['smtp_port'] ?? 587);
+$smtpSecure = strtolower((string)($cfg['smtp_secure'] ?? 'tls'));
 
 if ($smtpUser === '' || $smtpPass === '') {
     error_log('[contact_handler] SMTP credentials missing in server config.');
@@ -98,29 +138,22 @@ $hits['n']++;
 
 // --- Send via PHPMailer -------------------------------------------------------
 
-$autoload = dirname(__DIR__) . '/vendor/autoload.php';
-if (!file_exists($autoload)) {
-    error_log('[contact_handler] vendor/autoload.php not found.');
+if (!contact_ensure_phpmailer()) {
+    error_log('[contact_handler] PHPMailer not found.');
     json_response(false, 'Mailer not available.');
 }
-
-require $autoload;
-
-use PHPMailer\PHPMailer\PHPMailer;
-use PHPMailer\PHPMailer\SMTP;
-use PHPMailer\PHPMailer\Exception as MailerException;
 
 $mail = new PHPMailer(true);
 
 try {
     // Server settings
     $mail->isSMTP();
-    $mail->Host       = 'smtp.gmail.com';
+    $mail->Host       = $smtpHost !== '' ? $smtpHost : 'smtp.gmail.com';
     $mail->SMTPAuth   = true;
     $mail->Username   = $smtpUser;
     $mail->Password   = $smtpPass;
-    $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
-    $mail->Port       = 587;
+    $mail->SMTPSecure = ($smtpSecure === 'ssl') ? PHPMailer::ENCRYPTION_SMTPS : PHPMailer::ENCRYPTION_STARTTLS;
+    $mail->Port       = $smtpPort > 0 ? $smtpPort : (($smtpSecure === 'ssl') ? 465 : 587);
     $mail->CharSet    = 'UTF-8';
 
     // Recipients
