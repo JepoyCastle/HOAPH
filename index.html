@@ -664,6 +664,382 @@
             .dash-stat-value { font-size: 1.4rem; }
             .dash-stat-card { padding: 1.1rem; }
         }
+    
+        .nav-hamburger {
+            width: 40px;
+            height: 36px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid var(--border, #e2e8f0);
+            background: #fff;
+            color: var(--text, #1e293b);
+            border-radius: 8px;
+            padding: 0;
+            line-height: 1;
+        }
+        .nav-hamburger:focus { outline: 2px solid var(--primary, #065f46); outline-offset: 2px; }
+        .site-mobile-nav { padding-top: 0.5rem; }
+        .site-mobile-nav a {
+            display: block;
+            padding: 0.6rem 0.75rem;
+            color: var(--text, #1e293b);
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 0.9rem;
+            border-radius: 8px;
+        }
+        .site-mobile-nav a:hover {
+            background: var(--primary-light, #d1fae5);
+            color: var(--primary, #065f46);
+        }
+
+        /* ── In-Action Showcase Carousel ─────── */
+        /* Sibling order note: `section:nth-child(even)` alternates page
+           backgrounds, so #showcase and .faq-section below both pin their own
+           background explicitly and no longer depend on sibling position. */
+        #showcase {
+            background: var(--gradient-2);
+            color: #fff;
+            position: relative;
+            overflow: hidden;
+        }
+        #showcase::before {
+            content: '';
+            position: absolute;
+            top: -35%;
+            right: -10%;
+            width: 520px;
+            height: 520px;
+            background: rgba(110, 231, 183, 0.07);
+            border-radius: 50%;
+            pointer-events: none;
+        }
+        .faq-section { background: var(--bg) !important; }
+
+        #showcase .section-label { color: #6ee7b7; }
+        #showcase .section-title { color: #fff; }
+        #showcase .section-subtitle { color: rgba(255,255,255,0.72); }
+
+        .sc-head {
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 2rem;
+            margin-bottom: 2.5rem;
+        }
+        .sc-arrows { display: flex; gap: 0.6rem; flex: none; }
+        .sc-arrow {
+            width: 44px;
+            height: 44px;
+            flex: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid rgba(255,255,255,0.22);
+            background: rgba(255,255,255,0.08);
+            color: #fff;
+            border-radius: 50%;
+            cursor: pointer;
+            transition: background 0.2s ease, opacity 0.2s ease;
+        }
+        .sc-arrow:hover:not(:disabled) { background: rgba(255,255,255,0.2); }
+        .sc-arrow:disabled { opacity: 0.3; cursor: default; }
+        .sc-arrow:focus-visible { outline: 2px solid #6ee7b7; outline-offset: 2px; }
+
+        /* Full-bleed rail: the partial next/prev cards reach the screen edges.
+           Before the script takes over (and if it never loads) the rail is a
+           plain native scroll strip with snap points, so the section is always
+           usable. The script adds .sc-ready to switch to transform dragging. */
+        .sc-viewport {
+            width: 100%;
+            /* Caps the rail on wide monitors. Without this the card hits its
+               pixel ceiling, the next card lands fully on screen, and the
+               centring stops reading as a carousel. */
+            max-width: 1600px;
+            margin-inline: auto;
+            overflow-x: auto;
+            overflow-y: hidden;
+            scroll-snap-type: x mandatory;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            touch-action: pan-y;
+        }
+        .sc-viewport::-webkit-scrollbar { display: none; }
+        .sc-viewport.sc-ready { overflow: hidden; scroll-snap-type: none; }
+        .sc-viewport:focus-visible { outline: 2px solid #6ee7b7; outline-offset: -2px; }
+        .sc-track {
+            display: flex;
+            align-items: stretch;
+            padding-inline: 1.25rem;
+            column-gap: 1.25rem;
+            will-change: transform;
+            cursor: grab;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+        .sc-viewport.is-dragging .sc-track { cursor: grabbing; }
+
+        .sc-card { flex: none; width: min(86vw, 780px); scroll-snap-align: center; }
+        .sc-card-inner {
+            background: #fff;
+            border-radius: 18px;
+            overflow: hidden;
+            color: var(--text);
+            box-shadow: 0 18px 40px rgba(2, 44, 34, 0.45);
+            transition: box-shadow 0.4s ease;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+        }
+        .sc-card.is-active .sc-card-inner { box-shadow: 0 30px 70px rgba(2, 44, 34, 0.6); }
+
+        /* ── Generated product mock (no photography) ── */
+        .sc-mock {
+            aspect-ratio: 16 / 10;
+            background: var(--bg-alt);
+            border-bottom: 1px solid var(--border);
+            padding: 0.85rem 1rem 1rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.6rem;
+            overflow: hidden;
+        }
+        .sc-chrome {
+            display: flex;
+            align-items: center;
+            gap: 0.45rem;
+            font-size: 0.6rem;
+            font-weight: 700;
+            letter-spacing: 1.2px;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            flex: none;
+        }
+        .sc-chrome i.dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--border);
+            flex: none;
+        }
+        .sc-chrome i.dot:first-child { background: var(--primary); }
+        .sc-chrome span { margin-left: auto; }
+
+        .sc-panel {
+            background: #fff;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 0.7rem 0.8rem;
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 0.45rem;
+            overflow: hidden;
+        }
+        .sc-tiles { display: flex; gap: 0.45rem; flex: none; }
+        .sc-tile {
+            flex: 1;
+            min-width: 0;
+            background: var(--bg-alt);
+            border-radius: 8px;
+            padding: 0.45rem 0.55rem;
+        }
+        .sc-tile b {
+            display: block;
+            font-size: 0.95rem;
+            font-weight: 800;
+            line-height: 1.2;
+            color: var(--primary);
+            font-variant-numeric: tabular-nums;
+        }
+        .sc-tile small {
+            display: block;
+            font-size: 0.58rem;
+            line-height: 1.3;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .sc-row {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.68rem;
+            line-height: 1.3;
+            padding: 0.3rem 0;
+            border-bottom: 1px solid var(--bg-alt);
+        }
+        .sc-row:last-child { border-bottom: 0; }
+        .sc-row .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sc-row .who em { display: block; font-style: normal; color: var(--text-muted); font-size: 0.6rem; }
+        .sc-row .amt { font-weight: 700; font-variant-numeric: tabular-nums; flex: none; }
+
+        .sc-pill {
+            flex: none;
+            font-size: 0.55rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            padding: 0.12rem 0.45rem;
+            border-radius: 999px;
+            background: var(--primary-light);
+            color: var(--primary-dark);
+        }
+        .sc-pill.warn { background: var(--accent-light); color: #92400e; }
+        .sc-pill.bad { background: #fee2e2; color: #991b1b; }
+
+        .sc-bars { display: flex; align-items: flex-end; gap: 0.3rem; height: 42px; flex: none; }
+        .sc-bars i {
+            flex: 1;
+            background: var(--primary-light);
+            border-radius: 3px 3px 0 0;
+            min-width: 0;
+        }
+        .sc-bars i.lit { background: var(--primary); }
+
+        .sc-total {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 0.5rem;
+            border-top: 2px solid var(--text);
+            padding-top: 0.35rem;
+            font-size: 0.68rem;
+            font-weight: 800;
+            flex: none;
+        }
+        .sc-total b { font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+
+        .sc-ledger { font-size: 0.66rem; }
+        .sc-ledger .lr { display: flex; gap: 0.5rem; padding: 0.22rem 0; }
+        .sc-ledger .lr span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sc-ledger .lr span.dr,
+        .sc-ledger .lr span.cr { width: 4.4rem; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
+        .sc-ledger .lr.hd { color: var(--text-muted); font-size: 0.56rem; text-transform: uppercase; letter-spacing: 0.6px; border-bottom: 1px solid var(--border); }
+
+        .sc-plate {
+            font-family: 'Consolas', 'Courier New', monospace;
+            font-size: 1.1rem;
+            font-weight: 700;
+            letter-spacing: 2px;
+            background: var(--text);
+            color: #fff;
+            border-radius: 6px;
+            padding: 0.3rem 0.7rem;
+            display: inline-block;
+        }
+        .sc-mock-center {
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 0.4rem;
+            text-align: center;
+        }
+        .sc-bignum {
+            font-size: 1.5rem;
+            font-weight: 800;
+            color: var(--primary-dark);
+            line-height: 1.1;
+            font-variant-numeric: tabular-nums;
+        }
+        .sc-muted { font-size: 0.6rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.8px; }
+
+        /* ── Card copy ── */
+        .sc-copy { padding: 1.35rem 1.5rem 1.6rem; }
+        .sc-eyebrow {
+            font-size: 0.65rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            color: var(--primary);
+            margin-bottom: 0.4rem;
+        }
+        .sc-copy h3 {
+            font-size: 1.15rem;
+            font-weight: 800;
+            line-height: 1.3;
+            margin-bottom: 0.5rem;
+            color: var(--text);
+        }
+        .sc-copy p {
+            font-size: 0.88rem;
+            color: var(--text-muted);
+            margin: 0;
+            line-height: 1.6;
+        }
+
+        /* ── Rail footer ── */
+        .sc-foot {
+            display: flex;
+            align-items: center;
+            gap: 1.5rem;
+            margin-top: 2.25rem;
+        }
+        .sc-dots { display: flex; align-items: center; gap: 0.1rem; }
+        .sc-dot {
+            display: grid;
+            place-items: center;
+            width: 24px;
+            height: 44px;
+            padding: 0;
+            border: 0;
+            background: none;
+            cursor: pointer;
+        }
+        .sc-dot i {
+            display: block;
+            width: 7px;
+            height: 7px;
+            border-radius: 999px;
+            background: rgba(255,255,255,0.3);
+            transition: width 0.3s ease, background 0.3s ease;
+        }
+        .sc-dot:hover i { background: rgba(255,255,255,0.6); }
+        .sc-dot[aria-current="true"] i { width: 22px; background: #6ee7b7; }
+        .sc-dot:focus-visible { outline: 2px solid #6ee7b7; outline-offset: -4px; }
+
+        .sc-rail { flex: 1; height: 2px; background: rgba(255,255,255,0.14); border-radius: 2px; }
+        .sc-rail-fill {
+            height: 2px;
+            width: 100%;
+            background: #6ee7b7;
+            border-radius: 2px;
+            transform-origin: left;
+            transform: scaleX(0);
+        }
+        .sc-hint {
+            flex: none;
+            font-size: 0.72rem;
+            color: rgba(255,255,255,0.55);
+        }
+
+        /* Wide cards would make a 16/10 mock very tall, so flatten it. */
+        @media (min-width: 992px) {
+            .sc-mock { aspect-ratio: 16 / 9; }
+            .sc-copy { padding: 1.5rem 1.75rem 1.75rem; }
+            .sc-copy h3 { font-size: 1.28rem; }
+        }
+
+        @media (max-width: 768px) {
+            .sc-head { flex-direction: column; align-items: flex-start; gap: 1.25rem; }
+            .sc-head .sc-arrows { order: 2; }
+            .sc-copy { padding: 1.15rem 1.25rem 1.4rem; }
+            .sc-copy h3 { font-size: 1.05rem; }
+            .sc-hint { display: none; }
+            .sc-rail { display: none; }
+            .sc-foot { justify-content: space-between; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .sc-track { transition: none !important; }
+            .sc-dot i, .sc-card-inner { transition: none !important; }
+        }
     </style>
     <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
 </head>
@@ -680,7 +1056,8 @@
 
 <!-- ═══════════════ STICKY NAV ═══════════════ -->
 <nav class="nav-sticky" aria-label="Main navigation">
-    <div class="container d-flex justify-content-between align-items-center">
+    <div class="container">
+        <div class="d-flex justify-content-between align-items-center">
         <strong class="text-dark"><i class="bi bi-buildings me-1"></i> HOA PH</strong>
         <div class="d-flex align-items-center gap-2">
             <div class="d-none d-md-flex gap-1 me-2">
@@ -695,6 +1072,18 @@
                 <a href="#login" class="btn btn-sm btn-outline-secondary">Log In</a>
                 <a href="#register" class="btn btn-sm btn-primary">Get Started</a>
             </div>
+            <button class="nav-hamburger d-md-none" type="button" data-bs-toggle="collapse" data-bs-target="#site-mobile-nav" aria-controls="site-mobile-nav" aria-expanded="false" aria-label="Open menu">
+                <i class="bi bi-list fs-4"></i>
+            </button>
+        </div>
+        </div>
+        <div class="collapse d-md-none site-mobile-nav" id="site-mobile-nav">
+                    <a href="#features">Features</a>
+                    <a href="#automation">Automation</a>
+                    <a href="#portals">Portals</a>
+                    <a href="/pricing.html">Pricing</a>
+                    <a href="/roadmap.html">Roadmap</a>
+                    <a href="/contact.html">Contact</a>
         </div>
     </div>
 </nav>
@@ -1247,8 +1636,213 @@
     </div>
 </section>
 
+<!-- ═══════════════ IN ACTION (SHOWCASE CAROUSEL) ═══════════════ -->
+<section id="showcase">
+    <div class="container">
+        <div class="sc-head">
+            <div>
+                <div class="section-label">See It In Action</div>
+                <h2 class="section-title">The screens that replace the spreadsheets</h2>
+                <p class="section-subtitle">Seven of the places your officers, homeowners, and guards actually work — drag the rail to browse.</p>
+            </div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1" aria-label="Previous screen">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1" aria-label="Next screen">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="sc-viewport" id="sc-viewport" tabindex="0" role="region"
+         aria-roledescription="carousel" aria-label="Product screens">
+        <div class="sc-track" id="sc-track">
+
+            <!-- 1 · Officer dashboard -->
+            <article class="sc-card" role="group" aria-roledescription="slide" aria-label="1 of 7: Officer dashboard">
+                <div class="sc-card-inner">
+                    <div class="sc-mock">
+                        <div class="sc-chrome"><i class="dot"></i><i class="dot"></i><i class="dot"></i> Dashboard <span>Sept 2026</span></div>
+                        <div class="sc-panel">
+                            <div class="sc-tiles">
+                                <div class="sc-tile"><b>94.2%</b><small>Collection rate</small></div>
+                                <div class="sc-tile"><b>₱1.84M</b><small>Collected YTD</small></div>
+                                <div class="sc-tile"><b>18</b><small>Delinquent</small></div>
+                            </div>
+                            <div class="sc-bars" role="img" aria-label="Bar chart of monthly collections rising through the year">
+                                <i style="height:38%"></i><i style="height:52%"></i><i style="height:44%"></i>
+                                <i style="height:61%"></i><i style="height:57%"></i><i style="height:72%"></i>
+                                <i style="height:66%"></i><i style="height:83%"></i><i class="lit" style="height:96%"></i>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="sc-copy">
+                        <p class="sc-eyebrow">Officer dashboard</p>
+                        <h3>The whole HOA on one screen</h3>
+                        <p>KPIs and charts the board actually asks for — collection rate, dues posted, and who is behind — updated as payments are recorded.</p>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 2 · Automated billing -->
+            <article class="sc-card" role="group" aria-roledescription="slide" aria-label="2 of 7: Automated monthly billing">
+                <div class="sc-card-inner">
+                    <div class="sc-mock">
+                        <div class="sc-chrome"><i class="dot"></i><i class="dot"></i><i class="dot"></i> Billing run <span>Posted 01 Sept</span></div>
+                        <div class="sc-panel">
+                            <div>
+                                <div class="sc-row"><span class="who">Blk 7 Lot 12 <em>320 sqm × ₱12.00</em></span><span class="amt">₱3,840.00</span></div>
+                                <div class="sc-row"><span class="who">Blk 7 Lot 14 <em>250 sqm × ₱12.00</em></span><span class="amt">₱3,000.00</span></div>
+                                <div class="sc-row"><span class="who">Blk 9 Lot 03 <em>412 sqm × ₱12.00</em></span><span class="amt">₱4,944.00</span></div>
+                            </div>
+                            <div class="sc-total"><span>248 properties billed</span><b>₱892,410.00</b></div>
+                        </div>
+                    </div>
+                    <div class="sc-copy">
+                        <p class="sc-eyebrow">Automated billing</p>
+                        <h3>Dues posted for every property, on schedule</h3>
+                        <p>On your configured date the system computes ₱/sqm × lot area and posts dues for every billable property. No manual computation, no missed lots.</p>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 3 · Statement of Account -->
+            <article class="sc-card" role="group" aria-roledescription="slide" aria-label="3 of 7: Statement of Account">
+                <div class="sc-card-inner">
+                    <div class="sc-mock">
+                        <div class="sc-chrome"><i class="dot"></i><i class="dot"></i><i class="dot"></i> Statement of Account <span>PDF · emailed</span></div>
+                        <div class="sc-panel">
+                            <div>
+                                <div class="sc-row"><span class="who">Previous balance</span><span class="amt">₱3,840.00</span></div>
+                                <div class="sc-row"><span class="who">Current charges <em>Association dues — Sept</em></span><span class="amt">₱3,840.00</span></div>
+                                <div class="sc-row"><span class="who">Late surcharge <em>2% after grace period</em></span><span class="amt">₱76.80</span></div>
+                                <div class="sc-row"><span class="who">Payments received <em>OR 20260 8-1142</em></span><span class="amt">−₱3,840.00</span></div>
+                            </div>
+                            <div class="sc-total"><span>Total due 30 Sept 2026</span><b>₱3,916.80</b></div>
+                        </div>
+                    </div>
+                    <div class="sc-copy">
+                        <p class="sc-eyebrow">Statements</p>
+                        <h3>SOAs generated and emailed in bulk</h3>
+                        <p>Previous balance, current charges, penalties, and payments — rendered as a professional PDF and delivered to every homeowner without manual follow-up.</p>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 4 · Standing & delinquency -->
+            <article class="sc-card" role="group" aria-roledescription="slide" aria-label="4 of 7: Standing and delinquency">
+                <div class="sc-card-inner">
+                    <div class="sc-mock">
+                        <div class="sc-chrome"><i class="dot"></i><i class="dot"></i><i class="dot"></i> Standing <span>Auto-classified</span></div>
+                        <div class="sc-panel">
+                            <div>
+                                <div class="sc-row"><span class="who">R. dela Cruz <em>Blk 7 Lot 12</em></span><span class="sc-pill">Good standing</span></div>
+                                <div class="sc-row"><span class="who">M. Santos <em>Blk 4 Lot 27</em></span><span class="sc-pill warn">On terms</span></div>
+                                <div class="sc-row"><span class="who">J. Bautista <em>Blk 11 Lot 02</em></span><span class="sc-pill bad">Delinquent</span></div>
+                                <div class="sc-row"><span class="who">A. Ramos <em>Blk 2 Lot 19</em></span><span class="sc-pill">Good standing</span></div>
+                            </div>
+                            <div class="sc-total"><span>Reminders sent this month</span><b>18</b></div>
+                        </div>
+                    </div>
+                    <div class="sc-copy">
+                        <p class="sc-eyebrow">Collections</p>
+                        <h3>Every account classified, continuously</h3>
+                        <p>Good Standing, Delinquent, or On Terms — assigned automatically, with late penalties applied after your grace period and overdue reminders emailed on your schedule.</p>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 5 · Accounting -->
+            <article class="sc-card" role="group" aria-roledescription="slide" aria-label="5 of 7: Double-entry accounting">
+                <div class="sc-card-inner">
+                    <div class="sc-mock">
+                        <div class="sc-chrome"><i class="dot"></i><i class="dot"></i><i class="dot"></i> Journal <span>JE-2026-0914</span></div>
+                        <div class="sc-panel">
+                            <div class="sc-ledger">
+                                <div class="lr hd"><span>Account</span><span class="dr">Debit</span><span class="cr">Credit</span></div>
+                                <div class="lr"><span>1010 · Cash in bank</span><span class="dr">3,840.00</span><span class="cr">—</span></div>
+                                <div class="lr"><span>1200 · Dues receivable</span><span class="dr">—</span><span class="cr">3,840.00</span></div>
+                                <div class="lr"><span>4100 · Association dues</span><span class="dr">—</span><span class="cr">—</span></div>
+                            </div>
+                            <div class="sc-total"><span>Balanced</span><b>₱3,840.00</b></div>
+                        </div>
+                    </div>
+                    <div class="sc-copy">
+                        <p class="sc-eyebrow">Accounting</p>
+                        <h3>Double-entry books, twelve ready reports</h3>
+                        <p>Every collection and disbursement hits the ledger properly, so the audit trail and the reports you hand the board always agree.</p>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 6 · Homeowner portal -->
+            <article class="sc-card" role="group" aria-roledescription="slide" aria-label="6 of 7: Homeowner portal">
+                <div class="sc-card-inner">
+                    <div class="sc-mock">
+                        <div class="sc-chrome"><i class="dot"></i><i class="dot"></i><i class="dot"></i> Homeowner portal <span>yourhoa.hoaph.site/portal</span></div>
+                        <div class="sc-panel">
+                            <div class="sc-mock-center">
+                                <span class="sc-muted">Outstanding balance</span>
+                                <span class="sc-bignum">₱3,916.80</span>
+                                <span class="sc-pill warn">Due 30 Sept 2026</span>
+                            </div>
+                            <div>
+                                <div class="sc-row"><span class="who">Aug 2026 <em>OR 20260 8-1142</em></span><span class="amt">₱3,840.00</span></div>
+                                <div class="sc-row"><span class="who">Jul 2026 <em>OR 20260 7-0987</em></span><span class="amt">₱3,840.00</span></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="sc-copy">
+                        <p class="sc-eyebrow">Homeowner portal</p>
+                        <h3>Homeowners stop calling the office</h3>
+                        <p>Balance, SOA, and payment history in one place — plus car sticker registration, visitor pre-registration, and a direct line to the HOA office.</p>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 7 · Guard gate portal -->
+            <article class="sc-card" role="group" aria-roledescription="slide" aria-label="7 of 7: Guard gate portal">
+                <div class="sc-card-inner">
+                    <div class="sc-mock">
+                        <div class="sc-chrome"><i class="dot"></i><i class="dot"></i><i class="dot"></i> Gate lookup <span>Shift B · 19:42</span></div>
+                        <div class="sc-panel">
+                            <div class="sc-mock-center">
+                                <span class="sc-plate">NCR 4821</span>
+                                <span class="sc-muted">Sticker 0472 · Blk 7 Lot 12</span>
+                                <span class="sc-pill">Owner in good standing</span>
+                            </div>
+                            <div>
+                                <div class="sc-row"><span class="who">Entry logged <em>Gate 1 · auto</em></span><span class="amt">19:42</span></div>
+                                <div class="sc-row"><span class="who">Visitor pre-registered <em>2 guests expected</em></span><span class="sc-pill">Cleared</span></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="sc-copy">
+                        <p class="sc-eyebrow">Guard gate portal</p>
+                        <h3>Standing checked before the boom lifts</h3>
+                        <p>Instant plate and sticker lookup that surfaces the owner's standing at the gate, with entry and exit logged and visitors checked in as they arrive.</p>
+                    </div>
+                </div>
+            </article>
+
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="sc-foot">
+            <div class="sc-dots" id="sc-dots"></div>
+            <div class="sc-rail"><div class="sc-rail-fill" id="sc-rail-fill"></div></div>
+            <p class="sc-hint"><i class="bi bi-hand-index-thumb me-1" aria-hidden="true"></i>Drag, flick, or use the arrow keys</p>
+        </div>
+    </div>
+
+    <p class="visually-hidden" id="sc-live" aria-live="polite" aria-atomic="true"></p>
+</section>
+
 <!-- ═══════════════ FAQ ═══════════════ -->
-<section>
+<section class="faq-section">
     <div class="container">
         <div class="text-center mb-5">
             <div class="section-label">Questions</div>
@@ -1383,4 +1977,5 @@
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="/js/saas_wizard.js?v=20260820a"></script>
 <script src="/js/saas_app.js?v=20260820a"></script>
+<script src="/js/showcase_carousel.js?v=20260922a" defer></script>
 </html>
