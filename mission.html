@@ -94,8 +94,17 @@
             background: var(--primary-light, #d1fae5);
             color: var(--primary, #065f46);
         }
+
+        /* ── Showcase rail ───────────────────── */
+        /* Structure and cards come from /marketing-carousel.css. The
+           background is pinned here by ID because `section:nth-child(even)`
+           above (specificity 0,1,1) would otherwise outrank the
+           stylesheet's own `.sc-section` rule (0,1,0) and repaint the rail
+           in the alternating page background. */
+        #mission-rail { background: linear-gradient(135deg, #022c22 0%, #064e3b 100%); }
     </style>
     <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
+    <link href="/marketing-carousel.css?v=20260922b" rel="stylesheet">
 </head>
 <body>
 
@@ -266,6 +275,173 @@
     </div>
 </section>
 
+<!-- ═══════════════ Why We Build ═══════════════ -->
+<!-- Drag-to-snap rail. Styles: /marketing-carousel.css
+     Behaviour: /js/showcase_carousel.js (every [data-sc-root] boots itself). -->
+<section class="sc-section" id="mission-rail" data-sc-root data-sc-noun="Principle">
+    <div class="container">
+        <div class="sc-head">
+            <div>
+                <p class="sc-eyebrow">Why We Build</p>
+                <h2 class="sc-title">The principles behind every decision</h2>
+                <p class="sc-sub">Five of the principles that shape our product, our roadmap, and our code — drag the rail to browse.</p>
+            </div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1"
+                        aria-label="Previous principle">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1"
+                        aria-label="Next principle">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Full-bleed: the partial prev/next cards reach the screen edges. -->
+    <div class="sc-viewport" data-sc-viewport tabindex="0" role="region"
+         aria-roledescription="carousel" aria-label="Mission principles">
+        <div class="sc-track" data-sc-track>
+
+            <!-- 1 · Officers serving communities, not spreadsheets -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="1 of 5: Officers serving communities, not spreadsheets">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="A presenter addressing colleagues seated with laptops around a boardroom table"
+                             loading="eager" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Mission</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Officers · Mission</p>
+                            <h3>Officers serving communities, not spreadsheets</h3>
+                            <p class="sc-blurb">An accessible, affordable, comprehensive digital platform — so HOA officers spend their time serving the community instead of wrestling with spreadsheets and manual processes.</p>
+                            <a class="sc-cta" href="/about.html">About HOA PH <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 2 · Every HOA running on digital rails -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="2 of 5: Every HOA running on digital rails">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Looking up at a cluster of glass skyscrapers"
+                             loading="eager" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Vision</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Communities · Any size</p>
+                            <h3>Every HOA running on digital rails</h3>
+                            <p class="sc-blurb">A Philippines where every homeowners association — whatever its size or budget — operates with full financial transparency, efficient communication, and modern digital tools.</p>
+                            <a class="sc-cta" href="/boards.html">For HOA boards <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 3 · Every peso visible and auditable -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="3 of 5: Every peso visible and auditable">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Two colleagues reviewing something together on a desktop monitor"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Transparency</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Homeowners · Officers</p>
+                            <h3>Every peso visible and auditable</h3>
+                            <p class="sc-blurb">Every transaction and every decision stays visible to all stakeholders, with automated audit trails and role-based controls so responsibility is always traceable.</p>
+                            <a class="sc-cta" href="/homeowners.html">For homeowners <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 4 · Built for Philippine communities -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="4 of 5: Built for Philippine communities">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Several people taking notes around a wooden meeting table"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Filipino-first</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Compliance · DHSUD</p>
+                            <h3>Built for Philippine communities</h3>
+                            <p class="sc-blurb">DHSUD compliance, peso billing and Philippine addresses are built in. Financial reports are structured to meet DHSUD requirements out of the box — no manual reformatting.</p>
+                            <a class="sc-cta" href="/contact.html">Hold us accountable <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 5 · Shipped continuously, planned in public -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="5 of 5: Shipped continuously, planned in public">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="A woman pointing at a wall of sticky notes while teammates watch with laptops"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Roadmap</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Users · Feedback</p>
+                            <h3>Shipped continuously, planned in public</h3>
+                            <p class="sc-blurb">Features ship continuously and the roadmap stays public, so communities can track progress and vote on what matters most. User feedback drives what gets built next.</p>
+                            <a class="sc-cta" href="/roadmap.html">See the public roadmap <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="sc-foot">
+            <div class="sc-dots" data-sc-dots></div>
+            <div class="sc-rail"><i data-sc-rail></i></div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1"
+                        aria-label="Previous principle">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1"
+                        aria-label="Next principle">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <p class="sc-live" data-sc-live aria-live="polite" aria-atomic="true"></p>
+</section>
+
 <footer class="marketing-footer" id="contact">
     <div class="container footer-shell">
         <div class="footer-grid">
@@ -322,5 +498,6 @@
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="/js/showcase_carousel.js?v=20260922b" defer></script>
 </body>
 </html>

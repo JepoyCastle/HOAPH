@@ -89,8 +89,17 @@
             background: var(--primary-light, #d1fae5);
             color: var(--primary, #065f46);
         }
+
+        /* ── Showcase rail ───────────────────── */
+        /* Structure and cards come from /marketing-carousel.css. The
+           background is pinned here by ID because `section:nth-child(even)`
+           above (specificity 0,1,1) would otherwise outrank the
+           stylesheet's own `.sc-section` rule (0,1,0) and repaint the rail
+           in the alternating page background. */
+        #careers-rail { background: linear-gradient(135deg, #022c22 0%, #064e3b 100%); }
     </style>
     <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
+    <link href="/marketing-carousel.css?v=20260922b" rel="stylesheet">
 </head>
 <body>
 
@@ -305,6 +314,173 @@
     </div>
 </section>
 
+<!-- ═══════════════ Working Here ═══════════════ -->
+<!-- Drag-to-snap rail. Styles: /marketing-carousel.css
+     Behaviour: /js/showcase_carousel.js (every [data-sc-root] boots itself). -->
+<section class="sc-section" id="careers-rail" data-sc-root data-sc-noun="Story">
+    <div class="container">
+        <div class="sc-head">
+            <div>
+                <p class="sc-eyebrow">Working Here</p>
+                <h2 class="sc-title">What the work looks like from the inside</h2>
+                <p class="sc-sub">Three open roles and the small remote team behind them — drag the rail to browse.</p>
+            </div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1"
+                        aria-label="Previous story">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1"
+                        aria-label="Next story">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Full-bleed: the partial prev/next cards reach the screen edges. -->
+    <div class="sc-viewport" data-sc-viewport tabindex="0" role="region"
+         aria-roledescription="carousel" aria-label="Working at HOA PH">
+        <div class="sc-track" data-sc-track>
+
+            <!-- 1 · A small team with big goals -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="1 of 5: A small team with big goals">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Team gathered around a table with laptops, photographed from above"
+                             loading="eager" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Team</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Small team · Mission</p>
+                            <h3>A small team with big goals</h3>
+                            <p class="sc-blurb">We're building modern digital tools for every Philippine homeowners association — and we want people who care about that to build it with us.</p>
+                            <a class="sc-cta" href="/mission.html">Read our mission <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 2 · Work from anywhere in the Philippines -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="2 of 5: Work from anywhere in the Philippines">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Person working on a laptop at a small round table"
+                             loading="eager" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Remote</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Remote · Philippines</p>
+                            <h3>Work from anywhere in the Philippines</h3>
+                            <p class="sc-blurb">Every open role is remote and flexible across the Philippines. Output matters more than hours logged.</p>
+                            <a class="sc-cta" href="/about.html">Get to know HOA PH <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 3 · Own HOA PH's voice online -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="3 of 5: Own HOA PH's voice online">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1533750349088-cd871a92f312?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1533750349088-cd871a92f312?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1533750349088-cd871a92f312?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1533750349088-cd871a92f312?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1533750349088-cd871a92f312?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1533750349088-cd871a92f312?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Desk flat-lay with a handwritten &quot;Marketing Strategy&quot; note"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Marketing</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Part-time · Project-based</p>
+                            <h3>Own HOA PH's voice online</h3>
+                            <p class="sc-blurb">Plan the calendar across Facebook, LinkedIn, and YouTube, and write content that resonates with HOA officers, board members, and homeowners.</p>
+                            <a class="sc-cta" href="/boards.html">Who we build for <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 4 · Shape how HOA PH looks to the world -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="4 of 5: Shape how HOA PH looks to the world">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Colleague pointing at a wall of sticky notes while teammates watch with laptops"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Design</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Brand · Product UI</p>
+                            <h3>Shape how HOA PH looks to the world</h3>
+                            <p class="sc-blurb">Social assets, UI mockups, infographics, and HOA-facing document templates — plus the style guide and design system that holds it all together.</p>
+                            <a class="sc-cta" href="/homeowners.html">See the homeowner view <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 5 · The last check before real communities -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="5 of 5: The last check before real communities">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Two colleagues reviewing something together on a desktop monitor"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">QA</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Releases · Edge cases</p>
+                            <h3>The last check before real communities</h3>
+                            <p class="sc-blurb">Test releases across web and mobile browsers, validate billing and payment flows, and prove role-based access holds for homeowner, guard, and admin.</p>
+                            <a class="sc-cta" href="/roadmap.html">See what's shipping next <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="sc-foot">
+            <div class="sc-dots" data-sc-dots></div>
+            <div class="sc-rail"><i data-sc-rail></i></div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1"
+                        aria-label="Previous story">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1"
+                        aria-label="Next story">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <p class="sc-live" data-sc-live aria-live="polite" aria-atomic="true"></p>
+</section>
+
 <!-- CTA -->
 <section style="background:var(--bg-alt);">
     <div class="container text-center">
@@ -372,5 +548,6 @@
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="/js/showcase_carousel.js?v=20260922b" defer></script>
 </body>
 </html>

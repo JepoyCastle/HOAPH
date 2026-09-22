@@ -93,8 +93,17 @@
             background: var(--primary-light, #d1fae5);
             color: var(--primary, #065f46);
         }
+
+        /* ── Showcase rail ───────────────────── */
+        /* Structure and cards come from /marketing-carousel.css. The
+           background is pinned here by ID because `section:nth-child(even)`
+           above (specificity 0,1,1) would otherwise outrank the
+           stylesheet's own `.sc-section` rule (0,1,0) and repaint the rail
+           in the alternating page background. */
+        #developers-rail { background: linear-gradient(135deg, #022c22 0%, #064e3b 100%); }
     </style>
     <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
+    <link href="/marketing-carousel.css?v=20260922b" rel="stylesheet">
 </head>
 <body>
 
@@ -214,7 +223,7 @@
 </section>
 
 <!-- Endpoint reference -->
-<section>
+<section id="endpoints">
     <div class="container">
         <div class="text-center mb-5">
             <div class="section-label">API Reference</div>
@@ -377,6 +386,173 @@
     </div>
 </section>
 
+<!-- ═══════════════ Build On HOA PH ═══════════════ -->
+<!-- Drag-to-snap rail. Styles: /marketing-carousel.css
+     Behaviour: /js/showcase_carousel.js (every [data-sc-root] boots itself). -->
+<section class="sc-section" id="developers-rail" data-sc-root data-sc-noun="Screen">
+    <div class="container">
+        <div class="sc-head">
+            <div>
+                <p class="sc-eyebrow">Build On HOA PH</p>
+                <h2 class="sc-title">The data your integration reads and writes</h2>
+                <p class="sc-sub">Five parts of the platform the API is designed to expose — in early access for onboarded partners. Drag the rail to browse.</p>
+            </div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1"
+                        aria-label="Previous screen">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1"
+                        aria-label="Next screen">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Full-bleed: the partial prev/next cards reach the screen edges. -->
+    <div class="sc-viewport" data-sc-viewport tabindex="0" role="region"
+         aria-roledescription="carousel" aria-label="Integration screens">
+        <div class="sc-track" data-sc-track>
+
+            <!-- 1 · Property and member records, by API -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="1 of 5: Property and member records, by API">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Two colleagues reviewing something together on a desktop monitor"
+                             loading="eager" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Properties</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Developers · Integrators</p>
+                            <h3>Property and member records, by API</h3>
+                            <p class="sc-blurb">Retrieve property listings, homeowner profiles, and lot assignments so your existing ERP or CRM reads the same records the HOA office works from.</p>
+                            <a class="sc-cta" href="/contact.html?subject=api">Request API access <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 2 · Balances out, payment confirmations in -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="2 of 5: Balances out, payment confirmations in">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Person working on a laptop at a small round table"
+                             loading="eager" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Payments</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Billing · Gateways</p>
+                            <h3>Balances out, payment confirmations in</h3>
+                            <p class="sc-blurb">Read outstanding balances, payment history, and SOA data — then post confirmations back from your own e-wallet or bank partner flow.</p>
+                            <a class="sc-cta" href="/homeowners.html">See the homeowner side <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 3 · DHSUD-formatted reports, pulled programmatically -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="3 of 5: DHSUD-formatted reports, pulled programmatically">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Green line chart rising on a laptop screen"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Reports</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Finance · Reporting</p>
+                            <h3>DHSUD-formatted reports, pulled programmatically</h3>
+                            <p class="sc-blurb">Export DHSUD reports, collections summaries, and disbursement data by request, or pull HOA financials into a BI tool like Power BI, Metabase, or Grafana.</p>
+                            <a class="sc-cta" href="/boards.html">For boards and officers <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 4 · Gate pass tokens validated from your hardware -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="4 of 5: Gate pass tokens validated from your hardware">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Modern office corridor with glass partition walls"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Gate</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Security · Guard post</p>
+                            <h3>Gate pass tokens validated from your hardware</h3>
+                            <p class="sc-blurb">Validate QR gate pass tokens from guard post integrations or third-party access control, so RFID and barrier systems at the entrance can check them.</p>
+                            <a class="sc-cta" href="#endpoints">See the endpoint preview <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 5 · Webhooks are on the roadmap, not live yet -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="5 of 5: Webhooks are on the roadmap, not live yet">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Woman pointing at a sticky-note wall while a team watches with laptops"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Roadmap</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Partners · Early access</p>
+                            <h3>Webhooks are on the roadmap, not live yet</h3>
+                            <p class="sc-blurb">Event subscriptions are still a roadmap item, and the preview endpoints may change while the public API is in early access for onboarded partners.</p>
+                            <a class="sc-cta" href="/roadmap.html">See the roadmap <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="sc-foot">
+            <div class="sc-dots" data-sc-dots></div>
+            <div class="sc-rail"><i data-sc-rail></i></div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1"
+                        aria-label="Previous screen">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1"
+                        aria-label="Next screen">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <p class="sc-live" data-sc-live aria-live="polite" aria-atomic="true"></p>
+</section>
+
 <footer class="marketing-footer" id="contact">
     <div class="container footer-shell">
         <div class="footer-grid">
@@ -433,5 +609,6 @@
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="/js/showcase_carousel.js?v=20260922b" defer></script>
 </body>
 </html>

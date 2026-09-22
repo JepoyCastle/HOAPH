@@ -475,8 +475,17 @@
             background: var(--primary-light, #d1fae5);
             color: var(--primary, #065f46);
         }
+
+        /* ── Showcase rail ───────────────────── */
+        /* Structure and cards come from /marketing-carousel.css. The
+           background is pinned here by ID because `section:nth-child(even)`
+           above (specificity 0,1,1) would otherwise outrank the
+           stylesheet's own `.sc-section` rule (0,1,0) and repaint the rail
+           in the alternating page background. */
+        #pricing-rail { background: linear-gradient(135deg, #022c22 0%, #064e3b 100%); }
     </style>
     <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
+    <link href="/marketing-carousel.css?v=20260922b" rel="stylesheet">
 </head>
 <body>
 
@@ -787,6 +796,173 @@
 </section>
 
 <!-- ── Footer ── -->
+<!-- ═══════════════ Price & Services ═══════════════ -->
+<!-- Drag-to-snap rail. Styles: /marketing-carousel.css
+     Behaviour: /js/showcase_carousel.js (every [data-sc-root] boots itself). -->
+<section class="sc-section" id="pricing-rail" data-sc-root data-sc-noun="Slide">
+    <div class="container">
+        <div class="sc-head">
+            <div>
+                <p class="sc-eyebrow">Price &amp; Services</p>
+                <h2 class="sc-title">What the flat price covers — and what's optional</h2>
+                <p class="sc-sub">Every module on the flat price, plus optional setup and migration help, support, hosting, and a clean way out — drag the rail to browse.</p>
+            </div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1"
+                        aria-label="Previous slide">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1"
+                        aria-label="Next slide">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Full-bleed: the partial prev/next cards reach the screen edges. -->
+    <div class="sc-viewport" data-sc-viewport tabindex="0" role="region"
+         aria-roledescription="carousel" aria-label="What the flat price covers and the optional services">
+        <div class="sc-track" data-sc-track>
+
+            <!-- 1 · One flat price, every module switched on -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="1 of 5: One flat price, every module switched on">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Green line chart rising on a laptop screen"
+                             loading="eager" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Included</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Flat price · Every module</p>
+                            <h3>One flat price, every module switched on</h3>
+                            <p class="sc-blurb">A flat ₱349/month covers your first 500 properties with every module and feature on — no tiers, no upgrade prompts. Start on a 14-day free trial, no credit card.</p>
+                            <a class="sc-cta" href="#calculator">See your exact cost <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 2 · Done-for-you setup, live in one week -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="2 of 5: Done-for-you setup, live in one week">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Woman pointing at a sticky-note wall while a team watches with laptops"
+                             loading="eager" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Setup</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">One-time add-on · Onboarding</p>
+                            <h3>Done-for-you setup, live in one week</h3>
+                            <p class="sc-blurb">An optional one-time setup service configures your HOA settings, dues rates, lot areas, SOA schedule, SMTP, roles, and portal branding — fully operational within one week.</p>
+                            <a class="sc-cta" href="/contact.html">Talk to us about setup <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 3 · Bring your data over, migration on us -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="3 of 5: Bring your data over, migration on us">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Two colleagues reviewing something together on a desktop monitor"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Migration</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Switching platforms · Add-on</p>
+                            <h3>Bring your data over, migration on us</h3>
+                            <p class="sc-blurb">Data migration is free for accounts migrating with code SWITCH2HOAPH, which also adds 3 months free for HOAs with 100+ properties.</p>
+                            <a class="sc-cta" href="/boards.html">For HOA boards <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 4 · Same software and support at any size -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="4 of 5: Same software and support at any size">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1517048676732-d65bc937f952?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Several people taking notes around a wooden meeting table"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Support</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Every HOA · Support</p>
+                            <h3>Same software and support at any size</h3>
+                            <p class="sc-blurb">From a 30-unit subdivision to a 2,000-unit village, every HOA gets the same features and the same support. Cloud hosting, SSL, and daily backups are included.</p>
+                            <a class="sc-cta" href="/about.html">About HOA PH <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 5 · Cancel anytime, and take your data -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="5 of 5: Cancel anytime, and take your data">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Person working on a laptop at a small round table"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Exit</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Boards · Fine print</p>
+                            <h3>Cancel anytime, and take your data</h3>
+                            <p class="sc-blurb">Cancel from your dashboard any time, backed by a 30-day money-back guarantee. You get a full data export — CSV plus a database backup — so your records stay yours.</p>
+                            <a class="sc-cta" href="#pricing-faq">Read the cancellation terms <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="sc-foot">
+            <div class="sc-dots" data-sc-dots></div>
+            <div class="sc-rail"><i data-sc-rail></i></div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1"
+                        aria-label="Previous slide">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1"
+                        aria-label="Next slide">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <p class="sc-live" data-sc-live aria-live="polite" aria-atomic="true"></p>
+</section>
+
 <footer class="marketing-footer" id="contact">
     <div class="container footer-shell">
         <div class="footer-grid">
@@ -927,5 +1103,6 @@ function updateCommunityPrice() {
 positionSliderTicks();
 updateCommunityPrice();
 </script>
+<script src="/js/showcase_carousel.js?v=20260922b" defer></script>
 </body>
 </html>

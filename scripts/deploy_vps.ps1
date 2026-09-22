@@ -221,6 +221,11 @@ $targetMappings = [ordered]@{
         (New-Mapping -LocalRelativePath 'mission.html' -RemotePath '/var/www/hoaph/mission.html' -Type 'file'),
         (New-Mapping -LocalRelativePath 'privacy.html' -RemotePath '/var/www/hoaph/privacy.html' -Type 'file'),
         (New-Mapping -LocalRelativePath 'terms.html' -RemotePath '/var/www/hoaph/terms.html' -Type 'file'),
+        # Stylesheets the marketing pages <link> to. These were previously
+        # absent from this list, so every page above shipped referencing a
+        # footer stylesheet that was never copied up.
+        (New-Mapping -LocalRelativePath 'marketing-footer.css' -RemotePath '/var/www/hoaph/marketing-footer.css' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'marketing-carousel.css' -RemotePath '/var/www/hoaph/marketing-carousel.css' -Type 'file'),
         (New-Mapping -LocalRelativePath '.htaccess' -RemotePath '/var/www/hoaph/.htaccess' -Type 'file'),
         (New-Mapping -LocalRelativePath 'js' -RemotePath '/var/www/hoaph/js' -Type 'dir'),
         (New-Mapping -LocalRelativePath 'php' -RemotePath '/var/www/hoaph/php' -Type 'dir'),

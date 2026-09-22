@@ -99,8 +99,17 @@
             background: var(--primary-light, #d1fae5);
             color: var(--primary, #065f46);
         }
+
+        /* ── Showcase rail ───────────────────── */
+        /* Structure and cards come from /marketing-carousel.css. The
+           background is pinned here by ID because `section:nth-child(even)`
+           above (specificity 0,1,1) would otherwise outrank the
+           stylesheet's own `.sc-section` rule (0,1,0) and repaint the rail
+           in the alternating page background. */
+        #boards-rail { background: linear-gradient(135deg, #022c22 0%, #064e3b 100%); }
     </style>
     <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
+    <link href="/marketing-carousel.css?v=20260922b" rel="stylesheet">
 </head>
 <body>
 
@@ -150,7 +159,7 @@
                 <div class="d-flex flex-column gap-2 mb-3">
                     <div class="hero-check"><i class="bi bi-check-circle-fill"></i> Automated billing with penalty computation</div>
                     <div class="hero-check"><i class="bi bi-check-circle-fill"></i> DHSUD-compliant financial reporting</div>
-                    <div class="hero-check"><i class="bi bi-check-circle-fill"></i> 8 management modules in one platform</div>
+                    <div class="hero-check"><i class="bi bi-check-circle-fill"></i> 9 management modules in one platform</div>
                 </div>
                 <div class="d-flex gap-3 flex-wrap mt-2">
                     <a href="/#register" class="btn btn-light text-success fw-bold" style="border-radius:10px;padding:0.65rem 1.75rem;">Get Started Free <i class="bi bi-arrow-right ms-1"></i></a>
@@ -208,7 +217,7 @@
 <section>
     <div class="container">
         <div class="text-center mb-5">
-            <div class="section-label">8 Management Modules</div>
+            <div class="section-label">9 Management Modules</div>
             <h2 class="section-title">Everything Your Board Needs</h2>
             <p class="section-subtitle mx-auto">Each module is purpose-built for Philippine HOA operations — not generic project management repurposed for HOAs.</p>
         </div>
@@ -348,7 +357,7 @@
                     <div class="step-num">1</div>
                     <div>
                         <h5>Register Your HOA</h5>
-                        <p>Sign up with your HOA's name and basic details. Your account is provisioned instantly with a 30-day free trial — no credit card required.</p>
+                        <p>Sign up with your HOA's name and basic details. Your account is provisioned instantly with a 14-day free trial — no credit card required.</p>
                     </div>
                 </div>
                 <div class="step-item">
@@ -394,6 +403,173 @@
             <a href="/contact.html" class="btn btn-outline-light fw-bold" style="border-radius:10px;padding:0.65rem 1.75rem;">Talk to Us First</a>
         </div>
     </div>
+</section>
+
+<!-- ═══════════════ See It In Action ═══════════════ -->
+<!-- Drag-to-snap rail. Styles: /marketing-carousel.css
+     Behaviour: /js/showcase_carousel.js (every [data-sc-root] boots itself). -->
+<section class="sc-section" id="boards-rail" data-sc-root data-sc-noun="Screen">
+    <div class="container">
+        <div class="sc-head">
+            <div>
+                <p class="sc-eyebrow">See It In Action</p>
+                <h2 class="sc-title">The screens your board runs on</h2>
+                <p class="sc-sub">Five of the places your officers, treasurer, and board actually work — drag the rail to browse.</p>
+            </div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1"
+                        aria-label="Previous screen">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1"
+                        aria-label="Next screen">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Full-bleed: the partial prev/next cards reach the screen edges. -->
+    <div class="sc-viewport" data-sc-viewport tabindex="0" role="region"
+         aria-roledescription="carousel" aria-label="Board and officer screens">
+        <div class="sc-track" data-sc-track>
+
+            <!-- 1 · Billing that generates itself -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="1 of 5: Billing that generates itself">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1531482615713-2afd69097998?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Two colleagues reviewing something together on a desktop monitor"
+                             loading="eager" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Billing</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Treasurers · Billing</p>
+                            <h3>Billing that generates itself</h3>
+                            <p class="sc-blurb">Configurable per-property rates, penalties applied after the due date, and bulk billing in one click — with consolidated lots and special assessments supported.</p>
+                            <a class="sc-cta" href="/pricing.html">One plan, every feature <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 2 · DHSUD reports without the retyping -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="2 of 5: DHSUD reports without the retyping">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1542744173-8e7e53415bb0?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Presenter addressing colleagues with laptops around a boardroom table"
+                             loading="eager" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Reporting</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Board · Compliance</p>
+                            <h3>DHSUD reports without the retyping</h3>
+                            <p class="sc-blurb">Receipts and disbursements, balance sheets, and fund summaries in the quarterly DHSUD format — exported to CSV or PDF instead of reformatted by hand.</p>
+                            <a class="sc-cta" href="/contact.html">Ask about DHSUD reporting <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 3 · The numbers your board keeps asking for -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="3 of 5: The numbers your board keeps asking for">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="A green line chart climbing on a laptop screen"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Oversight</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Officers · Oversight</p>
+                            <h3>The numbers your board keeps asking for</h3>
+                            <p class="sc-blurb">Collection rate, outstanding arrears, maintenance response times, and property count on one dashboard — plus a delinquency list in the member registry that updates in real time.</p>
+                            <a class="sc-cta" href="/roadmap.html">See what's shipping next <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 4 · Nine modules, one source of truth -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="4 of 5: Nine modules, one source of truth">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="A team working around a table of laptops, seen from above"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Modules</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">All departments · One platform</p>
+                            <h3>Nine modules, one source of truth</h3>
+                            <p class="sc-blurb">Billing, financial reporting, members and properties, construction permits, facilities, QR gate passes, maintenance, announcements, and analytics — every department working from the same records.</p>
+                            <a class="sc-cta" href="/homeowners.html">See the homeowner side <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 5 · Set up without an IT team -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="5 of 5: Set up without an IT team">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Woman pointing at a wall of sticky notes while colleagues watch with laptops"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Onboarding</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Setup · Migration</p>
+                            <h3>Set up without an IT team</h3>
+                            <p class="sc-blurb">Import your property registry by CSV, set your dues and penalty rules, then invite officers, guards, and homeowners with role-appropriate access.</p>
+                            <a class="sc-cta" href="/contact.html">Talk to us about setup <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="sc-foot">
+            <div class="sc-dots" data-sc-dots></div>
+            <div class="sc-rail"><i data-sc-rail></i></div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1"
+                        aria-label="Previous screen">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1"
+                        aria-label="Next screen">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <p class="sc-live" data-sc-live aria-live="polite" aria-atomic="true"></p>
 </section>
 
 <footer class="marketing-footer" id="contact">
@@ -452,5 +628,6 @@
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="/js/showcase_carousel.js?v=20260922b" defer></script>
 </body>
 </html>

@@ -53,12 +53,26 @@ const SRC_WIDTHS = [640, 960, 1280, 1600, 2000];
 /**
  * Card width + gutter for a given viewport width. The card is always narrower
  * than the viewport so a slice of the previous/next card stays on screen.
+ *
+ * How much actually shows works out to
+ *
+ *     peek = viewport/2 - card/2 - gap
+ *
+ * and a non-centred card is also drawn at `scale`, which pulls its leading
+ * edge a further (card * (1 - scale)) / 2 inwards. Both terms matter on a
+ * phone: at 390px a 0.86 ratio leaves 13px of geometric peek and the scale
+ * eats 10px of it, so the neighbour is invisible and the rail reads as a
+ * single card. The narrow ratios below clear ~22px AFTER the scale, which is
+ * enough to register as "there is another card".
+ *
+ * Kept in step with measureTrack() in js/showcase_carousel.js — the two
+ * implementations are meant to feel identical.
  */
 function measureTrack(viewport) {
-    if (viewport < 480) return { card: Math.round(viewport * 0.86), gap: 14 };
-    if (viewport < 768) return { card: Math.round(viewport * 0.8), gap: 18 };
-    if (viewport < 1280) return { card: Math.round(viewport * 0.64), gap: 22 };
-    return { card: Math.round(Math.min(viewport * 0.56, 840)), gap: 28 };
+    if (viewport < 480) return { card: Math.round(viewport * 0.78), gap: 12 };
+    if (viewport < 768) return { card: Math.round(viewport * 0.76), gap: 16 };
+    if (viewport < 1200) return { card: Math.round(viewport * 0.66), gap: 22 };
+    return { card: Math.round(Math.min(viewport * 0.56, 780)), gap: 28 };
 }
 
 /* ------------------------------------------------------------------ *
@@ -230,8 +244,8 @@ function EventCard({
     // Slots away from centre: 0 when centred, +1 one slot to the right, etc.
     const safeStep = step || 1;
     const distance = useTransform(x, (value) => (value + index * safeStep) / safeStep);
-    const scale = useTransform(distance, [-1, 0, 1], [0.925, 1, 0.925]);
-    const opacity = useTransform(distance, [-1.25, 0, 1.25], [0.35, 1, 0.35]);
+    const scale = useTransform(distance, [-1, 0, 1], [0.94, 1, 0.94]);
+    const opacity = useTransform(distance, [-1.3, 0, 1.3], [0.45, 1, 0.45]);
     const parallax = useTransform(distance, [-1, 0, 1], ['-7%', '0%', '7%']);
 
     const srcSet = useMemo(
@@ -267,7 +281,7 @@ function EventCard({
                         <motion.img
                             src={event.image + '&w=1600'}
                             srcSet={srcSet}
-                            sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1280px) 64vw, 840px"
+                            sizes="(max-width: 480px) 78vw, (max-width: 768px) 76vw, (max-width: 1200px) 66vw, 780px"
                             alt={event.alt}
                             draggable={false}
                             loading={index <= 1 ? 'eager' : 'lazy'}

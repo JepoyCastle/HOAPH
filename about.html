@@ -87,8 +87,17 @@
             background: var(--primary-light, #d1fae5);
             color: var(--primary, #065f46);
         }
+
+        /* ── Showcase rail ───────────────────── */
+        /* Structure and cards come from /marketing-carousel.css. The
+           background is pinned here by ID because `section:nth-child(even)`
+           above (specificity 0,1,1) would otherwise outrank the
+           stylesheet's own `.sc-section` rule (0,1,0) and repaint the rail
+           in the alternating page background. */
+        #about-rail { background: linear-gradient(135deg, #022c22 0%, #064e3b 100%); }
     </style>
     <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
+    <link href="/marketing-carousel.css?v=20260922b" rel="stylesheet">
 </head>
 <body>
 
@@ -167,7 +176,7 @@
         <p>Every community that adopts HOA PH is proof that technology can close the gap between intention and execution in Philippine community management.</p>
         <div class="row justify-content-center">
             <div class="col-6 col-md-3"><div class="diff-stat"><span class="num">56+</span><span class="lbl">Features Shipped</span></div></div>
-            <div class="col-6 col-md-3"><div class="diff-stat"><span class="num">8</span><span class="lbl">Management Modules</span></div></div>
+            <div class="col-6 col-md-3"><div class="diff-stat"><span class="num">9</span><span class="lbl">Management Modules</span></div></div>
             <div class="col-6 col-md-3"><div class="diff-stat"><span class="num">100%</span><span class="lbl">Cloud-Hosted</span></div></div>
             <div class="col-6 col-md-3"><div class="diff-stat"><span class="num">0</span><span class="lbl">Spreadsheets Needed</span></div></div>
         </div>
@@ -229,6 +238,173 @@
     </div>
 </section>
 
+<!-- ═══════════════ Behind The Platform ═══════════════ -->
+<!-- Drag-to-snap rail. Styles: /marketing-carousel.css
+     Behaviour: /js/showcase_carousel.js (every [data-sc-root] boots itself). -->
+<section class="sc-section" id="about-rail" data-sc-root data-sc-noun="Slide">
+    <div class="container">
+        <div class="sc-head">
+            <div>
+                <p class="sc-eyebrow">Behind The Platform</p>
+                <h2 class="sc-title">How a frustration became a platform</h2>
+                <p class="sc-sub">Five moments from the origin of HOA PH — the officer's chair, the spreadsheets it replaced, and the values that stuck. Drag the rail to browse.</p>
+            </div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1"
+                        aria-label="Previous slide">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1"
+                        aria-label="Next slide">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Full-bleed: the partial prev/next cards reach the screen edges. -->
+    <div class="sc-viewport" data-sc-viewport tabindex="0" role="region"
+         aria-roledescription="carousel" aria-label="Company story">
+        <div class="sc-track" data-sc-track>
+
+            <!-- 1 · Built in the trenches, not a boardroom -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="1 of 5: Built in the trenches, not a boardroom">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1573164713714-d95e436ab8d6?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Person working alone on a laptop at a small round table"
+                             loading="eager" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Story</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Origin · Built in-house</p>
+                            <h3>Built in the trenches, not a boardroom</h3>
+                            <p class="sc-blurb">HOA PH wasn't designed in a boardroom. It was built by someone who also serves their community as an HOA officer, and every billing rule and report format was shaped by that seat.</p>
+                            <a class="sc-cta" href="/careers.html">Join the team <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 2 · The spreadsheets and ledgers this replaced -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="2 of 5: The spreadsheets and ledgers this replaced">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1553877522-43269d4ea984?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Two people working at laptops on opposite sides of a table"
+                             loading="eager" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Ledgers</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Before · Spreadsheets</p>
+                            <h3>The spreadsheets and ledgers this replaced</h3>
+                            <p class="sc-blurb">Endless spreadsheets, manually encoded ledgers and mismatched monthly Statements of Account were the norm — and still are for most communities. Replacing them meant fixing mismatched records one row at a time.</p>
+                            <a class="sc-cta" href="/boards.html">For HOA boards <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 3 · The question that started it all -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="3 of 5: The question that started it all">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1519389950473-47ba0277781c?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Overhead flat-lay of laptops, phones and coffee cups on a shared desk"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Phones</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Homeowners · Mobile</p>
+                            <h3>The question that started it all</h3>
+                            <p class="sc-blurb">"What if homeowners could check their accounts, submit payments, and stay updated — all from their phones?" The idea took shape before the officers were even sworn in.</p>
+                            <a class="sc-cta" href="/homeowners.html">For homeowners <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 4 · The values that decide what we build -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="4 of 5: The values that decide what we build">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Woman pointing at a sticky-note wall while a team watches with laptops"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Values</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Community · Roadmap</p>
+                            <h3>The values that decide what we build</h3>
+                            <p class="sc-blurb">Transparency, accountability and Philippine context — DHSUD compliance, peso billing, local payment channels. The roadmap follows real HOA officers, not investor decks.</p>
+                            <a class="sc-cta" href="/mission.html">Our mission and vision <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <!-- 5 · Growing one HOA at a time -->
+            <article class="sc-card" role="group" aria-roledescription="slide"
+                     aria-label="5 of 5: Growing one HOA at a time">
+                <div class="sc-card-inner">
+                    <div class="sc-figure">
+                        <img class="sc-img"
+                             src="https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1600"
+                             srcset="https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=640 640w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=960 960w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1280 1280w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=1600 1600w, https://images.unsplash.com/photo-1591696205602-2f950c417cb9?auto=format&amp;fit=crop&amp;q=80&amp;w=2000 2000w"
+                             sizes="(max-width: 480px) 86vw, (max-width: 768px) 80vw, (max-width: 1200px) 66vw, 780px"
+                             alt="Green line chart rising on a laptop screen"
+                             loading="lazy" decoding="async" draggable="false">
+                        <div class="sc-scrim" aria-hidden="true"></div>
+                        <span class="sc-tag">Momentum</span>
+                        <div class="sc-copy">
+                            <p class="sc-meta">Communities · Philippines</p>
+                            <h3>Growing one HOA at a time</h3>
+                            <p class="sc-blurb">Eight management modules, fully cloud-hosted, zero spreadsheets needed — with updates shipped regularly whenever a user shows us something can be done better.</p>
+                            <a class="sc-cta" href="/roadmap.html">See what's next <span aria-hidden="true">&rarr;</span></a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="sc-foot">
+            <div class="sc-dots" data-sc-dots></div>
+            <div class="sc-rail"><i data-sc-rail></i></div>
+            <div class="sc-arrows">
+                <button type="button" class="sc-arrow" data-sc-nav="-1"
+                        aria-label="Previous slide">
+                    <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="sc-arrow" data-sc-nav="1"
+                        aria-label="Next slide">
+                    <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <p class="sc-live" data-sc-live aria-live="polite" aria-atomic="true"></p>
+</section>
+
 <footer class="marketing-footer" id="contact">
     <div class="container footer-shell">
         <div class="footer-grid">
@@ -285,5 +461,6 @@
 </footer>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="/js/showcase_carousel.js?v=20260922b" defer></script>
 </body>
 </html>
