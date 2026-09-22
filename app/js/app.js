@@ -90,6 +90,34 @@
                     ],
                 },
             },
+            // Field-level bubbles that look like the browser "Please fill out this field"
+            // tooltip, used as tutorials (never blocks a form). Replay from the header ?.
+            _pageGuides: {
+                login: [
+                    { sel: '#username', title: 'Officer username', text: 'Use the officer username from your welcome email, not your personal Gmail unless that is how your account was created.' },
+                    { sel: '#password', title: 'Password', text: 'After a correct password, most accounts also need a 6-digit code sent to email.' },
+                    { sel: '#remember-me-check', title: 'Remember this device', text: 'Only tick this on a private computer. It keeps you signed in for 30 days.' },
+                ],
+                dashboard: [
+                    { sel: '#sidebar-toggle-btn', title: 'Menu', text: 'Open or hide the sidebar. On a phone this is how you reach every module.' },
+                    { sel: '#global-search-btn, #global-search-btn-mobile', title: 'Search', text: 'Find properties, owners, and payments from one box. Shortcut: Ctrl+K.' },
+                    { sel: '#notification-bell-btn', title: 'Alerts', text: 'Overdue accounts, bookings, and system events land here.' },
+                    { sel: '#page-guide-btn', title: 'Page guide', text: 'Click this anytime to replay these bubbles. Hover the small ? next to a label for a one-off tip.' },
+                    { sel: '#dashboard-kpi-strip', title: 'This month at a glance', text: 'These cards follow the month picker above. Use the arrows to compare last month without leaving the page.' },
+                    { sel: '#onboarding-checklist', title: 'Getting started', text: 'Finish these setup steps first. You can dismiss the card once the HOA is comfortable with the system.' },
+                    { sel: '#btn-send-bulk-reminders', title: 'Send reminders', text: 'Emails every overdue account. Check the list on the left first so you are not reminding someone who already paid.' },
+                ],
+                payments: [
+                    { sel: '#payments-module-guide, #export-payments-csv, .data-toolbar', title: 'Payments', text: 'Record cash, GCash, or bank transfers here. Export is for your bookkeeper. Reconciliation compares this list to a bank statement.' },
+                ],
+                properties: [
+                    { sel: '#properties-module-guide, .data-toolbar', title: 'Properties', text: 'This is the lot registry. Import from CSV if you already have a spreadsheet, then link a homeowner so billing can run.' },
+                ],
+                invoices: [
+                    { sel: '#invoices-module-guide, .data-toolbar', title: 'Invoices', text: 'Create a standalone invoice or generate from monthly dues. Status updates when a payment is applied.' },
+                ],
+            },
+            _guideTip: null,
             receiptPrintingEnabled: false, // ? set true when a printer for carbon-copy receipts is available
             emailQueue: {
                 items: [],       // { id, type, property_id, block, lot, email, payload, status }
@@ -228,7 +256,8 @@
                 const isMutating = method && method.toUpperCase() !== 'GET';
                 if (isMutating && typeof navigator !== 'undefined' && navigator.onLine === false
                         && !(payload instanceof FormData)
-                        && action !== 'login' && action !== 'logout' && action !== 'verify_otp') {
+                        && action !== 'login' && action !== 'logout' && action !== 'verify_otp'
+                        && action !== 'officer_forgot_password' && action !== 'officer_forgot_password_reset') {
                     try {
                         await this._enqueueOffline({ action, payload, method });
                         App.notify && App.notify.warning && App.notify.warning('Offline — change queued and will sync when reconnected.');
@@ -248,7 +277,8 @@
                     else { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(payload); }
                     // @ts-ignore
                     const response = await fetch(url, options);
-                    if ([401, 403].includes(response.status) && action !== 'login' && action !== 'get_settings') {
+                    if ([401, 403].includes(response.status) && action !== 'login' && action !== 'get_settings'
+                            && action !== 'officer_forgot_password' && action !== 'officer_forgot_password_reset') {
                         // Try to get the error message before logging out
                         let errMsg = 'Session expired. Please sign in again.';
                         let errData = null;
@@ -349,13 +379,13 @@
                         'fund_transfers', 'fund_transfers_edit',
                         'transaction_history',
                         'financial_reports',
-                        'module_management', 'backup_export', 'portal_editor',
-                        'tenant_health', 'approval_inbox', 'impersonate_homeowner',
+                        'module_management', 'backup_export', 'portal_editor', 'feature_roadmap',
+                        'tenant_health', 'approval_inbox', 'impersonate_homeowner', 'impersonation',
                         'bank_reconciliation', 'bank_reconciliation_edit',
                         'workflow_engine', 'workflow_engine_edit',
                         'construction_permits', 'construction_permits_edit', 'construction_permits_delete', 'construction_approve',
                         'audit_center',
-                        'gate_log', 'gate_pass_edit', 'dhsud_reports', 'dhsud_reports_edit', 'facilities', 'facility_calendar'
+                        'gate_log', 'gate_pass_edit', 'dhsud_reports', 'dhsud_reports_edit', 'dhsud_filing', 'facilities', 'facility_calendar'
                     ], 
                     admin: [
                         'dashboard', 'profile',
@@ -397,7 +427,7 @@
                         'workflow_engine', 'workflow_engine_edit',
                         'construction_permits', 'construction_permits_edit', 'construction_permits_delete', 'construction_approve',
                         'audit_center',
-                        'gate_log', 'gate_pass_edit', 'dhsud_reports', 'dhsud_reports_edit', 'facilities', 'facility_calendar'
+                        'gate_log', 'gate_pass_edit', 'dhsud_reports', 'dhsud_reports_edit', 'dhsud_filing', 'facilities', 'facility_calendar'
                     ], 
                     auditor: ['dashboard', 'profile', 'reports', 'audit_log', 'audit_center', 'budget', 'payments', 'expenses', 'maintenance', 'collection-tracking', 'weekly_reports', 'dues_matrix', 'invoices', 'chart_of_accounts', 'journal_entries', 'fund_transfers', 'transaction_history', 'financial_reports', 'construction_permits'], 
                     cashier: ['dashboard', 'pos', 'profile', 'stickers', 'payments', 'payment_proofs', 'collection-tracking'], 
@@ -454,7 +484,11 @@
                     'dashboard','properties','owners','payments','products_services','dues_matrix',
                     'settings','users','audit_log','profile','reports','documents',
                     'module_management','property','property-arrears',
-                    'budget_variance','reconciliation','audit_reports'];
+                    'budget_variance','reconciliation','audit_reports',
+                    // Admin tools (not seeded as module_*_enabled flags)
+                    'backup_export','portal_editor','feature_roadmap',
+                    'approval_inbox','tenant_health','impersonation',
+                    'bank_reconciliation','dashboard_designer','workflow_builder'];
                 if (alwaysOn.includes(modulePath)) return true;
                 // pos routes through payments
                 const flagKey = modulePath === 'pos' ? 'module_payments_enabled' : 'module_' + modulePath + '_enabled';
@@ -484,25 +518,16 @@
              * Replaces the old behavior of throwing an error or logging out.
              */
             _showPlanUpgradePrompt(errData) {
-                const level = errData?.plan_required || 1;
-                const planName = level >= 2 ? 'Enterprise' : 'Professional';
-                const planColor = level >= 2 ? 'dark' : 'primary';
-                const currentPlan = (errData?.current_plan || 'standard').replace(/\b\w/g, c => c.toUpperCase());
+                const planName = 'Community';
+                const planColor = 'primary';
                 const portalUrl = this.settings?.saas_portal_url || 'https://hoaph.site';
 
-                const features = level >= 2
-                    ? ['Full Accounting Suite (GL, Journal Entries, Trial Balance)',
-                       'Budget Management & Variance Reports',
-                       'Construction Permit Tracking',
-                       'Facility Booking & Maintenance',
-                       'DHSUD Compliance Reports',
-                       'Audit Center & Financial Reports']
-                    : ['Concern & Violation Tracking',
-                       'Guard Gate Management',
-                       'Homeowner Portal Access',
-                       'Expense Tracking & Aging Reports',
-                       'Letter Templates & Emails',
-                       'Gate Pass System with QR'];
+                const features = [
+                    'Every module on one Community plan',
+                    'Billing, collections, and homeowner portal',
+                    'Accounting, permits, facilities, and reports',
+                    'Guard gate, messages, and document requests'
+                ];
 
                 // Remove existing modal if any
                 document.getElementById('planUpgradeModal')?.remove();
@@ -517,17 +542,17 @@
                         <div class="modal-body p-0">
                             <div class="text-center p-4 bg-${planColor} bg-gradient text-white rounded-top">
                                 <i class="bi bi-gem" style="font-size:2.5rem"></i>
-                                <h4 class="fw-bold mt-2 mb-1">Upgrade to ${planName}</h4>
-                                <p class="mb-0 opacity-75">You're on the <strong>${currentPlan}</strong> plan</p>
+                                <h4 class="fw-bold mt-2 mb-1">Feature not available</h4>
+                                <p class="mb-0 opacity-75">HOA PH is a single <strong>${planName}</strong> plan</p>
                             </div>
                             <div class="p-4">
-                                <p class="text-muted mb-3">This feature is available on the <strong>${planName}</strong> plan. Upgrade to unlock:</p>
+                                <p class="text-muted mb-3">This action is not enabled on your current account. The Community plan includes:</p>
                                 <ul class="list-unstyled mb-4">
                                     ${features.map(f => `<li class="d-flex align-items-start mb-2"><i class="bi bi-check-circle-fill text-success me-2 mt-1" style="font-size:.85rem"></i><span>${f}</span></li>`).join('')}
                                 </ul>
                                 <div class="d-grid gap-2">
-                                    <a href="${this.sanitizeHTML(portalUrl)}/#billing" target="_blank" rel="noopener" class="btn btn-${planColor} btn-lg">
-                                        <i class="bi bi-arrow-up-circle me-1"></i>Upgrade Now
+                                    <a href="${this.sanitizeHTML(portalUrl)}/contact.html" target="_blank" rel="noopener" class="btn btn-${planColor} btn-lg">
+                                        <i class="bi bi-envelope me-1"></i>Contact support
                                     </a>
                                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">
                                         Maybe Later
@@ -760,6 +785,7 @@
                     case 'gate_passes': await this.renderGatePassPage(mainContent); break;
                     case 'facilities': await this.renderFacilityManagementPage(mainContent); break;
                     case 'dhsud_reports': await this.renderDhsudReportsPage(mainContent); break;
+                    case 'dhsud_filing': await this.renderDhsudFilingPage(mainContent); break;
                     case 'audit_log': await this.renderAuditLogPage(mainContent); break;
                     case 'delinquency_history': await this.renderDelinquencyHistoryPage(mainContent); break;
                     case 'maintenance': await this.renderMaintenancePage(mainContent); break;
@@ -784,6 +810,7 @@
                 this.updateBreadcrumb(path, id);
                 this.startNotificationPolling();
                 this.initIdleDetection();
+                this.maybeStartPageGuide(path);
             },
 			
 			_pdfViewerBody(url) {
@@ -866,7 +893,8 @@
                     ],
                     'Audit & Compliance': [
                         { path: 'delinquency_history', icon: 'clock-history', text: 'Delinquency History' },
-                        { path: 'dhsud_reports', icon: 'file-earmark-bar-graph', text: 'DHSUD Reports' }
+                        { path: 'dhsud_reports', icon: 'file-earmark-bar-graph', text: 'DHSUD Reports' },
+                        { path: 'dhsud_filing', icon: 'building-check', text: 'DHSUD Filing' }
                     ],
                     'Administration': [
                         { path: 'guard_accounts', icon: 'shield-lock', text: 'Guard Portal' },
@@ -926,7 +954,7 @@
 
                 return `
                     <header class="header no-print">
-                        <button class="btn sidebar-toggle-btn" id="sidebar-toggle-btn" title="Toggle Menu">
+                        <button class="btn sidebar-toggle-btn" id="sidebar-toggle-btn" title="Toggle Menu" aria-label="Toggle menu">
                             <i class="bi bi-list"></i>
                         </button>
                         <a class="navbar-brand d-flex align-items-center" href="#/dashboard">
@@ -934,23 +962,26 @@
                             <span class="brand-text">${this.settings.company_name || 'HOA System'}</span>
                         </a>
                         <div class="ms-auto d-flex align-items-center gap-1">
-                            <button class="btn btn-search-global d-none d-md-flex" id="global-search-btn" title="Search (Ctrl+K)">
+                            <button class="btn btn-search-global d-none d-md-flex" id="global-search-btn" title="Search (Ctrl+K)" aria-label="Search (Control K)">
                                 <i class="bi bi-search me-2"></i><span class="search-hint-text">Search\u2026</span><kbd class="ms-2">Ctrl+K</kbd>
                             </button>
-                            <button class="btn d-md-none" id="global-search-btn-mobile" title="Search">
+                            <button class="btn d-md-none" id="global-search-btn-mobile" title="Search" aria-label="Search">
                                 <i class="bi bi-search"></i>
                             </button>
-                            <button class="btn position-relative" id="notification-bell-btn" title="Notifications">
+                            <button class="btn position-relative" id="notification-bell-btn" title="Notifications" aria-label="Notifications">
                                 <i class="bi bi-bell"></i>
                                 <span class="notification-badge d-none" id="notification-count">0</span>
                             </button>
-                            <button class="btn" id="header-portal-qr-btn" title="HOA Portal QR Code">
+                            <button class="btn" id="header-portal-qr-btn" title="HOA Portal QR Code" aria-label="HOA portal QR code">
                                 <i class="bi bi-qr-code"></i>
                             </button>
                             <span class="badge bg-warning d-none ms-1" id="offline-badge" title="No internet \u2014 changes will sync automatically when connection is restored">
                                 <i class="bi bi-wifi-off me-1"></i>Offline
                             </span>
-                            <button class="btn" id="theme-toggle-btn" title="Toggle Theme">
+                            <button class="btn" id="page-guide-btn" title="Page guide" aria-label="Show page guide">
+                                <i class="bi bi-question-circle"></i>
+                            </button>
+                            <button class="btn" id="theme-toggle-btn" title="Toggle Theme" aria-label="Toggle theme">
                                 <i id="theme-icon" class="${this.theme === 'dark' ? 'bi bi-sun-fill' : 'bi bi-moon-fill'}"></i>
                             </button>
                             <div class="dropdown">
@@ -1022,11 +1053,11 @@
             },
             
             renderLogin() {
-                const hoaName   = this.settings.website_title || 'Nuvista Lipa La Belle Homeowners Association, Inc.';
+                const hoaName   = this.settings.website_title || this.settings.company_name || 'HOA PH';
                 const logoUrl   = this.settings.logo || '';
                 const logoHtml  = logoUrl
-                    ? `<img src="${logoUrl}" alt="HOA Logo" style="max-height:72px;width:auto;object-fit:contain;filter:brightness(0) invert(1);margin-bottom:1.25rem;">`
-                    : `<div style="margin-bottom:0.75rem;"><i class="bi bi-houses" style="font-size:2.5rem;"></i></div>`;
+                    ? `<img src="${logoUrl}" alt="${this.sanitizeHTML(hoaName)} logo" style="max-height:72px;width:auto;object-fit:contain;filter:brightness(0) invert(1);margin-bottom:1.25rem;" onerror="this.style.display='none'">`
+                    : `<div style="margin-bottom:0.75rem;"><i class="bi bi-houses" style="font-size:2.5rem;" aria-hidden="true"></i></div>`;
 
                 document.getElementById('app-container').innerHTML = `
                 <div class="login-fullscreen">
@@ -1094,15 +1125,19 @@
                                 </div>
 
                                 <div class="login-input-group">
-                                    <i class="bi bi-person input-icon"></i>
+                                    <label class="visually-hidden" for="username">Username</label>
+                                    <i class="bi bi-person input-icon" aria-hidden="true"></i>
                                     <input type="text" id="username" placeholder="Username" required autocomplete="username">
+                                    <button type="button" class="guide-help-btn login-guide-help" data-guide="Use your officer username from the welcome email." data-guide-title="Username" aria-label="Username help">?</button>
                                 </div>
                                 <div class="login-input-group">
-                                    <i class="bi bi-lock input-icon"></i>
-                                    <input type="password" id="password" placeholder="Password" required autocomplete="current-password" id="pw-field">
-                                    <button type="button" class="pw-toggle" id="pw-toggle-btn" title="Show/hide password">
+                                    <label class="visually-hidden" for="password">Password</label>
+                                    <i class="bi bi-lock input-icon" aria-hidden="true"></i>
+                                    <input type="password" id="password" placeholder="Password" required autocomplete="current-password">
+                                    <button type="button" class="pw-toggle" id="pw-toggle-btn" title="Show or hide password" aria-label="Show password">
                                         <i class="bi bi-eye" id="pw-eye-icon"></i>
                                     </button>
+                                    <button type="button" class="guide-help-btn login-guide-help" data-guide="After a correct password, most accounts also need a 6-digit email code." data-guide-title="Password" aria-label="Password help">?</button>
                                 </div>
 
                                 <div style="display:flex;align-items:center;gap:0.5rem;margin:0.2rem 0 0.75rem;">
@@ -1113,8 +1148,64 @@
                                     </label>
                                 </div>
 
+                                <div style="text-align:right;margin:-0.25rem 0 0.75rem;">
+                                    <button type="button" id="forgot-pw-link" style="font-size:0.78rem;color:#059669;background:none;border:none;padding:0;font-weight:600;cursor:pointer;">Forgot Password?</button>
+                                </div>
+
                                 <button type="submit" class="btn-login" style="margin-top:0.5rem;">
                                     <i class="bi bi-box-arrow-in-right"></i> Sign In
+                                </button>
+                            </form>
+
+                            <!-- Forgot Password Form (hidden by default) -->
+                            <form id="forgot-pw-form" class="d-none" onsubmit="return false;">
+                                <div style="margin-bottom:1.5rem;">
+                                    <div style="font-size:0.7rem;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#059669;margin-bottom:0.4rem;">Account Recovery</div>
+                                    <h2 style="font-size:1.45rem;font-weight:800;color:#1e293b;margin-bottom:0.3rem;">Forgot Password</h2>
+                                    <p style="font-size:0.85rem;color:#64748b;margin:0;">We'll email a 6-digit code to the address on your officer account.</p>
+                                </div>
+                                <div id="fpw-error" class="d-none" style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:8px;padding:0.65rem 0.8rem;font-size:0.82rem;margin-bottom:0.85rem;"></div>
+                                <div id="fpw-step-email">
+                                    <div class="login-input-group">
+                                        <label class="visually-hidden" for="fpw-email">Email or username</label>
+                                        <i class="bi bi-envelope input-icon" aria-hidden="true"></i>
+                                        <input type="text" id="fpw-email" placeholder="Email or username" autocomplete="username">
+                                    </div>
+                                    <button type="button" class="btn-login" id="fpw-send-btn">
+                                        <i class="bi bi-send"></i> Send Verification Code
+                                    </button>
+                                    <button type="button" id="fpw-have-code" style="width:100%;margin-top:0.5rem;background:none;border:none;color:#059669;font-size:0.8rem;cursor:pointer;padding:0.4rem;font-weight:600;">I already have a code</button>
+                                </div>
+                                <div id="fpw-step-reset" class="d-none">
+                                    <p id="fpw-otp-msg" style="font-size:0.82rem;color:#64748b;margin-bottom:0.85rem;">Enter the 6-digit code from your email, then choose a new password.</p>
+                                    <div class="login-input-group">
+                                        <label class="visually-hidden" for="fpw-otp">Verification code</label>
+                                        <i class="bi bi-shield-lock input-icon" aria-hidden="true"></i>
+                                        <input type="text" id="fpw-otp" placeholder="6-digit code" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
+                                    </div>
+                                    <div class="login-input-group">
+                                        <label class="visually-hidden" for="fpw-new-pass">New password</label>
+                                        <i class="bi bi-lock input-icon" aria-hidden="true"></i>
+                                        <input type="password" id="fpw-new-pass" placeholder="New password (min. 8 characters)" autocomplete="new-password">
+                                    </div>
+                                    <div class="login-input-group">
+                                        <label class="visually-hidden" for="fpw-confirm-pass">Confirm password</label>
+                                        <i class="bi bi-lock input-icon" aria-hidden="true"></i>
+                                        <input type="password" id="fpw-confirm-pass" placeholder="Confirm new password" autocomplete="new-password">
+                                    </div>
+                                    <button type="button" class="btn-login" id="fpw-reset-btn">
+                                        <i class="bi bi-check-circle"></i> Reset Password
+                                    </button>
+                                </div>
+                                <div id="fpw-success" class="d-none" style="text-align:center;">
+                                    <div style="width:64px;height:64px;border-radius:50%;background:#d1fae5;display:flex;align-items:center;justify-content:center;margin:0 auto 1rem;">
+                                        <i class="bi bi-check-lg" style="font-size:1.75rem;color:#065f46;"></i>
+                                    </div>
+                                    <h3 style="font-size:1.15rem;font-weight:800;color:#1e293b;">Password updated</h3>
+                                    <p style="font-size:0.85rem;color:#64748b;">You can now sign in with your new password.</p>
+                                </div>
+                                <button type="button" id="forgot-back-to-login" style="width:100%;margin-top:0.75rem;background:none;border:none;color:#64748b;font-size:0.85rem;cursor:pointer;padding:0.5rem;">
+                                    <i class="bi bi-arrow-left me-1"></i>Back to login
                                 </button>
                             </form>
 
@@ -1170,10 +1261,12 @@
                         // @ts-ignore
                         pwField.type = 'text';
                         pwEye.className = 'bi bi-eye-slash';
+                        document.getElementById('pw-toggle-btn')?.setAttribute('aria-label', 'Hide password');
                     } else {
                         // @ts-ignore
                         pwField.type = 'password';
                         pwEye.className = 'bi bi-eye';
+                        document.getElementById('pw-toggle-btn')?.setAttribute('aria-label', 'Show password');
                     }
                 });
 
@@ -1183,6 +1276,105 @@
                     document.getElementById('otp-form').classList.add('d-none');
                     this._pendingOtpUsername = null;
                 });
+
+                // Forgot password panel wiring
+                document.getElementById('forgot-pw-link')?.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    this.showOfficerForgotPassword();
+                });
+                document.getElementById('forgot-back-to-login')?.addEventListener('click', () => {
+                    this.showOfficerLoginPanel('login-form');
+                });
+                document.getElementById('fpw-have-code')?.addEventListener('click', () => {
+                    const email = document.getElementById('fpw-email')?.value.trim();
+                    if (!email) {
+                        this._fpwShowError('Enter your email or username first.');
+                        return;
+                    }
+                    this._fpwShowResetStep('Enter the 6-digit code from your email, then choose a new password.');
+                });
+                document.getElementById('fpw-send-btn')?.addEventListener('click', () => this.requestOfficerForgotPassword());
+                document.getElementById('fpw-reset-btn')?.addEventListener('click', () => this.submitOfficerForgotPassword());
+                document.getElementById('fpw-email')?.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') { e.preventDefault(); this.requestOfficerForgotPassword(); }
+                });
+                document.getElementById('fpw-confirm-pass')?.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') { e.preventDefault(); this.submitOfficerForgotPassword(); }
+                });
+
+                this.maybeStartPageGuide('login');
+            },
+
+            showOfficerLoginPanel(formId) {
+                ['login-form', 'otp-form', 'forgot-pw-form'].forEach((id) => {
+                    document.getElementById(id)?.classList.toggle('d-none', id !== formId);
+                });
+            },
+
+            _fpwShowError(msg) {
+                const el = document.getElementById('fpw-error');
+                if (!el) return;
+                el.textContent = msg;
+                el.classList.remove('d-none');
+            },
+
+            _fpwShowResetStep(msg) {
+                document.getElementById('fpw-error')?.classList.add('d-none');
+                document.getElementById('fpw-step-email')?.classList.add('d-none');
+                document.getElementById('fpw-step-reset')?.classList.remove('d-none');
+                document.getElementById('fpw-success')?.classList.add('d-none');
+                const msgEl = document.getElementById('fpw-otp-msg');
+                if (msgEl && msg) msgEl.textContent = msg;
+                document.getElementById('fpw-otp')?.focus();
+            },
+
+            showOfficerForgotPassword() {
+                this.showOfficerLoginPanel('forgot-pw-form');
+                document.getElementById('fpw-step-email')?.classList.remove('d-none');
+                document.getElementById('fpw-step-reset')?.classList.add('d-none');
+                document.getElementById('fpw-success')?.classList.add('d-none');
+                document.getElementById('fpw-error')?.classList.add('d-none');
+                const email = document.getElementById('fpw-email');
+                if (email) {
+                    email.value = document.getElementById('username')?.value || email.value || '';
+                    email.focus();
+                }
+                const otp = document.getElementById('fpw-otp');
+                const np = document.getElementById('fpw-new-pass');
+                const cp = document.getElementById('fpw-confirm-pass');
+                if (otp) otp.value = '';
+                if (np) np.value = '';
+                if (cp) cp.value = '';
+            },
+
+            async requestOfficerForgotPassword() {
+                const btn = document.getElementById('fpw-send-btn');
+                const email = document.getElementById('fpw-email')?.value.trim() || '';
+                document.getElementById('fpw-error')?.classList.add('d-none');
+                if (!email) { this._fpwShowError('Please enter your email or username.'); return; }
+                if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Sending...'; }
+                const res = await this.api('officer_forgot_password', { email }, 'POST', false);
+                if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-send"></i> Send Verification Code'; }
+                if (!res) return;
+                this._fpwShowResetStep('If an account exists, a 6-digit code was sent. Check your inbox and spam folder.');
+            },
+
+            async submitOfficerForgotPassword() {
+                const btn = document.getElementById('fpw-reset-btn');
+                const email = document.getElementById('fpw-email')?.value.trim() || '';
+                const otp = document.getElementById('fpw-otp')?.value.trim() || '';
+                const newPass = document.getElementById('fpw-new-pass')?.value || '';
+                const confirmPass = document.getElementById('fpw-confirm-pass')?.value || '';
+                document.getElementById('fpw-error')?.classList.add('d-none');
+                if (!otp || otp.length !== 6) { this._fpwShowError('Please enter the 6-digit verification code.'); return; }
+                if (!newPass || newPass.length < 8) { this._fpwShowError('Password must be at least 8 characters.'); return; }
+                if (newPass !== confirmPass) { this._fpwShowError('Passwords do not match.'); return; }
+                if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Resetting...'; }
+                const res = await this.api('officer_forgot_password_reset', { email, otp, new_password: newPass }, 'POST', false);
+                if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-check-circle"></i> Reset Password'; }
+                if (!res) return;
+                document.getElementById('fpw-step-reset')?.classList.add('d-none');
+                document.getElementById('fpw-success')?.classList.remove('d-none');
             },
             
             // properties.js extracted — see app/js/modules/properties.js
@@ -2888,6 +3080,20 @@
                     if (e.target.id === 'keyboard-shortcuts-btn' || e.target.closest('#keyboard-shortcuts-btn')) {
                         e.preventDefault();
                         this.showKeyboardShortcutsModal();
+                    }
+                    if (e.target.id === 'page-guide-btn' || e.target.closest('#page-guide-btn')) {
+                        e.preventDefault();
+                        const path = (window.location.hash.replace('#/', '').split('/')[0] || 'dashboard');
+                        this.startPageGuide(path, { force: true });
+                    }
+                    if (e.target.closest('.guide-help-btn')) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const btn = e.target.closest('.guide-help-btn');
+                        this.showGuideTip(btn, {
+                            text: btn.getAttribute('data-guide') || btn.getAttribute('aria-label') || 'More about this field.',
+                            title: btn.getAttribute('data-guide-title') || '',
+                        });
                     }
                     // Stay active button (session idle)
                     // @ts-ignore
@@ -4613,7 +4819,7 @@
                     { keys: 'Ctrl + Shift + N', desc: 'Go to New Payment' },
                     { keys: 'Ctrl + Shift + H', desc: 'Go to Dashboard' },
                     { keys: 'Escape', desc: 'Close search / modal' },
-                    { keys: '? / ?', desc: 'Navigate search results' },
+                    { keys: 'Up / Down', desc: 'Navigate search results' },
                     { keys: 'Enter', desc: 'Open selected result' }
                 ];
                 this.renderModal({
@@ -4909,6 +5115,120 @@
                     const step = steps[parseInt(e.currentTarget.dataset.mgStep, 10)];
                     step?.run?.();
                 });
+            },
+
+            _guideStorageKey(page) {
+                return `guide_tip_${page}_${this.user?.id || 'anon'}`;
+            },
+
+            hideGuideTip() {
+                document.querySelectorAll('.guide-tip-target').forEach((el) => el.classList.remove('guide-tip-target'));
+                this._guideTip?.remove();
+                this._guideTip = null;
+            },
+
+            showGuideTip(target, opts = {}) {
+                const el = (typeof target === 'string') ? document.querySelector(target) : target;
+                if (!el || !el.getBoundingClientRect) return null;
+                this.hideGuideTip();
+                el.classList.add('guide-tip-target');
+                try { el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' }); } catch (_) {}
+
+                const tip = document.createElement('div');
+                tip.className = 'guide-tip';
+                tip.setAttribute('role', 'dialog');
+                tip.setAttribute('aria-live', 'polite');
+                const title = opts.title ? `<div class="guide-tip-title">${this.sanitizeHTML(opts.title)}</div>` : '';
+                const step = (opts.step && opts.total) ? `<span class="guide-tip-step">${opts.step} of ${opts.total}</span>` : '';
+                const actions = opts.tour
+                    ? `<div class="guide-tip-actions"><button type="button" class="btn btn-sm btn-outline-light" data-gt="skip">Skip</button><button type="button" class="btn btn-sm btn-warning" data-gt="next">${opts.step >= opts.total ? 'Done' : 'Next'}</button></div>`
+                    : '';
+                tip.innerHTML = `<div class="guide-tip-row"><span class="guide-tip-icon" aria-hidden="true">!</span><div class="guide-tip-body">${title}<p class="guide-tip-text">${this.sanitizeHTML(opts.text || '')}</p>${step}${actions}</div></div><span class="guide-tip-caret" aria-hidden="true"></span>`;
+                document.body.appendChild(tip);
+                this._guideTip = tip;
+
+                const place = () => {
+                    const r = el.getBoundingClientRect();
+                    const t = tip.getBoundingClientRect();
+                    const gap = 12;
+                    let top = r.bottom + gap;
+                    let left = r.left + (r.width / 2) - (t.width / 2);
+                    let caretTop = -5;
+                    if (top + t.height > window.innerHeight - 8) {
+                        top = r.top - t.height - gap;
+                        caretTop = t.height - 5;
+                    }
+                    left = Math.max(12, Math.min(left, window.innerWidth - t.width - 12));
+                    tip.style.top = `${Math.max(8, top)}px`;
+                    tip.style.left = `${left}px`;
+                    const caret = tip.querySelector('.guide-tip-caret');
+                    if (caret) {
+                        caret.style.top = `${caretTop}px`;
+                        caret.style.left = `${Math.max(12, Math.min(r.left + r.width / 2 - left - 5, t.width - 18))}px`;
+                    }
+                };
+                requestAnimationFrame(place);
+
+                tip.querySelector('[data-gt="next"]')?.addEventListener('click', () => opts.onNext?.());
+                tip.querySelector('[data-gt="skip"]')?.addEventListener('click', () => opts.onSkip?.());
+                if (!opts.tour) {
+                    const dismiss = (ev) => {
+                        if (tip.contains(ev.target) || el.contains(ev.target)) return;
+                        this.hideGuideTip();
+                        document.removeEventListener('click', dismiss, true);
+                        document.removeEventListener('keydown', onKey);
+                    };
+                    const onKey = (ev) => {
+                        if (ev.key === 'Escape') {
+                            this.hideGuideTip();
+                            document.removeEventListener('click', dismiss, true);
+                            document.removeEventListener('keydown', onKey);
+                        }
+                    };
+                    setTimeout(() => {
+                        document.addEventListener('click', dismiss, true);
+                        document.addEventListener('keydown', onKey);
+                    }, 0);
+                }
+                return tip;
+            },
+
+            startPageGuide(page, { force = false } = {}) {
+                const steps = (this._pageGuides || {})[page];
+                if (!steps?.length) return;
+                const key = this._guideStorageKey(page);
+                if (!force && localStorage.getItem(key)) return;
+                const resolved = steps.map((s) => ({ ...s, el: document.querySelector(s.sel) })).filter((s) => s.el);
+                if (!resolved.length) return;
+                let i = 0;
+                const show = () => {
+                    const step = resolved[i];
+                    this.showGuideTip(step.el, {
+                        title: step.title,
+                        text: step.text,
+                        step: i + 1,
+                        total: resolved.length,
+                        tour: true,
+                        onNext: () => {
+                            i += 1;
+                            if (i >= resolved.length) {
+                                localStorage.setItem(key, '1');
+                                this.hideGuideTip();
+                                return;
+                            }
+                            show();
+                        },
+                        onSkip: () => {
+                            localStorage.setItem(key, '1');
+                            this.hideGuideTip();
+                        },
+                    });
+                };
+                show();
+            },
+
+            maybeStartPageGuide(page) {
+                setTimeout(() => this.startPageGuide(page), 450);
             },
 
             // settings.js extracted — see app/js/modules/settings.js

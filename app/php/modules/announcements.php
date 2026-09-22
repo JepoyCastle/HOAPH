@@ -71,7 +71,9 @@ function handle_save_announcement(PDO $pdo, array $data, int $user_id, string $r
         }
     }
 
-    if ($id) {
+    $isInsert = empty($id);
+
+    if (!$isInsert) {
         $sql = "UPDATE announcements SET title=:title, content=:content, priority=:priority,
                 category=:category, expires_at=:expires_at WHERE id=:id";
         $params[':id'] = (int)$id;
@@ -86,6 +88,27 @@ function handle_save_announcement(PDO $pdo, array $data, int $user_id, string $r
         $id = (int)$pdo->lastInsertId();
         log_action($pdo, $user_id, 'ANNOUNCEMENT_CREATE', "Created announcement: {$params[':title']}");
         $message = 'Announcement saved successfully.';
+
+        // Best-effort blast to homeowners who opted into announcement emails (INSERT only).
+        try {
+            if (function_exists('notify_all_homeowners')) {
+                $portalUrl = function_exists('tenant_portal_url')
+                    ? htmlspecialchars(rtrim(tenant_portal_url($pdo), '/') . '/', ENT_QUOTES)
+                    : '#';
+                $titleSafe = htmlspecialchars((string)$params[':title'], ENT_QUOTES);
+                $body = "<h3 style='margin:0 0 .75rem;'>{$titleSafe}</h3>"
+                      . '<div>' . (string)$params[':content'] . '</div>'
+                      . "<p style='margin-top:1rem;'><a href='{$portalUrl}' style='font-weight:600;'>View in Homeowner Portal</a></p>";
+                notify_all_homeowners(
+                    $pdo,
+                    'notify_announcements',
+                    (string)$params[':title'],
+                    $body
+                );
+            }
+        } catch (\Throwable $e) {
+            error_log('Announcement notify blast failed: ' . $e->getMessage());
+        }
     }
 
     return ['status' => 'success', 'message' => $message, 'announcement_id' => (int)$id];

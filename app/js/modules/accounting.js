@@ -2,7 +2,6 @@
 /**
  * Chart of accounts, journals, fund transfers, GL, financial reports.
  */
-const sanitizeHTML = (str) => App.sanitizeHTML(str);
 
 App.renderChartOfAccountsPage = async function (container) {
                 if (!this.isModuleEnabled('chart_of_accounts')) return this.renderModuleDisabled(container, 'chart_of_accounts');
@@ -3166,21 +3165,48 @@ App._exportSavedReportDOCX = function (id) {
 
 App._triggerAuditPDFExport = async function (title, reportData) {
                 try {
-                    const headers = { 'Content-Type': 'application/json' };
-                    if (this.user && this.user.csrf_token) headers['X-CSRF-TOKEN'] = this.user.csrf_token;
-                    const response = await fetch(this.apiBaseUrl + '?action=audit_generate_export', {
-                        method: 'POST', headers,
-                        body: JSON.stringify({ export_type: 'pdf', report_title: title, report_data: reportData })
+                    const esc = (v) => this.sanitizeHTML(String(v ?? ''));
+                    const data = reportData || {};
+                    let html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title>
+<style>body{font-family:Calibri,Arial,sans-serif;font-size:11pt;padding:24px;color:#222}
+h1{font-size:18pt;border-bottom:2px solid #065f46;padding-bottom:6px}
+h2{font-size:13pt;color:#065f46;margin-top:20px}
+table{border-collapse:collapse;width:100%;margin-top:8px}
+th,td{border:1px solid #ccc;padding:6px 8px;font-size:10pt}
+th{background:#f0f0f0;text-align:left}
+.meta{color:#555;margin:8px 0 16px}
+@media print{body{padding:0}}</style></head><body>`;
+                    html += `<h1>${esc(title)}</h1><p class="meta">Generated ${esc(new Date().toLocaleString())}</p>`;
+                    if (data.period_start || data.period_end) {
+                        html += `<p class="meta">Period: ${esc(data.period_start || '')} – ${esc(data.period_end || '')}</p>`;
+                    }
+                    if (data.summary) {
+                        html += `<h2>Summary</h2><div>${typeof data.summary === 'string' ? data.summary : esc(JSON.stringify(data.summary))}</div>`;
+                    }
+                    if (data.findings) {
+                        html += `<h2>Findings</h2><div>${typeof data.findings === 'string' ? data.findings : esc(JSON.stringify(data.findings))}</div>`;
+                    }
+                    if (data.recommendations) {
+                        html += `<h2>Recommendations</h2><div>${typeof data.recommendations === 'string' ? data.recommendations : esc(JSON.stringify(data.recommendations))}</div>`;
+                    }
+                    (data.tables || []).forEach((table) => {
+                        html += `<h2>${esc(table.title || 'Table')}</h2><table><thead><tr>${(table.headers || []).map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>`;
+                        (table.rows || []).forEach((row) => {
+                            html += `<tr>${(row || []).map((cell) => `<td>${esc(cell)}</td>`).join('')}</tr>`;
+                        });
+                        html += `</tbody></table>`;
                     });
-                    if (response.ok) {
-                        const blob = await response.blob();
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a'); a.href = url;
-                        a.download = title.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\s+/g, '_') + '.pdf';
-                        document.body.appendChild(a); a.click(); document.body.removeChild(a);
-                        URL.revokeObjectURL(url);
-                        this.showNotification('PDF exported successfully!', 'success');
-                    } else { this.showNotification('PDF export failed.', 'danger'); }
+                    html += `</body></html>`;
+                    const w = window.open('', '_blank');
+                    if (!w) {
+                        this.showNotification('Allow pop-ups to export the PDF.', 'warning');
+                        return;
+                    }
+                    w.document.write(html);
+                    w.document.close();
+                    w.focus();
+                    w.print();
+                    this.showNotification('Use Print → Save as PDF to download.', 'success');
                 } catch (e) { this.showNotification('PDF export error: ' + e.message, 'danger'); }
             };
 

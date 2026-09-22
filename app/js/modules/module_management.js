@@ -28,6 +28,7 @@ App.renderModuleManagementPage = async function (container) {
                     { key: 'module_inventory_enabled', label: 'Inventory', icon: 'boxes', group: 'Assets' },
                     { key: 'module_rentals_enabled', label: 'Rentals', icon: 'house-door', group: 'Assets' },
                     { key: 'module_dhsud_reports_enabled', label: 'DHSUD Reports', icon: 'file-earmark-text', group: 'Reports' },
+                    { key: 'module_dhsud_filing_enabled', label: 'DHSUD Filing', icon: 'building-check', group: 'Reports' },
                     { key: 'module_letter_templates_enabled', label: 'Letter Templates', icon: 'envelope-paper', group: 'Reports' },
                 ];
                 const groups = [...new Set(moduleList.map(m => m.group))];

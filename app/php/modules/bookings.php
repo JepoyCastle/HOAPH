@@ -272,10 +272,16 @@ function handle_save_booking(PDO $pdo, array $data, int $user_id, string $role, 
                 </ul>";
 
             try {
-                send_notification_email($pdo, "Booking Confirmation - {$facilityName}", $body, ['email' => $propData['email']]);
-                $pdo->prepare("UPDATE bookings SET email_sent = 1, email_sent_at = NOW() WHERE id = ? OR parent_booking_id = ?")
-                    ->execute([$parentBookingId, $parentBookingId]);
-                $emailSent = true;
+                $sent = send_notification_email($pdo, "Booking Confirmation - {$facilityName}", $body, [
+                    'email' => $propData['email'],
+                    'name' => trim(($propData['first_name'] ?? '') . ' ' . ($propData['last_name'] ?? '')),
+                    'property_id' => (int)$propertyId,
+                ]);
+                if ($sent) {
+                    $pdo->prepare("UPDATE bookings SET email_sent = 1, email_sent_at = NOW() WHERE id = ? OR parent_booking_id = ?")
+                        ->execute([$parentBookingId, $parentBookingId]);
+                    $emailSent = true;
+                }
             } catch (\Exception $e) {
                 error_log('Booking email failed: ' . $e->getMessage());
             }

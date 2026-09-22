@@ -109,6 +109,32 @@ function handle_delete_backup(PDO $pdo, array $data, int $user_id, string $role,
     return ['status' => 'success', 'message' => 'Backup deleted.'];
 }
 
+function handle_download_backup(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {
+    if ($err = require_superadmin($role)) {
+        return $err;
+    }
+
+    $file = basename((string)($_GET['file'] ?? $data['file'] ?? ''));
+    if (!preg_match('/^backup_[a-zA-Z0-9_\-]+\.sql(\.gz)?$/', $file)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid filename.'];
+    }
+
+    $path = dirname(__DIR__, 2) . '/uploads/backups/' . $file;
+    if (!is_file($path)) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'File not found.'];
+    }
+
+    log_action($pdo, $user_id, 'BACKUP_DOWNLOAD', "Downloaded backup: {$file}");
+    header('Content-Type: application/octet-stream');
+    header('Content-Disposition: attachment; filename="' . $file . '"');
+    header('Content-Length: ' . (string)filesize($path));
+    header('X-Content-Type-Options: nosniff');
+    readfile($path);
+    exit;
+}
+
 // ── Export Table CSV ─────────────────────────────────────────────────────────
 
 function handle_export_table_csv(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array {

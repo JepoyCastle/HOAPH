@@ -141,7 +141,10 @@ function handle_save_user(PDO $pdo, array $data, int $user_id, string $role, boo
                     <p><strong>Username:</strong> {$username}<br>
                     <strong>Role:</strong> " . ucfirst($data['role'] ?? 'staff') . "</p>
                     <p><strong>You will be asked to change your password on first login.</strong></p>";
-                send_notification_email($pdo, 'Welcome - Your Account Has Been Created', $body, ['email' => $email]);
+                send_notification_email($pdo, 'Welcome - Your Account Has Been Created', $body, [
+                    'email' => $email,
+                    'name' => trim(($data['first_name'] ?? '') . ' ' . ($data['last_name'] ?? '')),
+                ]);
             } catch (\Exception $e) {
                 error_log("Welcome email failed for user {$username}: " . $e->getMessage());
             }

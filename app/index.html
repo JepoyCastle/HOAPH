@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -24,6 +24,7 @@
 
     <!-- Module overlays (load after style.css so tokens cascade correctly) -->
     <link href="css/module_guide.css?v=__ASSET_VER__" rel="stylesheet">
+    <link href="css/guide_tip.css?v=__ASSET_VER__" rel="stylesheet">
     <link href="css/dashboard.css?v=__ASSET_VER__" rel="stylesheet">
     <link href="css/property_details.css?v=__ASSET_VER__" rel="stylesheet">
     <link href="css/payments.css?v=__ASSET_VER__" rel="stylesheet">
@@ -104,9 +105,11 @@
             { src: 'https://cdn.jsdelivr.net/npm/signature_pad@4.1.7/dist/signature_pad.umd.min.js', global: 'SignaturePad' }
         ];
         window.HOAPH_DEFER_MODULES = [
+            { src: 'js/ai_analysis.js?v=__ASSET_VER__' },
             { src: 'js/invoices.js?v=__ASSET_VER__' },
             { src: 'js/modules/construction_permits.js?v=__ASSET_VER__' },
             { src: 'js/modules/dhsud_reports.js?v=__ASSET_VER__' },
+            { src: 'js/modules/dhsud_filing.js?v=__ASSET_VER__' },
             { src: 'js/modules/gate_passes.js?v=__ASSET_VER__' },
             { src: 'js/modules/facility_calendar.js?v=__ASSET_VER__' },
             { src: 'js/modules/maintenance_dashboard.js?v=__ASSET_VER__' },
@@ -128,6 +131,8 @@
             { src: 'js/modules/guard_accounts.js?v=__ASSET_VER__' },
             { src: 'js/modules/portal_users.js?v=__ASSET_VER__' },
             { src: 'js/modules/module_management.js?v=__ASSET_VER__' },
+            { src: 'js/modules/backup_export.js?v=__ASSET_VER__' },
+            { src: 'js/modules/portal_editor.js?v=__ASSET_VER__' },
             { src: 'js/modules/feature_roadmap.js?v=__ASSET_VER__' },
             { src: 'js/modules/delinquency_history.js?v=__ASSET_VER__' },
             { src: 'js/modules/payment_proofs.js?v=__ASSET_VER__' },

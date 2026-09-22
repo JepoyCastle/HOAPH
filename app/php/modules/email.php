@@ -241,7 +241,11 @@ function send_notification_email(PDO $pdo, string $subject, string $message, arr
     $email = null;
     $recipient_name = '';
 
-    if (!empty($context['property_id'])) {
+    $direct_email = trim((string)($context['email'] ?? ''));
+    if ($direct_email !== '' && filter_var($direct_email, FILTER_VALIDATE_EMAIL)) {
+        $email = $direct_email;
+        $recipient_name = trim((string)($context['name'] ?? $context['recipient_name'] ?? ''));
+    } elseif (!empty($context['property_id'])) {
         $stmt = $pdo->prepare(
             "SELECT o.email, o.first_name, o.last_name
              FROM properties p JOIN owners o ON p.owner_id = o.id

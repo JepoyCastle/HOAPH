@@ -544,20 +544,30 @@ function handle_send_delinquent_letter_email(PDO $pdo, array $data, int $user_id
     $body .= "Attached is your Statement of Account for your reference.<br><br>";
     $body .= "Best regards,<br>" . htmlspecialchars($hoa_name, ENT_QUOTES);
 
-    $sent = send_mail_with_fallback(
-        $pdo,
-        $email,
-        $subject,
-        $body,
-        [$pdf_path => "SOA-Blk{$block}-Lot{$lot}.pdf"]
-    );
+    $settings = array_merge($settings, get_effective_smtp_settings($pdo));
+    if (!ensure_phpmailer() || empty($settings['smtp_host']) || empty($settings['smtp_user'])) {
+        @unlink($pdf_path);
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Email is not configured.'];
+    }
 
-    @unlink($pdf_path);
-
-    if (!$sent) {
+    try {
+        $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+        $mail->setFrom($settings['smtp_user'], $settings['company_name'] ?? $hoa_name);
+        $mail->addAddress($email, $owner_name);
+        $mail->isHTML(true);
+        $mail->Subject = $subject;
+        $mail->Body    = get_email_template($subject, $body, $settings);
+        $mail->addAttachment($pdf_path, "SOA-Blk{$block}-Lot{$lot}.pdf");
+        send_mail_with_fallback($mail, $settings);
+    } catch (\Throwable $e) {
+        @unlink($pdf_path);
+        error_log('Delinquency email failed: ' . $e->getMessage());
         http_response_code(500);
         return ['status' => 'error', 'message' => 'Failed to send email.'];
     }
+
+    @unlink($pdf_path);
 
     log_action($pdo, $user_id, 'DELINQUENT_EMAIL_SEND', "Delinquency notice sent for Blk {$block} Lot {$lot} to {$email}");
     return ['status' => 'success', 'message' => 'Delinquency notice sent successfully.'];

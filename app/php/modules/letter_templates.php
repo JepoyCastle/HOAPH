@@ -117,6 +117,9 @@ function handle_send_single_letter_email(PDO $pdo, array $data, int $user_id, st
     if (empty($settings['smtp_host'])) {
         return ['status' => 'error', 'message' => 'SMTP not configured.'];
     }
+    if (!ensure_phpmailer()) {
+        return ['status' => 'error', 'message' => 'Email library unavailable.'];
+    }
 
     $prop = null;
     if ($property_id > 0) {
@@ -191,6 +194,9 @@ function handle_send_single_announcement_email(PDO $pdo, array $data, int $user_
     if (empty($settings['smtp_host'])) {
         return ['status' => 'error', 'message' => 'SMTP not configured.'];
     }
+    if (!ensure_phpmailer()) {
+        return ['status' => 'error', 'message' => 'Email library unavailable.'];
+    }
 
     $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
     $mail->setFrom($settings['smtp_user'], $settings['company_name'] ?? 'HOA');
@@ -254,6 +260,9 @@ function handle_send_single_portal_migration_email(PDO $pdo, array $data, int $u
     $settings = array_merge($settings, get_effective_smtp_settings($pdo));
     if (empty($settings['smtp_host'])) {
         return ['status' => 'error', 'message' => 'SMTP not configured.'];
+    }
+    if (!ensure_phpmailer()) {
+        return ['status' => 'error', 'message' => 'Email library unavailable.'];
     }
 
     $email        = trim($data['email'] ?? '');

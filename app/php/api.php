@@ -35,6 +35,7 @@ try {
     require_once __DIR__ . '/database.php';
     require_once __DIR__ . '/modules/helpers.php';
     require_once __DIR__ . '/modules/email.php';
+    require_once __DIR__ . '/modules/portal_notifier.php';
     require_once __DIR__ . '/modules/calculations.php';
     require_once __DIR__ . '/modules/pdf_generators.php';
     // Event bus (H1) — must load BEFORE handlers so emit() is callable.
@@ -86,6 +87,18 @@ try {
     if ($action === 'restore_officer_remember') {
         require __DIR__ . '/modules/auth.php';
         handle_restore_officer_remember($pdo, $input_data);
+        exit;
+    }
+
+    if ($action === 'officer_forgot_password') {
+        require __DIR__ . '/modules/officer_password.php';
+        echo json_encode(handle_officer_forgot_password($pdo, $input_data));
+        exit;
+    }
+
+    if ($action === 'officer_forgot_password_reset') {
+        require __DIR__ . '/modules/officer_password.php';
+        echo json_encode(handle_officer_forgot_password_reset($pdo, $input_data));
         exit;
     }
 
@@ -229,6 +242,7 @@ try {
                 'module_management', 'backup_export', 'portal_editor', 'feature_roadmap',
                 'audit_center', 'neighborhood_map',
                 'gate_log', 'gate_pass_edit',
+                'dhsud_filing',
                 'construction_permits', 'construction_permits_edit', 'construction_permits_delete',
                 // G4/G5/G7/G9 globals
                 'tenant_health', 'approval_inbox', 'impersonate_homeowner',
@@ -273,6 +287,7 @@ try {
                 'transaction_history', 'financial_reports',
                 'dues_matrix', 'audit_center', 'neighborhood_map',
                 'gate_log', 'gate_pass_edit',
+                'dhsud_filing',
                 'construction_permits', 'construction_permits_edit',
                 // G4/G7/G9 globals (admin gets approval inbox + tenant health + impersonation)
                 'tenant_health', 'approval_inbox', 'impersonate_homeowner',
@@ -435,6 +450,7 @@ try {
         'send_delinquent_letter_email'            => 'reports',
         'generate_delinquent_letter_pdf'          => 'reports',
         'get_reports'                             => 'reports',
+        'generate_report'                         => 'reports',
         'budget_vs_actual'                        => 'reports',
         // Audit / Event Log — gated through audit_log permission
         'get_audit_log'                           => 'audit_log',
@@ -536,6 +552,7 @@ try {
         'create_backup'                           => 'settings_edit',
         'list_backups'                            => 'settings_edit',
         'delete_backup'                           => 'settings_edit',
+        'download_backup'                         => 'settings_edit',
         'export_table_csv'                        => 'settings_edit',
         // Portal Editor
         'save_portal_settings'                    => 'settings_edit',
@@ -693,6 +710,7 @@ try {
         'delete_damage_ticket'                    => 'construction_permits_delete',
         'get_document_requirements'               => 'construction_permits',
         'update_neighbor_consent'                 => 'construction_permits_edit',
+        'generate_workers_permit_pdf'             => 'construction_permits',
         'get_permit_workflow'                     => 'construction_permits',
         'save_permit_workflow_step'               => 'settings_edit',
         'delete_permit_workflow_step'             => 'settings_delete',
@@ -778,6 +796,16 @@ try {
         'download_dhsud_report'                   => 'financial_reports',
         'get_dhsud_coa_mapping'                   => ['financial_reports', 'chart_of_accounts'],
         'update_dhsud_coa_mapping'                => 'chart_of_accounts_edit',
+        // DHSUD Secretary Filing
+        'dhsud_preview_packet'                    => 'dhsud_filing',
+        'dhsud_save_settings'                     => 'dhsud_filing',
+        'dhsud_list_filings'                      => 'dhsud_filing',
+        'dhsud_download_file'                     => 'dhsud_filing',
+        'dhsud_compliance'                        => 'dhsud_filing',
+        'dhsud_sign_packet'                       => 'dhsud_filing',
+        'dhsud_save_email_draft'                  => 'dhsud_filing',
+        'dhsud_send_packet'                       => 'dhsud_filing',
+        'dhsud_print_report'                      => 'dhsud_filing',
         // QR Gate Pass (#63)
         'create_gate_pass'                        => 'gate_log',
         'get_gate_passes'                         => 'gate_log',
@@ -1187,6 +1215,7 @@ function get_module_routes(): array {
         'create_backup'               => ['backup.php', 'handle_create_backup'],
         'list_backups'                => ['backup.php', 'handle_list_backups'],
         'delete_backup'               => ['backup.php', 'handle_delete_backup'],
+        'download_backup'             => ['backup.php', 'handle_download_backup'],
         'export_table_csv'            => ['backup.php', 'handle_export_table_csv'],
 
         // ── Portal Editor ────────────────────────────────────────────
@@ -1291,6 +1320,7 @@ function get_module_routes(): array {
 
         // ── Reports ──────────────────────────────────────────────────
         'get_reports'                 => ['reports.php', 'handle_get_reports'],
+        'generate_report'             => ['reports.php', 'handle_get_reports'],
         'budget_vs_actual'            => ['reports.php', 'handle_budget_vs_actual'],
         'get_audit_log'               => ['reports.php', 'handle_get_audit_log'],
 
@@ -1336,6 +1366,7 @@ function get_module_routes(): array {
         'delete_damage_ticket'        => ['construction_permits.php', 'handle_delete_damage_ticket'],
         'get_document_requirements'   => ['construction_permits.php', 'handle_get_document_requirements'],
         'update_neighbor_consent'     => ['construction_permits.php', 'handle_update_neighbor_consent'],
+        'generate_workers_permit_pdf' => ['construction_permits.php', 'handle_generate_workers_permit_pdf'],
         'get_permit_workflow'         => ['construction_permits.php', 'handle_get_permit_workflow'],
         'save_permit_workflow_step'   => ['construction_permits.php', 'handle_save_permit_workflow_step'],
         'delete_permit_workflow_step' => ['construction_permits.php', 'handle_delete_permit_workflow_step'],
@@ -1432,6 +1463,16 @@ function get_module_routes(): array {
         'download_dhsud_report'       => ['dhsud_reports.php', 'handle_download_dhsud_report'],
         'get_dhsud_coa_mapping'       => ['dhsud_reports.php', 'handle_get_dhsud_coa_mapping'],
         'update_dhsud_coa_mapping'    => ['dhsud_reports.php', 'handle_update_dhsud_coa_mapping'],
+        // DHSUD Secretary Filing
+        'dhsud_preview_packet'        => ['dhsud_filing.php', 'handle_dhsud_preview_packet'],
+        'dhsud_save_settings'         => ['dhsud_filing.php', 'handle_dhsud_save_settings'],
+        'dhsud_list_filings'          => ['dhsud_filing.php', 'handle_dhsud_list_filings'],
+        'dhsud_download_file'         => ['dhsud_filing.php', 'handle_dhsud_download_file'],
+        'dhsud_save_email_draft'      => ['dhsud_filing.php', 'handle_dhsud_save_email_draft'],
+        'dhsud_compliance'            => ['dhsud_compliance.php', 'handle_dhsud_compliance'],
+        'dhsud_sign_packet'           => ['dhsud_compliance.php', 'handle_dhsud_sign_packet'],
+        'dhsud_send_packet'           => ['dhsud_compliance.php', 'handle_dhsud_send_packet'],
+        'dhsud_print_report'          => ['dhsud_packet_docs.php', 'handle_dhsud_print_report'],
 
         // ── QR Gate Pass (#63) ────────────────────────────────────────
         'create_gate_pass'            => ['gate_passes.php', 'handle_create_gate_pass'],
@@ -1615,6 +1656,15 @@ function get_action_module_map(): array {
         'download_dhsud_report'       => 'module_dhsud_reports_enabled',
         'get_dhsud_coa_mapping'       => 'module_dhsud_reports_enabled',
         'update_dhsud_coa_mapping'    => 'module_dhsud_reports_enabled',
+        'dhsud_preview_packet'        => 'module_dhsud_filing_enabled',
+        'dhsud_save_settings'         => 'module_dhsud_filing_enabled',
+        'dhsud_list_filings'          => 'module_dhsud_filing_enabled',
+        'dhsud_download_file'         => 'module_dhsud_filing_enabled',
+        'dhsud_save_email_draft'      => 'module_dhsud_filing_enabled',
+        'dhsud_compliance'            => 'module_dhsud_filing_enabled',
+        'dhsud_sign_packet'           => 'module_dhsud_filing_enabled',
+        'dhsud_send_packet'           => 'module_dhsud_filing_enabled',
+        'dhsud_print_report'          => 'module_dhsud_filing_enabled',
         // Construction Permits
         'get_construction_permits'    => 'module_construction_permits_enabled',
         'get_construction_permit'     => 'module_construction_permits_enabled',
@@ -1640,6 +1690,7 @@ function get_action_module_map(): array {
         'delete_damage_ticket'        => 'module_construction_permits_enabled',
         'get_document_requirements'   => 'module_construction_permits_enabled',
         'update_neighbor_consent'     => 'module_construction_permits_enabled',
+        'generate_workers_permit_pdf' => 'module_construction_permits_enabled',
         // Bonds
         'list_bond_types'             => 'module_bonds_enabled',
         'get_bond_receipt'            => 'module_bonds_enabled',

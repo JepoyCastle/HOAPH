@@ -87,7 +87,7 @@ App.handleGenerateReport = async function (e) {
                     payload.end_date = document.getElementById('end-date').value || new Date().toISOString().slice(0, 10);
                 }
                 
-                const result = await this.api('generate_report', payload, 'POST');
+                const result = await this.api('get_reports', payload, 'POST');
                 const reportControls = document.getElementById('report-controls');
 
                 if (result && result.data) {

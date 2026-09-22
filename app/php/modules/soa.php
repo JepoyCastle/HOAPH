@@ -232,39 +232,32 @@ function handle_send_soa_email(PDO $pdo, array $data, int $user_id, string $role
     $body_parts[] = "</div>";
     $body_parts[] = "";
     $body_parts[] = "Best regards,<br>" . htmlspecialchars($hoa_name, ENT_QUOTES);
+    $html_body = implode("<br>", $body_parts);
 
-    $template = get_email_template($pdo, 'soa_notification');
-    $html_body = $template ?: implode("<br>", $body_parts);
-    if ($template) {
-        $html_body = str_replace(
-            ['{{owner_name}}', '{{block}}', '{{lot}}', '{{hoa_name}}', '{{message}}'],
-            [
-                htmlspecialchars($owner_name, ENT_QUOTES, 'UTF-8'),
-                htmlspecialchars($block, ENT_QUOTES, 'UTF-8'),
-                htmlspecialchars($lot, ENT_QUOTES, 'UTF-8'),
-                htmlspecialchars($hoa_name, ENT_QUOTES, 'UTF-8'),
-                nl2br(htmlspecialchars($message, ENT_QUOTES, 'UTF-8')),
-            ],
-            $html_body
-        );
-    } else {
-        $html_body = implode("<br>", $body_parts);
+    $settings = array_merge($settings, get_effective_smtp_settings($pdo));
+    if (!ensure_phpmailer() || empty($settings['smtp_host']) || empty($settings['smtp_user'])) {
+        @unlink($pdf_path);
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Email is not configured.'];
     }
 
-    $sent = send_mail_with_fallback(
-        $pdo,
-        $to_email,
-        $subject,
-        $html_body,
-        [$pdf_path => "SOA-Blk{$block}-Lot{$lot}.pdf"]
-    );
-
-    @unlink($pdf_path);
-
-    if (!$sent) {
+    try {
+        $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+        $mail->setFrom($settings['smtp_user'], $settings['company_name'] ?? $hoa_name);
+        $mail->addAddress($to_email, $owner_name);
+        $mail->isHTML(true);
+        $mail->Subject = $subject;
+        $mail->Body    = get_email_template($subject, $html_body, $settings);
+        $mail->addAttachment($pdf_path, "SOA-Blk{$block}-Lot{$lot}.pdf");
+        send_mail_with_fallback($mail, $settings);
+    } catch (\Throwable $e) {
+        @unlink($pdf_path);
+        error_log('SOA email failed: ' . $e->getMessage());
         http_response_code(500);
         return ['status' => 'error', 'message' => 'Failed to send email.'];
     }
+
+    @unlink($pdf_path);
 
     log_action($pdo, $user_id, 'SOA_EMAIL_SEND', "SOA email sent for Blk {$block} Lot {$lot} to {$to_email}" . ($is_test ? ' (TEST)' : ''));
     return ['status' => 'success', 'message' => 'SOA email sent successfully.'];

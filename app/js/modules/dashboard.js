@@ -15,7 +15,9 @@ App.renderDashboard = async function(container) {
                     <div class="d-flex justify-content-between align-items-center pt-3 pb-2 mb-3">
                         <div>
                             <h3 class="mb-0">Dashboard</h3>
-                            <small class="text-muted">Welcome back, ${this.sanitizeHTML(this.user.first_name)}</small>
+                            <small class="text-muted">Welcome back, ${this.sanitizeHTML(this.user.first_name)}
+                                <button type="button" class="guide-help-btn" data-guide-title="Dashboard" data-guide="This home screen follows the month picker on the right. Cards, overdue list, and charts all use that month." aria-label="Dashboard help">?</button>
+                            </small>
                         </div>
                         <div class="d-flex gap-1 align-items-center">
                             <button type="button" class="btn btn-sm btn-outline-secondary" id="prev-month-btn" title="Previous Month"><i class="bi bi-chevron-left"></i></button>
@@ -66,8 +68,9 @@ App.renderDashboard = async function(container) {
                                 <div class="card-header py-2 d-flex justify-content-between align-items-center">
                                     <strong><i class="bi bi-exclamation-triangle-fill text-warning me-1"></i>Overdue Accounts</strong>
                                     <div class="d-flex gap-1">
-                                        <button class="btn btn-sm btn-outline-warning" id="btn-run-flagging" title="Re-scan overdue statuses"><i class="bi bi-arrow-repeat me-1"></i>Refresh Flags</button>
-                                        <button class="btn btn-sm btn-outline-danger" id="btn-send-bulk-reminders" title="Send email reminders to all overdue accounts"><i class="bi bi-envelope-exclamation me-1"></i>Send Reminders</button>
+                                        <button class="btn btn-sm btn-outline-warning" id="btn-run-flagging" title="Re-scan overdue statuses" aria-label="Refresh overdue flags"><i class="bi bi-arrow-repeat me-1"></i>Refresh Flags</button>
+                                        <button class="btn btn-sm btn-outline-danger" id="btn-send-bulk-reminders" title="Send email reminders to all overdue accounts" aria-label="Send overdue email reminders"><i class="bi bi-envelope-exclamation me-1"></i>Send Reminders</button>
+                                        <button type="button" class="guide-help-btn" data-guide-title="Overdue reminders" data-guide="Refresh Flags re-scans who is late. Send Reminders emails every overdue account. Check the list first." aria-label="Overdue help">?</button>
                                     </div>
                                 </div>
                                 <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
@@ -94,7 +97,7 @@ App.renderDashboard = async function(container) {
                             <div class="card shadow-sm border-0 h-100">
                                 <div class="card-header py-2 d-flex justify-content-between align-items-center">
                                     <strong><i class="bi bi-clock-history me-1"></i>Recent Payments</strong>
-                                    <a href="#/payments" class="text-decoration-none small">View all ?</a>
+                                    <a href="#/payments" class="text-decoration-none small">View all</a>
                                 </div>
                                 <div class="table-responsive" style="max-height:320px;overflow-y:auto;">
                                     <table class="table table-sm table-hover mb-0">
@@ -114,7 +117,7 @@ App.renderDashboard = async function(container) {
                             <div class="card shadow-sm border-0 h-100">
                                 <div class="card-header py-2"><strong><i class="bi bi-megaphone me-1"></i>Announcements</strong></div>
                                 <div class="list-group list-group-flush" id="dashboard-announcements" style="max-height:320px;overflow-y:auto;"></div>
-                                <div class="card-footer py-1 text-center"><a href="#/announcements" class="text-decoration-none small">View all ?</a></div>
+                                <div class="card-footer py-1 text-center"><a href="#/announcements" class="text-decoration-none small">View all</a></div>
                             </div>
                         </div>
                     </div>
