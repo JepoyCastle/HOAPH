@@ -8,6 +8,99 @@ declare(strict_types=1);
  * document upload, comments, workers, assignment, workflow management & validation.
  */
 
+if (!function_exists('notify_homeowner')) {
+    require_once __DIR__ . '/portal_notifier.php';
+}
+
+/**
+ * Step-by-step homeowner instructions keyed by permit status.
+ */
+function _permit_status_instructions(string $status): string
+{
+    $map = [
+        'submitted'           => 'Your application has been received. The HOA office is reviewing the documents you submitted. No action is needed from you yet.',
+        'under_review'        => 'Your application is being reviewed. You may be contacted for clarifications. Please monitor your email and the homeowner portal.',
+        'docs_verified'       => 'Your documents have been verified. Please wait for the next approval step.',
+        'revision_requested'  => 'Revisions are required. Please review the comments from the HOA office, update your documents, and re-submit through the portal.',
+        'awaiting_payment'    => 'Please settle your construction bond and any required fees at the HOA office or via the portal. Construction may begin once payment is confirmed.',
+        'final_approval'      => 'Bond payment is confirmed. Your permit is awaiting final digital approval before construction may begin.',
+        'approved'            => 'Congratulations, your permit has been approved and digitally signed. Please proceed to settle the construction bond and any applicable fees.',
+        'active'              => 'Your permit is active. You may proceed with construction. Ensure workers carry their permits and observe community rules.',
+        'completed'           => 'Your construction project is marked complete. You may now request release of your construction bond, less any applicable non-refundable fees.',
+        'bond_released'       => 'Your construction bond has been released. Thank you for following community rules during the construction period.',
+        'rejected'            => 'Your application was not approved. Please review the rejection reason from the HOA office and re-submit a corrected application if you wish.',
+        'cancelled'           => 'This permit has been cancelled. Contact the HOA office if this was done in error.',
+    ];
+    return $map[$status] ?? 'Please log in to your homeowner portal for the next steps and details.';
+}
+
+/**
+ * Send a construction-permit progress notification (opt-out aware, best-effort).
+ */
+function _notify_permit_progress(
+    PDO $pdo,
+    int $permitId,
+    string $statusKey,
+    string $statusLabel,
+    string $extraNote = ''
+): void {
+    try {
+        if (!function_exists('notify_homeowner')) {
+            return;
+        }
+        $stmt = $pdo->prepare(
+            'SELECT id, permit_number, property_id, project_description FROM construction_permits WHERE id = ?'
+        );
+        $stmt->execute([$permitId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            return;
+        }
+        $propId = (int)$row['property_id'];
+        if ($propId <= 0) {
+            return;
+        }
+
+        $permitNum = htmlspecialchars((string)$row['permit_number'], ENT_QUOTES);
+        $proj      = htmlspecialchars((string)($row['project_description'] ?? ''), ENT_QUOTES);
+        $instr     = _permit_status_instructions($statusKey);
+        $extra     = $extraNote !== ''
+            ? "<div style='background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:.75rem 1rem;margin:.75rem 0;'><strong>Note from HOA:</strong><br>"
+              . nl2br(htmlspecialchars($extraNote, ENT_QUOTES)) . '</div>'
+            : '';
+        $portalUrl = function_exists('tenant_portal_url')
+            ? htmlspecialchars(rtrim(tenant_portal_url($pdo), '/') . '/', ENT_QUOTES)
+            : '#';
+        $labelSafe = htmlspecialchars($statusLabel, ENT_QUOTES);
+        $body = "<h3 style='color:#0d6efd;margin:0 0 .75rem;'>Construction Permit Update</h3>"
+              . "<table style='border-collapse:collapse;width:100%;max-width:480px;margin:.75rem 0;font-size:.875rem;'>"
+              . "<tr><td style='padding:.4rem .75rem;background:#f8fafc;font-weight:600;border:1px solid #e2e8f0;width:35%;'>Permit #</td>"
+              . "<td style='padding:.4rem .75rem;border:1px solid #e2e8f0;'><strong>{$permitNum}</strong></td></tr>"
+              . ($proj !== ''
+                  ? "<tr><td style='padding:.4rem .75rem;background:#f8fafc;font-weight:600;border:1px solid #e2e8f0;'>Project</td>"
+                    . "<td style='padding:.4rem .75rem;border:1px solid #e2e8f0;'>{$proj}</td></tr>"
+                  : '')
+              . "<tr><td style='padding:.4rem .75rem;background:#f8fafc;font-weight:600;border:1px solid #e2e8f0;'>New Status</td>"
+              . "<td style='padding:.4rem .75rem;border:1px solid #e2e8f0;'>"
+              . "<span style='display:inline-block;background:#e7f1ff;color:#0a58ca;padding:.2rem .6rem;border-radius:999px;font-weight:600;'>{$labelSafe}</span></td></tr>"
+              . '</table>'
+              . $extra
+              . "<h4 style='color:#0d6efd;margin:1rem 0 .35rem;'>What happens next</h4>"
+              . "<p style='margin:.25rem 0;'>" . htmlspecialchars($instr, ENT_QUOTES) . '</p>'
+              . "<p style='margin-top:1rem;'>View full permit details via your "
+              . "<a href='{$portalUrl}' style='color:#0d6efd;font-weight:600;'>Homeowner Portal</a>.</p>";
+        notify_homeowner(
+            $pdo,
+            $propId,
+            'notify_construction',
+            "Construction Permit {$row['permit_number']} - {$statusLabel}",
+            $body
+        );
+    } catch (\Throwable $e) {
+        error_log('notify permit progress failed: ' . $e->getMessage());
+    }
+}
+
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
@@ -766,9 +859,14 @@ function handle_update_permit_status(PDO $pdo, array $data, int $user_id, string
         }
     }
 
-    $step_stmt = $pdo->prepare("SELECT label FROM permit_workflow_steps WHERE step_key = ?");
+    $step_stmt = $pdo->prepare(
+        'SELECT label, COALESCE(notify_homeowner, 1) AS notify_homeowner
+         FROM permit_workflow_steps WHERE step_key = ?'
+    );
     $step_stmt->execute([$new_status]);
-    $step_label = $step_stmt->fetchColumn() ?: $new_status;
+    $step_row = $step_stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    $step_label = (string)($step_row['label'] ?? $new_status);
+    $should_notify = (int)($step_row['notify_homeowner'] ?? 1) === 1;
 
     try {
         $pdo->beginTransaction();
@@ -812,6 +910,10 @@ function handle_update_permit_status(PDO $pdo, array $data, int $user_id, string
         'PERMIT_STATUS',
         "Changed permit {$permit['permit_number']} status: {$permit['status']} → {$new_status}"
     );
+
+    if ($should_notify) {
+        _notify_permit_progress($pdo, $id, $normalized_new_status, $step_label);
+    }
 
     return ['status' => 'success', 'message' => "Status updated to {$step_label}."];
 }
@@ -929,6 +1031,9 @@ function handle_approve_permit(PDO $pdo, array $data, int $user_id, string $role
         }
     }
 
+    $statusLabel = $new_status === 'active' ? 'Active' : 'Approved';
+    _notify_permit_progress($pdo, $id, $new_status, $statusLabel);
+
     return ['status' => 'success', 'message' => 'Permit approved and signed.'];
 }
 
@@ -974,6 +1079,8 @@ function handle_reject_permit(PDO $pdo, array $data, int $user_id, string $role,
     add_system_comment($pdo, $id, "Rejected by {$username}. Reason: {$reason}", $user_id, $username);
     log_action($pdo, $user_id, 'PERMIT_REJECT', "Rejected permit {$permit['permit_number']}");
 
+    _notify_permit_progress($pdo, $id, 'rejected', 'Rejected', $reason);
+
     return ['status' => 'success', 'message' => 'Permit rejected.'];
 }
 
@@ -1016,6 +1123,8 @@ function handle_request_permit_revision(PDO $pdo, array $data, int $user_id, str
 
     add_system_comment($pdo, $id, "Revision requested by {$username}.", $user_id, $username);
     log_action($pdo, $user_id, 'PERMIT_REVISION', "Requested revision for permit {$permit['permit_number']}");
+
+    _notify_permit_progress($pdo, $id, 'revision_requested', 'Revision Requested', $comment);
 
     return ['status' => 'success', 'message' => 'Revision requested.'];
 }
@@ -2233,6 +2342,8 @@ function handle_confirm_permit_payment(PDO $pdo, array $data, int $user_id, stri
     add_system_comment($pdo, $id, $note . ". Ready for final approval.", $user_id, $username);
     log_action($pdo, $user_id, 'PERMIT_PAYMENT_CONFIRMED', "Payment confirmed for permit {$permit['permit_number']}");
 
+    _notify_permit_progress($pdo, $id, 'final_approval', 'Payment Confirmed');
+
     return [
         'status'       => 'success',
         'message'      => 'Bond payment verified and confirmed. Ready for final approval.',
@@ -2302,6 +2413,8 @@ function handle_complete_permit(PDO $pdo, array $data, int $user_id, string $rol
         $username
     );
     log_action($pdo, $user_id, 'PERMIT_COMPLETE', "Completed permit {$permit['permit_number']}");
+
+    _notify_permit_progress($pdo, $id, 'completed', 'Completed');
 
     return ['status' => 'success', 'message' => 'Construction completed. Worker permits expired.'];
 }
@@ -2388,6 +2501,8 @@ function handle_release_permit_bond(PDO $pdo, array $data, int $user_id, string 
         'PERMIT_BOND_RELEASE',
         "Released bond for permit {$permit['permit_number']}: refund ₱{$refund}"
     );
+
+    _notify_permit_progress($pdo, $id, 'bond_released', 'Bond Released');
 
     return ['status' => 'success', 'message' => $note, 'refund_amount' => $refund];
 }
@@ -2688,4 +2803,292 @@ function handle_update_neighbor_consent(PDO $pdo, array $data, int $user_id, str
     add_system_comment($pdo, $id, "Neighbor consent {$action} by {$username}.", $user_id, $username);
 
     return ['status' => 'success', 'message' => "Neighbor consent {$action}."];
+}
+
+/**
+ * Stream a Workers Permit PDF for authorized construction personnel.
+ * Allowed when permit status is active, completed, or bond_released.
+ *
+ * @return array{status: string, message: string}|never
+ */
+function handle_generate_workers_permit_pdf(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    $permitId = (int)($data['id'] ?? $_GET['id'] ?? 0);
+    if (!$permitId) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Permit ID required'];
+    }
+
+    $stmt = $pdo->prepare(
+        "SELECT cp.*,
+                CONCAT('Blk ', p.block, ' Lot ', p.lot) AS property_label,
+                p.block, p.lot,
+                CONCAT(o.first_name, ' ', o.last_name) AS owner_name,
+                ps.name AS bond_type_name, ps.unit_amount AS bond_total,
+                cp.signature_data, cp.signer_title, cp.approved_by, cp.approved_at
+         FROM construction_permits cp
+         LEFT JOIN properties p ON cp.property_id = p.id
+         LEFT JOIN owners o ON o.id = p.owner_id
+         LEFT JOIN products_services ps
+             ON CONCAT('BOND_', UPPER(cp.bond_type_code)) COLLATE utf8mb4_unicode_ci
+                 = ps.code COLLATE utf8mb4_unicode_ci
+         WHERE cp.id = ?"
+    );
+    $stmt->execute([$permitId]);
+    $permit = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$permit) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'Permit not found'];
+    }
+
+    $normalized = function_exists('cp_normalize_status')
+        ? cp_normalize_status((string)$permit['status'])
+        : (string)$permit['status'];
+    $allowedStatuses = ['active', 'completed', 'bond_released'];
+    if (!in_array($normalized, $allowedStatuses, true)) {
+        http_response_code(400);
+        return [
+            'status'  => 'error',
+            'message' => 'Workers permit can only be generated for active, completed, or bond-released permits.',
+        ];
+    }
+
+    $wStmt = $pdo->prepare(
+        "SELECT worker_name, role, id_number, pass_code, permit_card_number, status
+         FROM construction_workers
+         WHERE permit_id = ? AND status = 'active'
+         ORDER BY id"
+    );
+    $wStmt->execute([$permitId]);
+    $workers = $wStmt->fetchAll(PDO::FETCH_ASSOC);
+
+    $approverName = 'HOA Officer';
+    if (!empty($permit['approved_by'])) {
+        $aStmt = $pdo->prepare(
+            "SELECT CONCAT(first_name, ' ', last_name) AS name FROM users WHERE id = ?"
+        );
+        $aStmt->execute([(int)$permit['approved_by']]);
+        $approverName = (string)($aStmt->fetchColumn() ?: 'HOA Officer');
+    }
+
+    $settings = function_exists('get_all_settings') ? get_all_settings($pdo) : [];
+
+    if (!function_exists('ensure_tcpdf') || !ensure_tcpdf()) {
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'PDF library not available.'];
+    }
+
+    $pdf = new \TCPDF('P', 'mm', 'LETTER', true, 'UTF-8', false);
+    $pdf->SetCreator('HOA Management System');
+    $pdf->SetAuthor($settings['company_name'] ?? 'HOA');
+    $pdf->SetTitle("Workers Permit - {$permit['permit_number']}");
+    $pdf->setPrintHeader(false);
+    $pdf->setPrintFooter(false);
+    $pdf->SetMargins(15, 15, 15);
+    $pdf->SetAutoPageBreak(true, 15);
+    $pdf->AddPage();
+
+    $logo_path = '';
+    if (!empty($settings['logo'])) {
+        $logo_path = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . $settings['logo'];
+        if (!file_exists($logo_path) && defined('TENANT_UPLOADS_DIR')) {
+            $stripped = preg_replace('#^uploads[/\\\\]#', '', (string)$settings['logo']);
+            $alt = rtrim(TENANT_UPLOADS_DIR, '/\\') . DIRECTORY_SEPARATOR . $stripped;
+            if (file_exists($alt)) {
+                $logo_path = $alt;
+            }
+        }
+    }
+    $startY = 15;
+    if ($logo_path !== '' && file_exists($logo_path)) {
+        try {
+            $pdf->Image($logo_path, 15, 15, 20, 0);
+            $startY = 15;
+        } catch (\Exception $e) {
+            // ignore logo failures
+        }
+    }
+
+    $pdf->SetXY(40, $startY);
+    $pdf->SetFont('helvetica', 'B', 14);
+    $pdf->Cell(0, 7, strtoupper((string)($settings['company_name'] ?? 'HOA')), 0, 1);
+    $pdf->SetX(40);
+    $pdf->SetFont('helvetica', '', 9);
+    $pdf->Cell(0, 5, (string)($settings['hoa_address'] ?? ''), 0, 1);
+    $pdf->Ln(5);
+
+    $pdf->SetFont('helvetica', 'B', 16);
+    $pdf->SetTextColor(13, 110, 253);
+    $pdf->Cell(0, 10, 'CONSTRUCTION WORKERS PERMIT', 0, 1, 'C');
+    $pdf->SetTextColor(0, 0, 0);
+    $pdf->SetFont('helvetica', '', 10);
+    $pdf->Cell(0, 5, 'Authorized Entry Pass for Construction Personnel', 0, 1, 'C');
+    $pdf->Ln(3);
+
+    $pdf->SetDrawColor(13, 110, 253);
+    $pdf->SetLineWidth(0.8);
+    $pdf->Line(15, $pdf->GetY(), 195, $pdf->GetY());
+    $pdf->Ln(5);
+
+    $bondAmt = $permit['bond_total'] ?: $permit['bond_amount'] ?: 0;
+    $infoData = [
+        ['Permit Number', (string)$permit['permit_number']],
+        ['Property', "Block {$permit['block']} Lot {$permit['lot']}"],
+        ['Property Owner', $permit['owner_name'] ?: 'N/A'],
+        [
+            'Bond Type',
+            ($permit['bond_type_name'] ?: $permit['bond_type_code'])
+                . ' - PHP ' . number_format((float)$bondAmt, 2),
+        ],
+        [
+            'Contractor',
+            ($permit['contractor_name'] ?: 'N/A')
+                . ($permit['contractor_contact'] ? ' (' . $permit['contractor_contact'] . ')' : ''),
+        ],
+        [
+            'Project',
+            mb_substr((string)$permit['project_description'], 0, 80)
+                . (mb_strlen((string)$permit['project_description']) > 80 ? '...' : ''),
+        ],
+        [
+            'Validity',
+            ($permit['estimated_start_date']
+                ? date('M j, Y', strtotime((string)$permit['estimated_start_date']))
+                : 'TBD')
+            . ' - '
+            . ($permit['estimated_end_date']
+                ? date('M j, Y', strtotime((string)$permit['estimated_end_date']))
+                : 'TBD'),
+        ],
+        ['Status', ucwords(str_replace('_', ' ', $normalized))],
+    ];
+
+    foreach ($infoData as $row) {
+        $pdf->SetFont('helvetica', 'B', 9);
+        $pdf->Cell(45, 6, $row[0], 0, 0);
+        $pdf->SetFont('helvetica', '', 9);
+        $pdf->Cell(0, 6, (string)$row[1], 0, 1);
+    }
+    $pdf->Ln(5);
+
+    $pdf->SetFont('helvetica', 'B', 12);
+    $pdf->Cell(0, 8, 'Authorized Workers', 0, 1);
+    $pdf->SetDrawColor(200, 200, 200);
+    $pdf->SetLineWidth(0.3);
+
+    $pdf->SetFillColor(240, 240, 240);
+    $pdf->SetFont('helvetica', 'B', 9);
+    $pdf->Cell(10, 7, '#', 1, 0, 'C', 1);
+    $pdf->Cell(55, 7, 'Worker Name', 1, 0, 'L', 1);
+    $pdf->Cell(40, 7, 'Role', 1, 0, 'L', 1);
+    $pdf->Cell(35, 7, 'ID Number', 1, 0, 'L', 1);
+    $pdf->Cell(30, 7, 'Card #', 1, 0, 'L', 1);
+    $pdf->Ln();
+
+    $pdf->SetFont('helvetica', '', 9);
+    if (count($workers) > 0) {
+        foreach ($workers as $i => $w) {
+            $pdf->Cell(10, 7, (string)($i + 1), 1, 0, 'C');
+            $pdf->Cell(55, 7, (string)$w['worker_name'], 1, 0);
+            $pdf->Cell(40, 7, (string)($w['role'] ?: '-'), 1, 0);
+            $pdf->Cell(35, 7, (string)($w['id_number'] ?: '-'), 1, 0);
+            $pdf->Cell(30, 7, (string)($w['permit_card_number'] ?: '-'), 1, 0);
+            $pdf->Ln();
+        }
+    } else {
+        $pdf->Cell(170, 7, 'No active workers registered. Add workers before printing.', 1, 1, 'C');
+    }
+    $pdf->Ln(8);
+
+    $pdf->SetFont('helvetica', 'B', 10);
+    $pdf->Cell(0, 6, 'Approved By:', 0, 1);
+    $pdf->Ln(2);
+
+    if (!empty($permit['signature_data'])) {
+        $sigData = (string)$permit['signature_data'];
+        if (preg_match('/^data:image\/(png|jpeg);base64,(.+)$/', $sigData, $sigMatch)) {
+            $sigBin = base64_decode($sigMatch[2]);
+            $sigTmpPath = sys_get_temp_dir() . '/sig_' . $permitId . '.png';
+            file_put_contents($sigTmpPath, $sigBin);
+            try {
+                $pdf->Image($sigTmpPath, $pdf->GetX(), $pdf->GetY(), 50, 0);
+                $pdf->SetY($pdf->getImageRBY() + 2);
+            } catch (\Exception $e) {
+                $pdf->Ln(15);
+            }
+            @unlink($sigTmpPath);
+        } else {
+            $pdf->Ln(15);
+        }
+    } else {
+        $pdf->Ln(15);
+        $pdf->Line($pdf->GetX(), $pdf->GetY(), $pdf->GetX() + 60, $pdf->GetY());
+        $pdf->Ln(2);
+    }
+
+    $pdf->SetFont('helvetica', 'B', 9);
+    $pdf->Cell(0, 5, $approverName, 0, 1);
+    $pdf->SetFont('helvetica', '', 8);
+    $pdf->Cell(0, 4, (string)($permit['signer_title'] ?: 'HOA Officer'), 0, 1);
+    if (!empty($permit['approved_at'])) {
+        $pdf->Cell(0, 4, 'Date: ' . date('F j, Y', strtotime((string)$permit['approved_at'])), 0, 1);
+    }
+    $pdf->Ln(5);
+
+    // Prefer first worker pass_code for guard scan; fall back to permit id
+    $verifyToken = (string)$permitId;
+    foreach ($workers as $w) {
+        $code = trim((string)($w['pass_code'] ?? ''));
+        if ($code !== '' && preg_match('/^[0-9a-f]{64}$/i', $code)) {
+            $verifyToken = strtolower($code);
+            break;
+        }
+    }
+    $verifyUrl = rtrim(tenant_public_origin(), '/') . '/guardportal/?verify=' . rawurlencode($verifyToken);
+
+    $pdf->SetFont('helvetica', 'B', 8);
+    $pdf->Cell(0, 5, 'Scan to Verify at Guard Gate:', 0, 1);
+    $pdf->Ln(1);
+    $qrY = $pdf->GetY();
+    $pdf->write2DBarcode($verifyUrl, 'QRCODE,M', 15, $qrY, 28, 28, ['position' => ''], 'N');
+    $pdf->SetXY(48, $qrY + 5);
+    $pdf->SetFont('helvetica', '', 7);
+    $pdf->SetTextColor(100, 100, 100);
+    $pdf->MultiCell(
+        100,
+        3.5,
+        "Guard: scan this QR code or search by permit number\n{$permit['permit_number']} to verify authorized workers.",
+        0,
+        'L'
+    );
+    $pdf->SetTextColor(0, 0, 0);
+    $pdf->SetY($qrY + 30);
+
+    $pdf->SetDrawColor(13, 110, 253);
+    $pdf->SetLineWidth(0.8);
+    $pdf->Line(15, $pdf->GetY(), 195, $pdf->GetY());
+    $pdf->Ln(3);
+    $pdf->SetFont('helvetica', 'I', 7);
+    $pdf->SetTextColor(100, 100, 100);
+    $pdf->MultiCell(
+        0,
+        4,
+        'This permit authorizes the listed workers to enter the community for the approved construction project only. '
+        . 'Workers must present this document at the guard gate. Valid only for the dates and property specified above. '
+        . 'Generated on ' . date('F j, Y g:i A') . '.',
+        0,
+        'C'
+    );
+
+    try {
+        log_action($pdo, $user_id, 'PERMIT_WORKERS_PDF', "Generated workers permit PDF for {$permit['permit_number']}");
+    } catch (\Throwable $e) {
+        // non-fatal
+    }
+
+    $filename = 'Workers_Permit_' . preg_replace('/[^A-Za-z0-9_-]/', '_', (string)$permit['permit_number']) . '.pdf';
+    header('Content-Type: application/pdf');
+    header('Content-Disposition: inline; filename="' . $filename . '"');
+    $pdf->Output($filename, 'I');
+    exit;
 }

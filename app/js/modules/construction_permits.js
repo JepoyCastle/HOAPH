@@ -686,6 +686,7 @@ App.renderPermitDetailPage = async function(container, id) {
     if (['active', 'completed', 'bond_released'].includes(status)) {
         printButtons += `<button class="btn btn-sm btn-outline-dark me-1 mb-1" onclick="App.cpPrintBuildingPermit(${p.id})" title="Print Building Permit (A4)"><i class="bi bi-printer me-1"></i>Building Permit</button>`;
         printButtons += `<button class="btn btn-sm btn-outline-dark me-1 mb-1" onclick="App.cpPrintGatePass(${p.id})" title="Print Gate Pass (Half A4)"><i class="bi bi-qr-code me-1"></i>Gate Pass</button>`;
+        printButtons += `<button class="btn btn-sm btn-outline-primary me-1 mb-1" onclick="App.cpDownloadWorkersPermit(${p.id})" title="Download Workers Permit PDF"><i class="bi bi-file-earmark-pdf me-1"></i>Workers Permit PDF</button>`;
     }
 
     // ── Document Requirements Checklist ──
@@ -1525,6 +1526,11 @@ App.cpDeleteDamageTicket = async function(ticketId) {
 // ── PRINT FUNCTIONS ─────────────────────────────────────────────────────
 // ══════════════════════════════════════════════════════════════════════════
 
+App.cpDownloadWorkersPermit = function(permitId) {
+    const base = (this.apiBaseUrl || 'php/api.php').replace(/\?.*$/, '');
+    window.open(`${base}?action=generate_workers_permit_pdf&id=${encodeURIComponent(permitId)}`, '_blank');
+};
+
 App.cpPrintBuildingPermit = async function(id) {
     const res = await this.api('get_construction_permit', { id }, 'GET');
     if (res?.status !== 'success') { this.showToast('Failed to load permit data.', 'danger'); return; }
@@ -1570,8 +1576,8 @@ App.cpPrintBuildingPermit = async function(id) {
 <body>
 ${isCompleted ? `<div class="watermark">${watermarkLabel}</div>` : ''}
 <div class="header">
-    <h1>La Belle HOA Inc.</h1>
-    <h2>Nuvista Lipa — Construction Permit</h2>
+    <h1>${this.sanitizeHTML((this.settings && (this.settings.hoa_name || this.settings.company_name)) || 'HOA')}</h1>
+    <h2>Construction Permit</h2>
     <div class="permit-number">${this.sanitizeHTML(p.permit_number)}</div>
     <div style="font-size:10pt;color:#555">${cpPermitTypeLabel(p.permit_type)}</div>
     ${isCompleted ? `<div class="status-stamp">${watermarkLabel}</div>` : ''}
@@ -1661,7 +1667,7 @@ App.cpPrintGatePass = async function(id) {
     // Build QR data URL: scan endpoint with pass_code of first worker
     const workers = p.workers || [];
     const firstPassCode = workers.find(w => w.pass_code)?.pass_code || p.permit_number;
-    const qrPayload = `${window.location.origin}/api.php?action=scan_worker_permit&code=${firstPassCode}`;
+    const qrPayload = `${window.location.origin}/guardportal/?verify=${firstPassCode}`;
 
     const gateHtml = `<!DOCTYPE html>
 <html lang="en">
@@ -1807,7 +1813,7 @@ App.cpPrintWorkerCard = async function(permitId, workerId) {
 <div class="card">
     ${isExpired ? '<div class="card-expired-overlay"><span>EXPIRED</span></div>' : ''}
     <div class="card-front">
-        <div class="card-header-bar">Worker Permit Card — La Belle HOA</div>
+        <div class="card-header-bar">Worker Permit Card</div>
         <div class="card-body-content">
             <div class="card-photo">PHOTO</div>
             <div class="card-info">
@@ -1825,7 +1831,7 @@ App.cpPrintWorkerCard = async function(permitId, workerId) {
 <!-- Back -->
 <div class="card">
     <div class="card-back">
-        <div class="hoa-name">La Belle HOA Inc.<br>Nuvista Lipa</div>
+        <div class="hoa-name">${this.escapeHtml(this.settings?.hoa_name || this.settings?.company_name || 'HOA')}</div>
         <div class="dates">
             Valid: ${cpFormatDate(w.valid_from)} – ${cpFormatDate(w.valid_until)}<br>
             Hours: ${p.working_hours_start || '08:00'} – ${p.working_hours_end || '17:00'}
