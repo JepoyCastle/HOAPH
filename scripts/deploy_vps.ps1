@@ -123,7 +123,9 @@ function Get-TenantAppMappings {
         (New-Mapping -LocalRelativePath 'app/php' -RemotePath "$RemoteRoot/php" -Type 'dir'),
         # Vendor UI libs (Bootstrap, icons, FullCalendar, TinyMCE, Chart.js).
         # Missing this dir breaks tabs/modals/d-none and leaves the email-queue widget stuck visible.
-        (New-Mapping -LocalRelativePath 'app/resources' -RemotePath "$RemoteRoot/resources" -Type 'dir')
+        (New-Mapping -LocalRelativePath 'app/resources' -RemotePath "$RemoteRoot/resources" -Type 'dir'),
+        (New-Mapping -LocalRelativePath 'app/portal' -RemotePath "$RemoteRoot/portal" -Type 'dir'),
+        (New-Mapping -LocalRelativePath 'app/guardportal' -RemotePath "$RemoteRoot/guardportal" -Type 'dir')
     )
 }
 
@@ -210,6 +212,15 @@ $targetMappings = [ordered]@{
         (New-Mapping -LocalRelativePath 'roadmap.html' -RemotePath '/var/www/hoaph/roadmap.html' -Type 'file'),
         (New-Mapping -LocalRelativePath 'contact.html' -RemotePath '/var/www/hoaph/contact.html' -Type 'file'),
         (New-Mapping -LocalRelativePath 'status.html' -RemotePath '/var/www/hoaph/status.html' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'about.html' -RemotePath '/var/www/hoaph/about.html' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'boards.html' -RemotePath '/var/www/hoaph/boards.html' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'careers.html' -RemotePath '/var/www/hoaph/careers.html' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'cookies.html' -RemotePath '/var/www/hoaph/cookies.html' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'developers.html' -RemotePath '/var/www/hoaph/developers.html' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'homeowners.html' -RemotePath '/var/www/hoaph/homeowners.html' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'mission.html' -RemotePath '/var/www/hoaph/mission.html' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'privacy.html' -RemotePath '/var/www/hoaph/privacy.html' -Type 'file'),
+        (New-Mapping -LocalRelativePath 'terms.html' -RemotePath '/var/www/hoaph/terms.html' -Type 'file'),
         (New-Mapping -LocalRelativePath '.htaccess' -RemotePath '/var/www/hoaph/.htaccess' -Type 'file'),
         (New-Mapping -LocalRelativePath 'js' -RemotePath '/var/www/hoaph/js' -Type 'dir'),
         (New-Mapping -LocalRelativePath 'php' -RemotePath '/var/www/hoaph/php' -Type 'dir'),
