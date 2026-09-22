@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <title>HOA Homeowner Portal</title>
+  <meta name="theme-color" content="#4f46e5">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="HOA Portal">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="apple-touch-icon" href="/uploads/logo.png">
+  <link rel="icon"
+    href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%234f46e5'/><text y='.9em' font-size='70' x='50%' dominant-baseline='auto' text-anchor='middle'>🏠</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../resources/js/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="./css/portal.css?v=1.0">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+
+</head>
+
+<body>
+
+  <!-- ── Auth screen — split-screen ──────────────────────────────────────── -->
+  <div id="auth-screen" class="auth-bg" style="display:none">
+    <!-- Left — Branding & Info Panel -->
+    <div class="auth-left">
+      <div id="auth-logo-wrap"
+        style="display:inline-block;margin-bottom:.75rem;width:100px;height:100px;overflow:hidden">
+        <i id="auth-logo-icon" class="bi bi-house-fill"
+          style="font-size:3rem;color:#fff;filter:drop-shadow(0 4px 12px rgba(0,0,0,.3))"></i>
+        <img id="auth-logo-img" src="" alt="HOA Logo"
+          style="width:100px;height:100px;object-fit:contain;display:none;filter:brightness(0) invert(1) drop-shadow(0 4px 12px rgba(0,0,0,.3))"
+          onerror="this.style.display='none';document.getElementById('auth-logo-icon').style.display=''">
+      </div>
+      <div class="auth-brand-label">Homeowner Portal</div>
+      <h2 id="hoa-name">HOA Homeowner Portal</h2>
+      <div class="auth-hoa-label" id="subdiv-name">Loading...</div>
+
+      <div class="auth-features">
+        <div class="auth-feat">
+          <span class="feat-icon">💰</span>
+          <div>
+            <div class="feat-title">Billing & SOA</div>
+            <div class="feat-desc">View your statement of account and payment history anytime</div>
+          </div>
+        </div>
+        <div class="auth-feat">
+          <span class="feat-icon">📋</span>
+          <div>
+            <div class="feat-title">Document Requests</div>
+            <div class="feat-desc">Request clearances, certifications, and official HOA documents</div>
+          </div>
+        </div>
+        <div class="auth-feat">
+          <span class="feat-icon">🏗️</span>
+          <div>
+            <div class="feat-title">Facility Booking</div>
+            <div class="feat-desc">Reserve the clubhouse and community amenities online</div>
+          </div>
+        </div>
+        <div class="auth-feat">
+          <span class="feat-icon">📣</span>
+          <div>
+            <div class="feat-title">Events & Notices</div>
+            <div class="feat-desc">Stay updated with community events and important announcements</div>
+          </div>
+        </div>
+        <div class="auth-feat">
+          <span class="feat-icon">💬</span>
+          <div>
+            <div class="feat-title">Direct Messaging</div>
+            <div class="feat-desc">Communicate with the HOA office and gate security</div>
+          </div>
+        </div>
+        <div class="auth-feat">
+          <span class="feat-icon">🚗</span>
+          <div>
+            <div class="feat-title">Vehicle & Visitors</div>
+            <div class="feat-desc">Manage car stickers and pre-register visitors</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="auth-trust">
+        <span class="trust-item"><i class="bi bi-shield-lock"></i> TLS Encrypted</span>
+        <span class="trust-item"><i class="bi bi-lock"></i> Secure Login</span>
+        <span class="trust-item"><i class="bi bi-person-check"></i> 1 Account / Property</span>
+      </div>
+      <div class="auth-copy">© 2026 Homeowners Association</div>
+    </div>
+
+    <!-- Right — Auth Forms -->
+    <div class="auth-right" id="auth-card">
+      <div class="auth-tab-label">🔐 Secure Access</div>
+      <div class="auth-welcome">Welcome Home</div>
+
+      <!-- Tab switcher -->
+      <div id="auth-tabs"
+        style="display:flex;background:#f1f5f9;border-radius:.625rem;padding:.2rem;margin-bottom:1.25rem">
+        <button class="auth-tab active" data-tab="login"
+          style="flex:1;padding:.5rem;border-radius:.5rem;border:none;font-size:.8rem;font-weight:700;cursor:pointer;transition:all .15s;background:#fff;color:var(--p-accent);box-shadow:0 1px 4px rgba(0,0,0,.08)">Sign
+          In</button>
+        <button class="auth-tab" data-tab="register"
+          style="flex:1;padding:.5rem;border-radius:.5rem;border:none;font-size:.8rem;font-weight:700;cursor:pointer;transition:all .15s;background:transparent;color:#94a3b8">Register</button>
+      </div>
+
+      <!-- Login form — real <form> so browsers prompt to save the password -->
+      <form id="login-form" method="post" action="#" autocomplete="on">
+        <div style="margin-bottom:.875rem">
+          <label
+            style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">Username</label>
+          <div style="position:relative">
+            <i class="bi bi-person"
+              style="position:absolute;left:.85rem;top:50%;transform:translateY(-50%);color:#94a3b8;font-size:.95rem"></i>
+            <input id="login-username" name="username" type="text" class="field" placeholder="Your username"
+              autocomplete="username" style="padding-left:2.5rem">
+          </div>
+        </div>
+        <div style="margin-bottom:1.25rem">
+          <label
+            style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">Password</label>
+          <div style="position:relative">
+            <i class="bi bi-lock"
+              style="position:absolute;left:.85rem;top:50%;transform:translateY(-50%);color:#94a3b8;font-size:.95rem"></i>
+            <input id="login-password" name="password" type="password" class="field" placeholder="Your password"
+              autocomplete="current-password" style="padding-left:2.5rem;padding-right:2.5rem">
+            <button type="button" onclick="togglePw('login-password',this)" tabindex="-1"
+              style="position:absolute;right:.65rem;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#94a3b8;padding:0;line-height:1"
+              title="Show/hide password"><i class="bi bi-eye"></i></button>
+          </div>
+        </div>
+        <div
+          style="margin-bottom:1.25rem;display:flex;align-items:flex-start;gap:.5rem;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:.5rem;padding:.6rem .75rem">
+          <input type="checkbox" id="login-remember"
+            style="width:16px;height:16px;accent-color:var(--p-primary);cursor:pointer;margin-top:2px;flex-shrink:0">
+          <label for="login-remember"
+            style="font-size:.78rem;color:#166534;cursor:pointer;user-select:none;line-height:1.4">
+            <strong>Remember me on this device</strong>
+            <span style="display:block;font-size:.72rem;color:#15803d;margin-top:1px;">Keeps you signed in for 7 days.
+              Only use on your personal device.</span>
+          </label>
+        </div>
+        <button id="login-btn" type="submit" class="btn-primary">
+          <i class="bi bi-box-arrow-in-right"></i> Sign In
+        </button>
+        <div id="login-error" style="margin-top:.75rem;text-align:center;font-size:.78rem;color:#dc2626;display:none">
+        </div>
+        <div style="margin-top:.75rem;text-align:center;display:flex;justify-content:center;gap:1rem">
+          <a href="#" onclick="showForgotPassword();return false"
+            style="font-size:.78rem;color:var(--p-accent);text-decoration:none;font-weight:600">Forgot Password?</a>
+          <span style="color:#e2e8f0">|</span>
+          <a href="#" onclick="showForgotUsername();return false"
+            style="font-size:.78rem;color:var(--p-accent);text-decoration:none;font-weight:600">Forgot Username?</a>
+        </div>
+        <!-- OTP verification overlay for login -->
+        <div id="login-otp-section" style="display:none;margin-top:1rem">
+          <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:.625rem;padding:1rem;text-align:center">
+            <i class="bi bi-shield-lock" style="font-size:1.5rem;color:#4f46e5"></i>
+            <div style="font-weight:700;margin:.5rem 0 .25rem;color:#1e293b">Two-Step Verification</div>
+            <div style="font-size:.8rem;color:#64748b;margin-bottom:1rem" id="login-otp-msg">Enter the code sent to your
+              email.</div>
+            <div style="display:flex;justify-content:center;gap:.5rem;margin-bottom:.75rem">
+              <input id="login-otp-input" type="text" class="field" maxlength="6" placeholder="000000"
+                style="width:160px;text-align:center;font-size:1.3rem;font-weight:700;letter-spacing:.3rem;font-family:monospace"
+                autocomplete="one-time-code">
+            </div>
+            <button id="login-otp-btn" type="button" class="btn-primary" onclick="verifyLoginOtp()"
+              style="width:auto;padding:.6rem 1.5rem;margin:0 auto"><i class="bi bi-check-circle"></i> Verify & Sign
+              In</button>
+            <div style="margin-top:.75rem"><a href="#" onclick="cancelLoginOtp();return false"
+                style="color:#94a3b8;font-size:.78rem;text-decoration:none">← Back to sign in</a></div>
+          </div>
+        </div>
+      </form>
+
+      <!-- Register form -->
+      <div id="register-form" style="display:none">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin-bottom:.75rem">
+          <div>
+            <label style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">Block
+              #</label>
+            <input id="reg-block" type="number" class="field" placeholder="e.g. 4" min="1">
+          </div>
+          <div>
+            <label style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">Lot
+              #</label>
+            <input id="reg-lot" type="number" class="field" placeholder="e.g. 12" min="1">
+          </div>
+        </div>
+        <div style="margin-bottom:.75rem">
+          <label style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">Owner Last
+            Name</label>
+          <input id="reg-lastname" type="text" class="field" placeholder="Must match HOA records">
+        </div>
+        <div style="margin-bottom:.75rem">
+          <label
+            style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">Username</label>
+          <input id="reg-username" type="text" class="field" placeholder="Choose a username (4—50 chars)"
+            autocomplete="username">
+        </div>
+        <div style="margin-bottom:.75rem">
+          <label
+            style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">Password</label>
+          <div style="position:relative">
+            <input id="reg-password" type="password" class="field" placeholder="At least 8 characters"
+              autocomplete="new-password" style="padding-right:2.5rem">
+            <button type="button" onclick="togglePw('reg-password',this)" tabindex="-1"
+              style="position:absolute;right:.65rem;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#94a3b8;padding:0;line-height:1"
+              title="Show/hide password"><i class="bi bi-eye"></i></button>
+          </div>
+        </div>
+        <div style="margin-bottom:1.25rem">
+          <label style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">Email <span
+              style="color:#dc2626">*</span></label>
+          <input id="reg-email" type="email" class="field" placeholder="Required for account verification">
+        </div>
+        <button id="register-btn" class="btn-primary" onclick="doRegister()">
+          <i class="bi bi-person-plus"></i> Create Account
+        </button>
+        <div id="reg-error" style="margin-top:.75rem;text-align:center;font-size:.78rem;color:#dc2626;display:none">
+        </div>
+        <!-- OTP verification overlay for registration -->
+        <div id="reg-otp-section" style="display:none;margin-top:1rem">
+          <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:.625rem;padding:1rem;text-align:center">
+            <i class="bi bi-envelope-check" style="font-size:1.5rem;color:#4f46e5"></i>
+            <div style="font-weight:700;margin:.5rem 0 .25rem;color:#1e293b">Check Your Email</div>
+            <div style="font-size:.8rem;color:#64748b;margin-bottom:1rem" id="reg-otp-msg">A 6-digit verification code
+              has been sent.</div>
+            <div style="display:flex;justify-content:center;gap:.5rem;margin-bottom:.75rem">
+              <input id="reg-otp-input" type="text" class="field" maxlength="6" placeholder="000000"
+                style="width:160px;text-align:center;font-size:1.3rem;font-weight:700;letter-spacing:.3rem;font-family:monospace"
+                autocomplete="one-time-code">
+            </div>
+            <button id="reg-otp-btn" class="btn-primary" onclick="verifyRegOtp()"
+              style="width:auto;padding:.6rem 1.5rem"><i class="bi bi-check-circle"></i> Verify & Create
+              Account</button>
+            <div style="margin-top:.5rem;font-size:.75rem;color:#94a3b8">Didn't receive it? <a href="#"
+                onclick="resendRegOtp();return false" style="color:#4f46e5;font-weight:600">Resend code</a></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Forgot Password form -->
+      <div id="forgot-pw-form" style="display:none">
+        <div style="text-align:center;margin-bottom:1.25rem">
+          <i class="bi bi-key" style="font-size:2rem;color:#6366f1"></i>
+          <div style="font-weight:700;font-size:1rem;color:#1e293b;margin-top:.5rem">Reset Your Password</div>
+          <div style="font-size:.8rem;color:#64748b;margin-top:.25rem">Enter your email to receive a verification code.
+          </div>
+        </div>
+        <!-- Step 1: email -->
+        <div id="fpw-step-email">
+          <div style="margin-bottom:1rem">
+            <label style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">Email
+              Address</label>
+            <div style="position:relative">
+              <i class="bi bi-envelope"
+                style="position:absolute;left:.85rem;top:50%;transform:translateY(-50%);color:#94a3b8;font-size:.95rem"></i>
+              <input id="fpw-email" type="email" class="field" placeholder="Your registered email"
+                style="padding-left:2.5rem">
+            </div>
+          </div>
+          <button id="fpw-send-btn" class="btn-primary" onclick="forgotPwRequest()">
+            <i class="bi bi-send"></i> Send Verification Code
+          </button>
+        </div>
+        <!-- Step 2: OTP + new password -->
+        <div id="fpw-step-reset" style="display:none">
+          <div
+            style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:.625rem;padding:1rem;text-align:center;margin-bottom:1rem">
+            <i class="bi bi-envelope-check" style="font-size:1.3rem;color:#4f46e5"></i>
+            <div style="font-weight:700;margin:.4rem 0 .15rem;color:#1e293b;font-size:.9rem">Check Your Email</div>
+            <div style="font-size:.78rem;color:#64748b" id="fpw-otp-msg">A 6-digit code has been sent.</div>
+          </div>
+          <div style="margin-bottom:.75rem">
+            <label
+              style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">Verification
+              Code</label>
+            <input id="fpw-otp" type="text" class="field" maxlength="6" placeholder="000000"
+              style="text-align:center;font-size:1.3rem;font-weight:700;letter-spacing:.3rem;font-family:monospace"
+              autocomplete="one-time-code">
+          </div>
+          <div style="margin-bottom:.75rem">
+            <label style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">New
+              Password</label>
+            <div style="position:relative">
+              <input id="fpw-new-pass" type="password" class="field" placeholder="At least 8 characters"
+                autocomplete="new-password" style="padding-right:2.5rem">
+              <button type="button" onclick="togglePw('fpw-new-pass',this)" tabindex="-1"
+                style="position:absolute;right:.65rem;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#94a3b8;padding:0;line-height:1"><i
+                  class="bi bi-eye"></i></button>
+            </div>
+          </div>
+          <div style="margin-bottom:1rem">
+            <label style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">Confirm New
+              Password</label>
+            <div style="position:relative">
+              <input id="fpw-confirm-pass" type="password" class="field" placeholder="Repeat new password"
+                autocomplete="new-password" style="padding-right:2.5rem">
+              <button type="button" onclick="togglePw('fpw-confirm-pass',this)" tabindex="-1"
+                style="position:absolute;right:.65rem;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#94a3b8;padding:0;line-height:1"><i
+                  class="bi bi-eye"></i></button>
+            </div>
+          </div>
+          <button id="fpw-reset-btn" class="btn-primary" onclick="forgotPwReset()">
+            <i class="bi bi-check-circle"></i> Reset Password
+          </button>
+        </div>
+        <div id="fpw-error" style="margin-top:.75rem;text-align:center;font-size:.78rem;color:#dc2626;display:none">
+        </div>
+        <div id="fpw-success" style="display:none;margin-top:1rem;text-align:center">
+          <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:.625rem;padding:1.25rem">
+            <i class="bi bi-check-circle-fill" style="font-size:1.5rem;color:#16a34a"></i>
+            <div style="font-weight:700;color:#166534;margin:.5rem 0 .25rem">Password Reset!</div>
+            <div style="font-size:.8rem;color:#64748b">You can now sign in with your new password.</div>
+          </div>
+        </div>
+        <div style="margin-top:1rem;text-align:center"><a href="#" onclick="backToLogin();return false"
+            style="color:#94a3b8;font-size:.78rem;text-decoration:none">← Back to Sign In</a></div>
+      </div>
+
+      <!-- Forgot Username form -->
+      <div id="forgot-un-form" style="display:none">
+        <div style="text-align:center;margin-bottom:1.25rem">
+          <i class="bi bi-person-badge" style="font-size:2rem;color:#6366f1"></i>
+          <div style="font-weight:700;font-size:1rem;color:#1e293b;margin-top:.5rem">Recover Your Username</div>
+          <div style="font-size:.8rem;color:#64748b;margin-top:.25rem">Verify your property details and we'll email your
+            username.</div>
+        </div>
+        <div id="fun-step-form">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin-bottom:.75rem">
+            <div>
+              <label style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">Block
+                #</label>
+              <input id="fun-block" type="number" class="field" placeholder="e.g. 4" min="1">
+            </div>
+            <div>
+              <label style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">Lot
+                #</label>
+              <input id="fun-lot" type="number" class="field" placeholder="e.g. 12" min="1">
+            </div>
+          </div>
+          <div style="margin-bottom:1rem">
+            <label style="display:block;font-size:.75rem;font-weight:700;color:#374151;margin-bottom:.35rem">Owner Last
+              Name</label>
+            <input id="fun-lastname" type="text" class="field" placeholder="Must match HOA records">
+          </div>
+          <button id="fun-send-btn" class="btn-primary" onclick="forgotUsernameRequest()">
+            <i class="bi bi-send"></i> Send My Username
+          </button>
+        </div>
+        <div id="fun-error" style="margin-top:.75rem;text-align:center;font-size:.78rem;color:#dc2626;display:none">
+        </div>
+        <div id="fun-success" style="display:none;margin-top:1rem;text-align:center">
+          <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:.625rem;padding:1.25rem">
+            <i class="bi bi-envelope-check" style="font-size:1.5rem;color:#4f46e5"></i>
+            <div style="font-weight:700;color:#312e81;margin:.5rem 0 .25rem">Check Your Email</div>
+            <div style="font-size:.8rem;color:#64748b">If a matching account exists, your username has been sent to the
+              registered email address.</div>
+          </div>
+        </div>
+        <div style="margin-top:1rem;text-align:center"><a href="#" onclick="backToLogin();return false"
+            style="color:#94a3b8;font-size:.78rem;text-decoration:none">← Back to Sign In</a></div>
+      </div>
+
+      <div class="auth-footer">
+        <p>One account per property · Data secured by your HOA</p>
+        <div class="sec-badges">
+          <span class="sec-badge"><i class="bi bi-shield-check"></i> Secured</span>
+          <span class="sec-badge"><i class="bi bi-lock-fill"></i> Encrypted</span>
+          <span class="sec-badge"><i class="bi bi-clipboard-check"></i> Audit Logged</span>
+        </div>
+        <div style="margin-top:.75rem"><a href="./help.html"
+            style="color:var(--p-accent);font-size:.75rem;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;gap:.3rem"><i
+              class="bi bi-question-circle"></i> Need help? View our Portal Guide</a></div>
+        <div style="display:flex;justify-content:center;gap:1.25rem;margin-top:.5rem;flex-wrap:wrap">
+          <a href="./privacy.html"
+            style="color:#94a3b8;font-size:.68rem;text-decoration:none;display:inline-flex;align-items:center;gap:.25rem"><i
+              class="bi bi-shield-lock"></i> Privacy Policy</a>
+          <a href="./terms.html"
+            style="color:#94a3b8;font-size:.68rem;text-decoration:none;display:inline-flex;align-items:center;gap:.25rem"><i
+              class="bi bi-file-earmark-text"></i> Terms &amp; Conditions</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── App shell ─────────────────────────────────────────────────────────── -->
+  <div id="app-shell" style="display:none">
+    <div id="overlay" onclick="closeSidebar()"></div>
+
+    <!-- Sidebar -->
+    <nav id="sidebar">
+      <div style="padding:1rem 1rem .5rem;border-bottom:1px solid var(--p-border-light);flex-shrink:0">
+        <div style="display:flex;align-items:center;gap:.5rem">
+          <div id="sb-avatar-wrap" class="avatar-gradient"
+            style="width:32px;height:32px;border-radius:.5rem;display:flex;align-items:center;justify-content:center;flex-shrink:0;overflow:hidden">
+            <i class="bi bi-house-fill" style="color:#fff;font-size:.85rem"></i>
+          </div>
+          <div>
+            <div style="font-size:.72rem;font-weight:800;color:var(--p-text);line-height:1.2" id="sb-hoa-name">HOA
+              Portal</div>
+            <div style="font-size:.6rem;color:var(--p-text-light)" id="sb-block-lot">Loading...</div>
+          </div>
+        </div>
+      </div>
+
+      <div style="flex:1;overflow-y:auto;padding:.5rem 0">
+        <div
+          style="padding:.35rem 1rem .2rem;font-size:.6rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--p-text-light)">
+          Main</div>
+        <div class="nav-item active" data-page="dashboard" onclick="navigate('dashboard')"><i
+            class="bi bi-house-door-fill icon"></i> Home</div>
+        <div class="nav-item" data-page="soa" onclick="navigate('soa')"><i
+            class="bi bi-file-earmark-text-fill icon"></i> Account &amp; SOA</div>
+        <div class="nav-item" data-page="payment_proofs" data-module="payment_proofs"
+          onclick="navigate('payment_proofs')"><i class="bi bi-camera-fill icon"></i> Pay / Proofs</div>
+        <div class="nav-item" data-page="announcements" data-module="announcements" onclick="navigate('announcements')">
+          <i class="bi bi-megaphone-fill icon"></i> Announcements
+        </div>
+        <div class="nav-item" data-page="visitors" onclick="navigate('visitors')"><i
+            class="bi bi-person-video3 icon"></i> Visitor Pass</div>
+        <div class="nav-item" data-page="messages" onclick="navigate('messages')">
+          <i class="bi bi-chat-dots-fill icon"></i> Messages
+          <span class="nav-badge" id="msg-badge">0</span>
+        </div>
+
+        <div class="nav-group-hd collapsed" onclick="toggleNavGroup(this)"><span class="ng-label">More</span><i
+            class="bi bi-chevron-down ng-chevron"></i></div>
+        <div class="nav-group-bd" style="max-height:0;overflow:hidden">
+          <div class="nav-item" data-page="invoices" data-module="invoices" onclick="navigate('invoices')"><i
+              class="bi bi-receipt-cutoff icon"></i> Invoices</div>
+          <div class="nav-item" data-page="calculator" onclick="navigate('calculator')"><i
+              class="bi bi-calculator-fill icon"></i> Dues Calculator</div>
+          <div class="nav-item" data-page="violations" data-module="violations" onclick="navigate('violations')"><i
+              class="bi bi-exclamation-triangle-fill icon"></i> Violations</div>
+          <div class="nav-item" data-page="stickers" data-module="stickers" onclick="navigate('stickers')"><i
+              class="bi bi-car-front-fill icon"></i> Car Stickers</div>
+          <div class="nav-item" data-page="concerns" data-module="concerns" onclick="navigate('concerns')"><i
+              class="bi bi-chat-left-text-fill icon"></i> Concerns</div>
+          <div class="nav-item" data-page="construction_permits" data-module="construction_permits"
+            onclick="navigate('construction_permits')"><i class="bi bi-hammer icon"></i> Construction Permits</div>
+          <div class="nav-item" data-page="renters" id="nav-renters" onclick="navigate('renters')"><i
+              class="bi bi-person-plus-fill icon"></i> Renters</div>
+          <div class="nav-item" data-page="events" data-module="events" onclick="navigate('events')"><i
+              class="bi bi-calendar-event-fill icon"></i> Events</div>
+          <div class="nav-item" data-page="map" onclick="navigate('map')"><i class="bi bi-map-fill icon"></i>
+            Neighborhood Map</div>
+          <div class="nav-item" data-page="community" onclick="navigate('community')"><i
+              class="bi bi-bar-chart-fill icon"></i> Community Stats</div>
+          <div class="nav-item" data-page="bookings" data-module="bookings" onclick="navigate('bookings')"><i
+              class="bi bi-building-fill icon"></i> Facility Booking</div>
+          <div class="nav-item" data-page="documents" onclick="navigate('documents')"><i
+              class="bi bi-folder2-open icon"></i> Documents</div>
+        </div>
+
+        <div
+          style="padding:.6rem 1rem .2rem;font-size:.6rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--p-text-light)">
+          Account</div>
+        <div class="nav-item" data-page="settings" onclick="navigate('settings')"><i class="bi bi-gear-fill icon"></i>
+          Settings</div>
+        <div class="nav-item" data-page="help" onclick="window.open('./help.html','_blank')"><i
+            class="bi bi-question-circle-fill icon"></i> Help Center</div>
+        <div class="nav-item" data-page="about" onclick="navigate('about')"><i class="bi bi-info-circle-fill icon"></i>
+          About</div>
+      </div>
+
+      <div style="padding:.75rem 1rem;border-top:1px solid var(--p-border-light);flex-shrink:0">
+        <div style="display:flex;align-items:center;gap:.5rem">
+          <div class="user-circle">
+            <i class="bi bi-person-fill"></i>
+          </div>
+          <div style="flex:1;min-width:0">
+            <div id="sb-username"
+              style="font-size:.75rem;font-weight:700;color:var(--p-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+            </div>
+            <div id="sb-owner-name"
+              style="font-size:.65rem;color:var(--p-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+            </div>
+          </div>
+          <button class="btn-sm btn-danger" onclick="doLogout()" title="Sign out"
+            style="padding:.3rem .5rem;border-radius:.5rem"><i class="bi bi-box-arrow-right"></i></button>
+        </div>
+      </div>
+    </nav>
+
+    <!-- ── Bottom navigation bar (mobile only) ── -->
+    <nav id="bottom-nav" aria-label="Mobile navigation">
+      <button class="bnav-item active" onclick="navigate('dashboard')" id="bnav-dashboard">
+        <i class="bi bi-house-door-fill"></i>Home
+      </button>
+      <button class="bnav-item" onclick="navigate('soa')" id="bnav-soa">
+        <i class="bi bi-file-earmark-text-fill"></i>Account
+      </button>
+      <button class="bnav-item" onclick="navigate('payment_proofs')" id="bnav-pay">
+        <i class="bi bi-camera-fill"></i>Pay
+      </button>
+      <button class="bnav-item" onclick="navigate('visitors')" id="bnav-visitors">
+        <i class="bi bi-person-video3"></i>Visitors
+      </button>
+      <button class="bnav-item" onclick="toggleSidebar()" id="bnav-more">
+        <i class="bi bi-list"></i>More
+      </button>
+    </nav>
+
+    <!-- Main area -->
+    <div id="main-area">
+      <header id="topbar">
+        <div style="display:flex;align-items:center;gap:.75rem">
+          <button id="hamburger" onclick="toggleSidebar()"><i class="bi bi-list"></i></button>
+          <span id="page-title" style="font-size:.95rem;font-weight:700;color:var(--p-text)">Home</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:.5rem">
+          <span id="topbar-datetime"
+            style="font-size:.7rem;color:var(--p-text-muted);font-weight:600;white-space:nowrap"></span>
+          <button class="btn-sm" onclick="openCmdK()" title="Quick navigation (Ctrl+K)" id="cmdk-btn"
+            style="font-size:.9rem;padding:.35rem .5rem;line-height:1">
+            <i class="bi bi-search"></i>
+          </button>
+          <button class="btn-sm" onclick="toggleDarkMode()" title="Toggle dark/light mode" id="dm-btn"
+            style="font-size:1rem;padding:.35rem .5rem;line-height:1">
+            <span id="dm-icon">🌙</span>
+          </button>
+          <button class="btn-sm" onclick="navigate('messages')" title="Messages" style="position:relative">
+            <i class="bi bi-chat-dots"></i>
+            <span id="topbar-badge"
+              style="position:absolute;top:-4px;right:-4px;width:16px;height:16px;background:#ef4444;border-radius:50%;font-size:.55rem;color:#fff;font-weight:700;display:none;align-items:center;justify-content:center"></span>
+          </button>
+        </div>
+      </header>
+
+      <main id="content">
+        <div style="display:flex;align-items:center;justify-content:center;height:60vh">
+          <div style="text-align:center">
+            <i class="bi bi-arrow-repeat spin" style="font-size:2rem;color:var(--p-accent)"></i>
+            <div style="margin-top:.75rem;color:var(--p-text-muted);font-size:.875rem">Loading...</div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Toast container -->
+  <div id="toast-container" role="region" aria-label="Notifications">
+    <div id="toast-live" aria-live="polite" aria-atomic="false" class="sr-only"></div>
+    <div id="toast-live-assertive" aria-live="assertive" aria-atomic="false" class="sr-only"></div>
+  </div>
+
+  <!-- Session-expiry warning (UX-11) — mirrors the admin idle warning -->
+  <div id="portal-idle-warning" class="d-none" role="alert"
+       style="position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);z-index:10000;background:#fff3cd;color:#664d03;padding:.6rem 1rem;border-radius:.5rem;box-shadow:0 2px 12px rgba(0,0,0,.15);font-size:.85rem">
+    <i class="bi bi-clock-history me-2"></i>Session expiring in <strong id="portal-idle-countdown">120</strong>s
+    <button type="button" onclick="stayActive()" style="margin-left:.5rem;background:#664d03;color:#fff;border:0;border-radius:.4rem;padding:.3rem .7rem;font-weight:600;cursor:pointer">Stay signed in</button>
+  </div>
+
+  <!-- Command palette (UX-06) — Ctrl+K quick navigation -->
+  <div id="cmdk-overlay" class="d-none" role="dialog" aria-modal="true" aria-label="Quick navigation"
+       style="position:fixed;inset:0;z-index:10001;background:rgba(0,0,0,.4);display:flex;align-items:flex-start;justify-content:center;padding-top:12vh" onclick="if(event.target===this)closeCmdK()">
+    <div style="width:min(520px,92vw);background:var(--p-card,#fff);border-radius:.75rem;box-shadow:0 20px 60px rgba(0,0,0,.3);overflow:hidden">
+      <input id="cmdk-input" type="text" placeholder="Jump to…" autocomplete="off" aria-label="Search pages"
+             oninput="renderCmdkResults(this.value)"
+             style="width:100%;border:0;outline:0;padding:.9rem 1rem;font-size:.95rem;background:transparent;color:var(--p-text,#111);border-bottom:1px solid var(--p-border,#e5e7eb)">
+      <div id="cmdk-results" role="listbox" style="max-height:50vh;overflow-y:auto"></div>
+    </div>
+  </div>
+
+  <script src="./js/portal-app.js?v=1.0"></script>
+</body>
+
+</html>

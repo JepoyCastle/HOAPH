@@ -102,6 +102,7 @@ require_once __DIR__ . '/modules/calculations.php';
 require_once __DIR__ . '/modules/pdf_generators.php';
 require_once __DIR__ . '/modules/soa_templates.php';
 require_once __DIR__ . '/modules/email.php';
+require_once __DIR__ . '/modules/portal_notifier.php';
 // H3: audit hash chain helper (provides audit_chain_insert).
 require_once __DIR__ . '/audit_chain.php';
 
@@ -216,7 +217,7 @@ function require_auth(PDO $pdo): array {
             'get_bookings', 'get_facilities',
             'get_violations', 'get_fines',
             'get_gate_passes', 'get_gate_pass_detail',
-            'get_construction_permits', 'get_permit_detail',
+            'get_construction_permits', 'get_permit_detail', 'get_permit_form_options',
             'get_directory', 'get_property_summary',
             'get_notifications', 'mark_notifications_seen', // toggling badge counters is harmless
         ];
@@ -245,6 +246,15 @@ function renter_module_for_action(string $action): ?string {
         'submit_payment_proof'   => 'payment_proofs',
         'get_my_payment_proofs'  => 'payment_proofs',
         'delete_payment_proof'   => 'payment_proofs',
+        'get_construction_permits'   => 'construction_permits',
+        'get_permit_detail'          => 'construction_permits',
+        'get_permit_form_options'    => 'construction_permits',
+        'submit_permit_application'  => 'construction_permits',
+        'upload_permit_document'     => 'construction_permits',
+        'delete_permit_document'     => 'construction_permits',
+        'add_permit_comment_portal'  => 'construction_permits',
+        'cancel_permit'              => 'construction_permits',
+        'resubmit_permit'            => 'construction_permits',
     ];
     return $map[$action] ?? null;
 }
@@ -280,6 +290,16 @@ function portal_action_module_map(): array {
         'get_concern_detail'  => 'module_concerns_enabled',
         'submit_concern'      => 'module_concerns_enabled',
         'add_concern_comment' => 'module_concerns_enabled',
+        // Construction permits
+        'get_construction_permits'  => 'module_construction_permits_enabled',
+        'get_permit_detail'         => 'module_construction_permits_enabled',
+        'get_permit_form_options'   => 'module_construction_permits_enabled',
+        'submit_permit_application' => 'module_construction_permits_enabled',
+        'upload_permit_document'    => 'module_construction_permits_enabled',
+        'delete_permit_document'    => 'module_construction_permits_enabled',
+        'add_permit_comment_portal' => 'module_construction_permits_enabled',
+        'cancel_permit'             => 'module_construction_permits_enabled',
+        'resubmit_permit'           => 'module_construction_permits_enabled',
     ];
     return $map;
 }
@@ -322,6 +342,13 @@ function build_account_payload(array $account, ?array $prop = null): array {
         'notify_events'       => (int)($account['notify_events'] ?? 1),
         'notify_payments'     => (int)($account['notify_payments'] ?? 1),
         'notify_bookings'     => (int)($account['notify_bookings'] ?? 1),
+        'notify_stickers'           => (int)($account['notify_stickers'] ?? 1),
+        'notify_concerns'           => (int)($account['notify_concerns'] ?? 1),
+        'notify_invoices'           => (int)($account['notify_invoices'] ?? 1),
+        'notify_construction'       => (int)($account['notify_construction'] ?? 1),
+        'notify_bond_refunds'       => (int)($account['notify_bond_refunds'] ?? 1),
+        'notify_discounts'          => (int)($account['notify_discounts'] ?? 1),
+        'notify_property_transfer'  => (int)($account['notify_property_transfer'] ?? 1),
         // G4: Surface impersonation flags so the SPA can render a banner
         // and hide write controls. Always present; false when not shadowed.
         'impersonated'           => !empty($account['__impersonated']),
@@ -930,13 +957,18 @@ case 'get_portal_settings':
              'portal_enabled', 'portal_feature_cards',
              'module_violations_enabled', 'module_stickers_enabled', 'module_events_enabled',
              'module_bookings_enabled', 'module_communications_enabled', 'module_announcements_enabled',
-             'module_payment_proofs_enabled', 'module_concerns_enabled', 'module_invoices_enabled'];
+             'module_payment_proofs_enabled', 'module_concerns_enabled', 'module_invoices_enabled',
+             'module_construction_permits_enabled', 'company_name', 'hoa_name'];
     $placeholders = implode(',', array_fill(0, count($keys), '?'));
     $s = $pdo->prepare("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ($placeholders)");
     $s->execute($keys);
     $rows = $s->fetchAll();
     $out = [];
     foreach ($rows as $r) $out[$r['setting_key']] = $r['setting_value'];
+    // Canonical display name for SPAs (prefer hoa_name, fall back to company_name)
+    if (empty($out['hoa_name']) && !empty($out['company_name'])) {
+        $out['hoa_name'] = $out['company_name'];
+    }
     resp(['status' => 'success', 'data' => $out]);
 
 // ── Forgot Password — Step 1: send OTP ─────────────────────────────────────
@@ -1728,7 +1760,11 @@ default:
 
     // ── Update notification preferences ────────────────────────────────────
     case 'update_notifications':
-        $allowed = ['notify_login','notify_announcements','notify_events','notify_payments','notify_bookings'];
+        $allowed = [
+            'notify_login', 'notify_announcements', 'notify_events', 'notify_payments', 'notify_bookings',
+            'notify_stickers', 'notify_concerns', 'notify_invoices', 'notify_construction',
+            'notify_bond_refunds', 'notify_discounts', 'notify_property_transfer',
+        ];
         $sets = [];
         $vals = [];
         foreach ($allowed as $col) {
@@ -2309,6 +2345,342 @@ default:
             'occupied' => $occupiedCount,
             'vacant' => $vacantCount,
         ], 'events' => $upcoming_events]);
+
+    // ── Construction Permits (homeowner self-service) ──────────────────────
+    // Schema aligned with app/php/modules/construction_permits.php
+    case 'get_permit_form_options':
+        $bondRows = $pdo->query(
+            "SELECT REPLACE(code, 'BOND_', '') AS code, name, unit_amount AS total_amount
+             FROM products_services
+             WHERE code LIKE 'BOND_%' AND status = 'active'
+             ORDER BY name"
+        )->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($bondRows as &$br) {
+            $br['code'] = strtolower((string)$br['code']);
+        }
+        unset($br);
+        resp([
+            'status' => 'success',
+            'data' => [
+                'bond_types' => $bondRows,
+                'permit_types' => [
+                    ['code' => 'minor_renovation', 'label' => 'Minor Renovation'],
+                    ['code' => 'major_renovation', 'label' => 'Major Renovation'],
+                    ['code' => 'new_construction', 'label' => 'New Construction'],
+                ],
+                'statuses' => [
+                    'draft', 'pre_clearance', 'awaiting_docs', 'technical_review',
+                    'revision_requested', 'awaiting_payment', 'final_approval',
+                    'active', 'completed', 'bond_released', 'rejected', 'cancelled',
+                ],
+            ],
+        ]);
+
+    case 'get_construction_permits':
+        $stmt = $pdo->prepare(
+            "SELECT cp.id, cp.permit_number, cp.bond_type_code, cp.project_description,
+                    cp.permit_type, cp.status, cp.bond_amount, cp.estimated_start_date,
+                    cp.estimated_end_date, cp.created_at, cp.updated_at, cp.submitted_via,
+                    ps.name AS bond_type_name
+             FROM construction_permits cp
+             LEFT JOIN products_services ps ON ps.code = CONCAT('BOND_', UPPER(cp.bond_type_code))
+             WHERE cp.property_id = ?
+             ORDER BY cp.created_at DESC
+             LIMIT 50"
+        );
+        $stmt->execute([$propertyId]);
+        resp(['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)]);
+
+    case 'get_permit_detail':
+        $pid = (int)($input['id'] ?? 0);
+        if (!$pid) resp(['status' => 'error', 'message' => 'Permit ID is required.'], 400);
+        $stmt = $pdo->prepare(
+            "SELECT cp.*, ps.name AS bond_type_name, ps.unit_amount AS bond_type_amount,
+                    CONCAT('Blk ', p.block, ' Lot ', p.lot) AS property_label
+             FROM construction_permits cp
+             LEFT JOIN products_services ps ON ps.code = CONCAT('BOND_', UPPER(cp.bond_type_code))
+             LEFT JOIN properties p ON p.id = cp.property_id
+             WHERE cp.id = ? AND cp.property_id = ?"
+        );
+        $stmt->execute([$pid, $propertyId]);
+        $permit = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$permit) resp(['status' => 'error', 'message' => 'Permit not found.'], 404);
+
+        $docs = $pdo->prepare(
+            "SELECT id, document_type, label, file_path, original_filename, file_size, mime_type,
+                    uploaded_by_type, uploaded_by_id, created_at
+             FROM construction_documents WHERE permit_id = ? ORDER BY created_at DESC"
+        );
+        $docs->execute([$pid]);
+        $permit['documents'] = $docs->fetchAll(PDO::FETCH_ASSOC);
+
+        $cmts = $pdo->prepare(
+            "SELECT id, author_type, author_name, comment, is_system, created_at
+             FROM construction_comments WHERE permit_id = ? ORDER BY created_at ASC"
+        );
+        $cmts->execute([$pid]);
+        $permit['comments'] = $cmts->fetchAll(PDO::FETCH_ASSOC);
+
+        $wkrs = $pdo->prepare(
+            "SELECT * FROM construction_workers WHERE permit_id = ? ORDER BY id"
+        );
+        $wkrs->execute([$pid]);
+        $permit['workers'] = $wkrs->fetchAll(PDO::FETCH_ASSOC);
+
+        resp(['status' => 'success', 'data' => $permit]);
+
+    case 'submit_permit_application':
+        $bond_type_code = strtolower(trim((string)($input['bond_type_code'] ?? '')));
+        $project_desc   = trim((string)($input['project_description'] ?? ''));
+        $contractor     = trim((string)($input['contractor_name'] ?? ''));
+        $contact        = trim((string)($input['contractor_contact'] ?? ''));
+        $est_start      = trim((string)($input['estimated_start_date'] ?? '')) ?: null;
+        $est_end        = trim((string)($input['estimated_end_date'] ?? '')) ?: null;
+        $permit_type    = trim((string)($input['permit_type'] ?? 'minor_renovation'));
+
+        $valid_types = ['minor_renovation', 'major_renovation', 'new_construction'];
+        if (!in_array($permit_type, $valid_types, true)) {
+            resp(['status' => 'error', 'message' => 'Invalid permit type.'], 400);
+        }
+        if ($bond_type_code === '') resp(['status' => 'error', 'message' => 'Bond type is required.'], 400);
+        if ($project_desc === '') resp(['status' => 'error', 'message' => 'Project description is required.'], 400);
+        if (strlen($project_desc) > 2000) resp(['status' => 'error', 'message' => 'Description is too long.'], 400);
+
+        $bt = $pdo->prepare(
+            "SELECT code, unit_amount AS total_amount FROM products_services
+             WHERE code = ? AND status = 'active' LIMIT 1"
+        );
+        $bt->execute(['BOND_' . strtoupper($bond_type_code)]);
+        $bondType = $bt->fetch(PDO::FETCH_ASSOC);
+        if (!$bondType) resp(['status' => 'error', 'message' => 'Invalid bond type.'], 400);
+
+        $activeChk = $pdo->prepare(
+            "SELECT id, permit_number, status FROM construction_permits
+             WHERE property_id = ? AND status NOT IN ('cancelled','rejected','completed','bond_released')
+             LIMIT 1"
+        );
+        $activeChk->execute([$propertyId]);
+        $existing = $activeChk->fetch(PDO::FETCH_ASSOC);
+        if ($existing) {
+            resp([
+                'status' => 'error',
+                'message' => "You already have an active permit ({$existing['permit_number']} — {$existing['status']}).",
+            ], 409);
+        }
+
+        $year = date('Y');
+        $lastStmt = $pdo->prepare(
+            "SELECT permit_number FROM construction_permits
+             WHERE permit_number LIKE ? ORDER BY id DESC LIMIT 1"
+        );
+        $lastStmt->execute(["CP-{$year}-%"]);
+        $last = $lastStmt->fetchColumn();
+        $next = 1;
+        if ($last && preg_match('/CP-\d{4}-(\d+)$/', (string)$last, $m)) {
+            $next = (int)$m[1] + 1;
+        }
+        $permit_number = sprintf('CP-%s-%04d', $year, $next);
+
+        $displayName = trim((string)($account['display_name'] ?? $account['username'] ?? 'Homeowner'));
+
+        try {
+            $pdo->beginTransaction();
+            $ins = $pdo->prepare(
+                "INSERT INTO construction_permits
+                 (permit_number, property_id, bond_type_code, project_description,
+                  contractor_name, contractor_contact, estimated_start_date, estimated_end_date,
+                  bond_amount, permit_type, status, created_by, submitted_via)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pre_clearance', NULL, 'portal')"
+            );
+            $ins->execute([
+                $permit_number, $propertyId, $bond_type_code, $project_desc,
+                $contractor ?: null, $contact ?: null, $est_start, $est_end,
+                $bondType['total_amount'], $permit_type,
+            ]);
+            $newId = (int)$pdo->lastInsertId();
+
+            $pdo->prepare(
+                "INSERT INTO construction_comments
+                 (permit_id, author_type, author_id, author_name, comment, is_system)
+                 VALUES (?, 'homeowner', ?, ?, ?, 1)"
+            )->execute([
+                $newId,
+                $accountId,
+                $displayName,
+                "Application submitted via Homeowner Portal by {$displayName}.",
+            ]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('portal submit_permit_application: ' . $e->getMessage());
+            resp(['status' => 'error', 'message' => 'Unable to submit application right now.'], 500);
+        }
+
+        resp([
+            'status' => 'success',
+            'message' => 'Application submitted successfully.',
+            'id' => $newId,
+            'permit_number' => $permit_number,
+        ]);
+
+    case 'resubmit_permit':
+        $pid = (int)($input['id'] ?? 0);
+        $note = trim((string)($input['note'] ?? ''));
+        if (!$pid) resp(['status' => 'error', 'message' => 'Permit ID is required.'], 400);
+        $chk = $pdo->prepare("SELECT id, status FROM construction_permits WHERE id = ? AND property_id = ?");
+        $chk->execute([$pid, $propertyId]);
+        $pmt = $chk->fetch(PDO::FETCH_ASSOC);
+        if (!$pmt) resp(['status' => 'error', 'message' => 'Permit not found.'], 404);
+        if ($pmt['status'] !== 'revision_requested') {
+            resp(['status' => 'error', 'message' => 'Only permits with revision requested can be resubmitted.'], 400);
+        }
+        $displayName = trim((string)($account['display_name'] ?? $account['username'] ?? 'Homeowner'));
+        $pdo->prepare("UPDATE construction_permits SET status = 'awaiting_docs', updated_at = NOW() WHERE id = ?")
+            ->execute([$pid]);
+        $pdo->prepare(
+            "INSERT INTO construction_comments
+             (permit_id, author_type, author_id, author_name, comment, is_system)
+             VALUES (?, 'system', 0, 'System', ?, 1)"
+        )->execute([$pid, "Resubmitted by homeowner {$displayName}." . ($note !== '' ? " Note: {$note}" : '')]);
+        if ($note !== '') {
+            $pdo->prepare(
+                "INSERT INTO construction_comments
+                 (permit_id, author_type, author_id, author_name, comment, is_system)
+                 VALUES (?, 'homeowner', ?, ?, ?, 0)"
+            )->execute([$pid, $accountId, $displayName, $note]);
+        }
+        resp(['status' => 'success', 'message' => 'Application resubmitted for review.']);
+
+    case 'upload_permit_document':
+        $pid = (int)($input['permit_id'] ?? $_POST['permit_id'] ?? 0);
+        if (!$pid) resp(['status' => 'error', 'message' => 'Permit ID is required.'], 400);
+        $chk = $pdo->prepare("SELECT id, status FROM construction_permits WHERE id = ? AND property_id = ?");
+        $chk->execute([$pid, $propertyId]);
+        $pmt = $chk->fetch(PDO::FETCH_ASSOC);
+        if (!$pmt) resp(['status' => 'error', 'message' => 'Permit not found.'], 404);
+        $blocked = ['active', 'completed', 'bond_released', 'cancelled', 'rejected'];
+        if (in_array($pmt['status'], $blocked, true)) {
+            resp(['status' => 'error', 'message' => 'Cannot upload documents for this permit status.'], 400);
+        }
+        if (empty($_FILES['file'])) resp(['status' => 'error', 'message' => 'No file uploaded.'], 400);
+        $file = $_FILES['file'];
+        if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            resp(['status' => 'error', 'message' => 'Upload error.'], 400);
+        }
+        if (($file['size'] ?? 0) > 10 * 1024 * 1024) {
+            resp(['status' => 'error', 'message' => 'File exceeds 10MB limit.'], 400);
+        }
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $mime = $finfo->file($file['tmp_name']);
+        $allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf'];
+        if (!in_array($mime, $allowed, true)) {
+            resp(['status' => 'error', 'message' => 'Invalid file type. JPG, PNG, GIF, WEBP, PDF only.'], 400);
+        }
+        $cnt = $pdo->prepare("SELECT COUNT(*) FROM construction_documents WHERE permit_id = ?");
+        $cnt->execute([$pid]);
+        if ((int)$cnt->fetchColumn() >= 20) {
+            resp(['status' => 'error', 'message' => 'Maximum 20 files per permit reached.'], 400);
+        }
+
+        $docType = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)($_POST['document_type'] ?? $input['document_type'] ?? 'additional'));
+        if ($docType === '') $docType = 'additional';
+        $label = substr(trim((string)($_POST['label'] ?? $input['label'] ?? '')), 0, 200);
+
+        $ext = strtolower(pathinfo((string)$file['name'], PATHINFO_EXTENSION));
+        $allowedExt = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf'];
+        if (!in_array($ext, $allowedExt, true)) {
+            resp(['status' => 'error', 'message' => 'Invalid file extension.'], 400);
+        }
+
+        $uploadRoot = defined('TENANT_UPLOADS_DIR')
+            ? rtrim((string)TENANT_UPLOADS_DIR, '/\\')
+            : (__DIR__ . '/../uploads');
+        $uploadDir = $uploadRoot . '/construction/' . $pid;
+        if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true) && !is_dir($uploadDir)) {
+            resp(['status' => 'error', 'message' => 'Failed to prepare upload directory.'], 500);
+        }
+        $filename = $docType . '_' . time() . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
+        $dest = $uploadDir . '/' . $filename;
+        $relative = 'uploads/construction/' . $pid . '/' . $filename;
+        if (!move_uploaded_file($file['tmp_name'], $dest)) {
+            resp(['status' => 'error', 'message' => 'Failed to save file.'], 500);
+        }
+
+        $ins = $pdo->prepare(
+            "INSERT INTO construction_documents
+             (permit_id, document_type, label, file_path, original_filename,
+              file_size, mime_type, uploaded_by_type, uploaded_by_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'homeowner', ?)"
+        );
+        $ins->execute([
+            $pid, $docType, $label !== '' ? $label : $file['name'],
+            $relative, $file['name'], (int)$file['size'], $mime, $accountId,
+        ]);
+        resp(['status' => 'success', 'message' => 'Document uploaded.', 'id' => (int)$pdo->lastInsertId()]);
+
+    case 'delete_permit_document':
+        $docId = (int)($input['id'] ?? 0);
+        if (!$docId) resp(['status' => 'error', 'message' => 'Document ID is required.'], 400);
+        $chk = $pdo->prepare(
+            "SELECT cd.*, cp.status FROM construction_documents cd
+             JOIN construction_permits cp ON cd.permit_id = cp.id
+             WHERE cd.id = ? AND cp.property_id = ?"
+        );
+        $chk->execute([$docId, $propertyId]);
+        $doc = $chk->fetch(PDO::FETCH_ASSOC);
+        if (!$doc) resp(['status' => 'error', 'message' => 'Document not found.'], 404);
+        if (in_array($doc['status'], ['active', 'completed', 'bond_released', 'cancelled', 'rejected'], true)) {
+            resp(['status' => 'error', 'message' => 'Cannot delete documents for this permit status.'], 400);
+        }
+        if (($doc['uploaded_by_type'] ?? '') !== 'homeowner') {
+            resp(['status' => 'error', 'message' => 'You can only delete documents you uploaded.'], 403);
+        }
+        $uploadRoot = defined('TENANT_UPLOADS_DIR')
+            ? rtrim((string)TENANT_UPLOADS_DIR, '/\\')
+            : (__DIR__ . '/../uploads');
+        $rel = preg_replace('#^uploads[/\\\\]#', '', (string)$doc['file_path']);
+        $abs = $uploadRoot . '/' . $rel;
+        if (is_file($abs)) @unlink($abs);
+        $pdo->prepare("DELETE FROM construction_documents WHERE id = ?")->execute([$docId]);
+        resp(['status' => 'success', 'message' => 'Document deleted.']);
+
+    case 'add_permit_comment_portal':
+        $pid  = (int)($input['permit_id'] ?? 0);
+        $cmnt = trim((string)($input['comment'] ?? ''));
+        if (!$pid) resp(['status' => 'error', 'message' => 'Permit ID is required.'], 400);
+        if ($cmnt === '') resp(['status' => 'error', 'message' => 'Comment cannot be empty.'], 400);
+        if (strlen($cmnt) > 2000) resp(['status' => 'error', 'message' => 'Comment is too long.'], 400);
+        $chk = $pdo->prepare("SELECT id FROM construction_permits WHERE id = ? AND property_id = ?");
+        $chk->execute([$pid, $propertyId]);
+        if (!$chk->fetch()) resp(['status' => 'error', 'message' => 'Permit not found.'], 404);
+        $displayName = trim((string)($account['display_name'] ?? $account['username'] ?? 'Homeowner'));
+        $pdo->prepare(
+            "INSERT INTO construction_comments
+             (permit_id, author_type, author_id, author_name, comment, is_system)
+             VALUES (?, 'homeowner', ?, ?, ?, 0)"
+        )->execute([$pid, $accountId, $displayName, $cmnt]);
+        resp(['status' => 'success', 'message' => 'Comment added.']);
+
+    case 'cancel_permit':
+        $pid = (int)($input['id'] ?? 0);
+        if (!$pid) resp(['status' => 'error', 'message' => 'Permit ID is required.'], 400);
+        $chk = $pdo->prepare("SELECT id, status FROM construction_permits WHERE id = ? AND property_id = ?");
+        $chk->execute([$pid, $propertyId]);
+        $pmt = $chk->fetch(PDO::FETCH_ASSOC);
+        if (!$pmt) resp(['status' => 'error', 'message' => 'Permit not found.'], 404);
+        $cancellable = ['draft', 'pre_clearance', 'awaiting_docs', 'revision_requested'];
+        if (!in_array($pmt['status'], $cancellable, true)) {
+            resp(['status' => 'error', 'message' => 'This permit cannot be cancelled at its current stage.'], 400);
+        }
+        $displayName = trim((string)($account['display_name'] ?? $account['username'] ?? 'Homeowner'));
+        $pdo->prepare("UPDATE construction_permits SET status = 'cancelled', updated_at = NOW() WHERE id = ?")
+            ->execute([$pid]);
+        $pdo->prepare(
+            "INSERT INTO construction_comments
+             (permit_id, author_type, author_id, author_name, comment, is_system)
+             VALUES (?, 'system', 0, 'System', ?, 1)"
+        )->execute([$pid, "Application cancelled by homeowner {$displayName}."]);
+        resp(['status' => 'success', 'message' => 'Application cancelled.']);
 
     default:
         resp(['status' => 'error', 'message' => 'Unknown action.'], 400);
