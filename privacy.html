@@ -51,13 +51,43 @@
         .toc a:hover { text-decoration: underline; }
 
         .effective-badge { display: inline-flex; align-items: center; gap: 0.5rem; background: var(--primary-light); color: var(--primary); font-size: 0.82rem; font-weight: 700; padding: 0.35rem 0.9rem; border-radius: 999px; margin-bottom: 2rem; }
+    
+        .nav-hamburger {
+            width: 40px;
+            height: 36px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid var(--border, #e2e8f0);
+            background: #fff;
+            color: var(--text, #1e293b);
+            border-radius: 8px;
+            padding: 0;
+            line-height: 1;
+        }
+        .nav-hamburger:focus { outline: 2px solid var(--primary, #065f46); outline-offset: 2px; }
+        .site-mobile-nav { padding-top: 0.5rem; }
+        .site-mobile-nav a {
+            display: block;
+            padding: 0.6rem 0.75rem;
+            color: var(--text, #1e293b);
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 0.9rem;
+            border-radius: 8px;
+        }
+        .site-mobile-nav a:hover {
+            background: var(--primary-light, #d1fae5);
+            color: var(--primary, #065f46);
+        }
     </style>
     <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
 </head>
 <body>
 
 <nav class="top-nav" aria-label="Main navigation">
-    <div class="container d-flex justify-content-between align-items-center">
+    <div class="container">
+        <div class="d-flex justify-content-between align-items-center">
         <a href="/" class="text-dark fw-bold text-decoration-none"><i class="bi bi-buildings me-1"></i> HOA PH</a>
         <div class="d-flex align-items-center gap-2">
             <div class="d-none d-md-flex gap-1 me-2">
@@ -72,6 +102,18 @@
                 <a href="/#login" class="btn btn-sm btn-outline-secondary">Log In</a>
                 <a href="/#register" class="btn btn-sm btn-primary">Get Started</a>
             </div>
+            <button class="nav-hamburger d-md-none" type="button" data-bs-toggle="collapse" data-bs-target="#site-mobile-nav" aria-controls="site-mobile-nav" aria-expanded="false" aria-label="Open menu">
+                <i class="bi bi-list fs-4"></i>
+            </button>
+        </div>
+        </div>
+        <div class="collapse d-md-none site-mobile-nav" id="site-mobile-nav">
+                    <a href="/#features">Features</a>
+                    <a href="/#automation">Automation</a>
+                    <a href="/#portals">Portals</a>
+                    <a href="/pricing.html">Pricing</a>
+                    <a href="/roadmap.html">Roadmap</a>
+                    <a href="/contact.html">Contact</a>
         </div>
     </div>
 </nav>

@@ -161,7 +161,10 @@
         .tier-name { font-size: 1.5rem; font-weight: 800; }
         .tier-desc { color: var(--text-muted); font-size: 0.9rem; }
 
-        .slider-container { margin: 2rem 0 1.5rem; }
+        .slider-container {
+            --thumb-size: 28px;
+            margin: 2rem 0 1.5rem;
+        }
         .slider-label {
             display: flex;
             justify-content: space-between;
@@ -183,8 +186,8 @@
         .prop-slider::-webkit-slider-thumb {
             -webkit-appearance: none;
             appearance: none;
-            width: 28px;
-            height: 28px;
+            width: var(--thumb-size);
+            height: var(--thumb-size);
             border-radius: 50%;
             background: var(--primary);
             cursor: pointer;
@@ -193,8 +196,8 @@
         }
         .prop-slider::-webkit-slider-thumb:hover { transform: scale(1.15); }
         .prop-slider::-moz-range-thumb {
-            width: 28px;
-            height: 28px;
+            width: var(--thumb-size);
+            height: var(--thumb-size);
             border-radius: 50%;
             background: var(--primary);
             cursor: pointer;
@@ -202,17 +205,27 @@
             box-shadow: 0 2px 8px rgba(6,95,70,0.3);
         }
 
+        /* Native range thumbs travel inset by half the thumb width.
+           Tick labels use the same inset so they sit under the thumb, not
+           equally spaced (500 is ~16% of 10–3000, not 25%). */
         .slider-ticks {
-            display: flex;
-            justify-content: space-between;
+            position: relative;
+            height: 1.15rem;
             margin-top: 0.35rem;
-            padding: 0 2px;
+            margin-left: calc(var(--thumb-size) / 2);
+            margin-right: calc(var(--thumb-size) / 2);
         }
         .slider-ticks span {
+            position: absolute;
+            top: 0;
+            transform: translateX(-50%);
             font-size: 0.7rem;
             color: var(--text-muted);
             font-weight: 600;
+            white-space: nowrap;
         }
+        .slider-ticks span:first-child { transform: translateX(0); }
+        .slider-ticks span:last-child { transform: translateX(-100%); }
 
         /* ── Price Display ─────────────────── */
         .price-display {
@@ -433,6 +446,35 @@
             .top-nav, .cta-section { display: none; }
             .calc-card { break-inside: avoid; }
         }
+    
+        .nav-hamburger {
+            width: 40px;
+            height: 36px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid var(--border, #e2e8f0);
+            background: #fff;
+            color: var(--text, #1e293b);
+            border-radius: 8px;
+            padding: 0;
+            line-height: 1;
+        }
+        .nav-hamburger:focus { outline: 2px solid var(--primary, #065f46); outline-offset: 2px; }
+        .site-mobile-nav { padding-top: 0.5rem; }
+        .site-mobile-nav a {
+            display: block;
+            padding: 0.6rem 0.75rem;
+            color: var(--text, #1e293b);
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 0.9rem;
+            border-radius: 8px;
+        }
+        .site-mobile-nav a:hover {
+            background: var(--primary-light, #d1fae5);
+            color: var(--primary, #065f46);
+        }
     </style>
     <link href="/marketing-footer.css?v=20260420a" rel="stylesheet">
 </head>
@@ -440,7 +482,8 @@
 
 <!-- ── Nav ── -->
 <nav class="top-nav" aria-label="Main navigation">
-    <div class="container d-flex justify-content-between align-items-center">
+    <div class="container">
+        <div class="d-flex justify-content-between align-items-center">
         <a href="/" class="text-dark fw-bold text-decoration-none"><i class="bi bi-buildings me-1"></i> HOA PH</a>
         <div class="d-flex align-items-center gap-2">
             <div class="d-none d-md-flex gap-1 me-2">
@@ -455,6 +498,18 @@
                 <a href="/#login" class="btn btn-sm btn-outline-secondary">Log In</a>
                 <a href="/#register" class="btn btn-sm btn-primary">Get Started</a>
             </div>
+            <button class="nav-hamburger d-md-none" type="button" data-bs-toggle="collapse" data-bs-target="#site-mobile-nav" aria-controls="site-mobile-nav" aria-expanded="false" aria-label="Open menu">
+                <i class="bi bi-list fs-4"></i>
+            </button>
+        </div>
+        </div>
+        <div class="collapse d-md-none site-mobile-nav" id="site-mobile-nav">
+                    <a href="/#features">Features</a>
+                    <a href="/#automation">Automation</a>
+                    <a href="/#portals">Portals</a>
+                    <a href="/pricing.html">Pricing</a>
+                    <a href="/roadmap.html">Roadmap</a>
+                    <a href="/contact.html">Contact</a>
         </div>
     </div>
 </nav>
@@ -501,8 +556,12 @@
                                 <strong id="comm-prop-count">500</strong>
                             </div>
                             <input type="range" class="prop-slider" id="comm-slider" min="10" max="3000" value="500" step="10" oninput="updateCommunityPrice()" aria-label="Number of properties">
-                            <div class="slider-ticks">
-                                <span>10</span><span>500</span><span>1,000</span><span>2,000</span><span>3,000</span>
+                            <div class="slider-ticks" aria-hidden="true">
+                                <span data-tick="10" style="left:0%">10</span>
+                                <span data-tick="500" style="left:16.38796%">500</span>
+                                <span data-tick="1000" style="left:33.11037%">1,000</span>
+                                <span data-tick="2000" style="left:66.55518%">2,000</span>
+                                <span data-tick="3000" style="left:100%">3,000</span>
                             </div>
                         </div>
 
@@ -831,6 +890,20 @@ function formatPeso(n) {
     return '₱' + Number(n).toLocaleString('en-PH', { minimumFractionDigits: n % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 });
 }
 
+function positionSliderTicks() {
+    const slider = document.getElementById('comm-slider');
+    const ticks = document.querySelectorAll('.slider-ticks [data-tick]');
+    if (!slider || !ticks.length) return;
+    const min = Number(slider.min);
+    const max = Number(slider.max);
+    const span = max - min;
+    if (span <= 0) return;
+    ticks.forEach((el) => {
+        const val = Number(el.dataset.tick);
+        el.style.left = ((val - min) / span * 100) + '%';
+    });
+}
+
 function updateCommunityPrice() {
     const slider = document.getElementById('comm-slider');
     if (!slider) return;
@@ -851,7 +924,8 @@ function updateCommunityPrice() {
     }
 }
 
-document.addEventListener('DOMContentLoaded', () => { updateCommunityPrice(); });
+positionSliderTicks();
+updateCommunityPrice();
 </script>
 </body>
 </html>
