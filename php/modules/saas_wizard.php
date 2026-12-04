@@ -179,13 +179,19 @@ const SAAS_WIZARD_VALIDATION = [
  */
 function get_tenant_pdo(PDO $saas_pdo, int $tenant_id): PDO
 {
-    $stmt = $saas_pdo->prepare('SELECT slug FROM saas_tenants WHERE id = ? LIMIT 1');
+    $stmt = $saas_pdo->prepare('SELECT slug, status FROM saas_tenants WHERE id = ? LIMIT 1');
     $stmt->execute([$tenant_id]);
-    $slug = $stmt->fetchColumn();
+    $tenant_row = $stmt->fetch();
 
-    if (!$slug) {
+    if (!$tenant_row || !$tenant_row['slug']) {
         throw new \RuntimeException('Tenant not found.');
     }
+    // The HOA's own database does not exist until the background worker has finished.
+    // Callers turn this message into "still being set up" instead of a generic failure.
+    if (in_array((string) $tenant_row['status'], ['pending_verification', 'pending_provisioning'], true)) {
+        throw new \RuntimeException('provisioning');
+    }
+    $slug = $tenant_row['slug'];
 
     $safe_slug = preg_replace('/[^a-z0-9_-]/', '', (string) $slug);
     $db_slug   = str_replace('-', '_', $safe_slug);
@@ -344,6 +350,14 @@ function handle_saas_get_wizard(PDO $pdo, int $tenant_id): array
     try {
         $t_pdo = get_tenant_pdo($pdo, $tenant_id);
     } catch (\Throwable $e) {
+        if ($e->getMessage() === 'provisioning') {
+            http_response_code(409);
+            return [
+                'status'  => 'error',
+                'code'    => 'provisioning',
+                'message' => 'Your HOA system is still being set up. The wizard opens as soon as it is ready.',
+            ];
+        }
         error_log("SaaS wizard: cannot connect to tenant DB for tenant {$tenant_id}: " . $e->getMessage());
         http_response_code(503);
         return ['status' => 'error', 'message' => 'Your HOA system is still being set up. Please try again in a moment.'];

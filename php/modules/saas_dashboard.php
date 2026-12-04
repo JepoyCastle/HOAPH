@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+
+require_once __DIR__ . '/saas_provision_queue.php';
 /**
  * saas_dashboard.php — Returns current user and tenant info for the SaaS dashboard.
  */
@@ -25,7 +27,10 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
                 t.instance_url,
                 t.created_at   AS tenant_created_at,
                 t.wizard_completed,
-                t.trial_ends_at
+                t.trial_ends_at,
+                t.provision_attempts,
+                t.provision_stage,
+                (COALESCE(LENGTH(t.provision_last_error), 0) > 0) AS provision_has_error
          FROM saas_users u
          JOIN saas_tenants t ON t.id = u.tenant_id
          WHERE u.id = ? AND u.tenant_id = ?
@@ -39,20 +44,8 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
         return ['status' => 'error', 'message' => 'User not found.'];
     }
 
-    // Email verification already consumed its one-time token. A failed
-    // provision stays pending until the next dashboard load finishes it.
-    if (($row['tenant_status'] ?? '') === 'pending_provisioning') {
-        try {
-            provision_tenant($pdo, (int) $row['tenant_id'], (int) $row['id']);
-            $stmt->execute([$user_id, $tenant_id]);
-            $fresh = $stmt->fetch();
-            if ($fresh) {
-                $row = $fresh;
-            }
-        } catch (\Throwable $e) {
-            error_log('SaaS provisioning retry failed for tenant ' . $tenant_id . ': ' . $e->getMessage());
-        }
-    }
+    // Provisioning of a new HOA runs in the background worker (cron_provision.php);
+    // the dashboard never provisions inline. A pending tenant just reports progress.
 
     // CSRF is refreshed at the end of this function. api.php closes the
     // session before GET handlers, so a write here would stay in memory
@@ -225,13 +218,14 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
             'wizard_completed' => $wizard_completed,
             'trial_ends_at' => $trial_ends_at,
             'trial_days_left' => $trial_days_left,
+            'provisioning' => saas_provision_status_payload($row),
             'csrf_token' => saas_dashboard_refresh_csrf_token(),
         ],
     ];
 }
 
 /**
- * Persist a new CSRF token and return it.
+ * Return the session's CSRF token, creating and persisting one only if it has none.
  *
  * GET requests close the session before the handler runs, so assigning
  * $_SESSION['csrf_token'] earlier in this function never hits disk. Reopen
@@ -243,10 +237,56 @@ function saas_dashboard_refresh_csrf_token(): string
     if (session_status() !== PHP_SESSION_ACTIVE) {
         session_start();
     }
+    // Keep the token the session already has. Minting a new one on every dashboard
+    // load made any other open tab (Log out, wizard save) fail with a 403 as soon as
+    // one tab refreshed. A token is only minted when the session has none.
+    if (!empty($_SESSION['csrf_token']) && is_string($_SESSION['csrf_token'])) {
+        $existing = $_SESSION['csrf_token'];
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+        return $existing;
+    }
     $token = bin2hex(random_bytes(32));
     $_SESSION['csrf_token'] = $token;
     if (session_status() === PHP_SESSION_ACTIVE) {
         session_write_close();
     }
     return $token;
+}
+
+/**
+ * Provisioning progress for the signed-in owner's HOA.
+ *
+ * Polled by the dashboard while a new HOA is being set up. One indexed SELECT: it
+ * opens no tenant database and does not touch the CSRF token, so polling every few
+ * seconds cannot race a logout or a wizard save in another tab.
+ *
+ * @return array{status:string,data?:array<string,mixed>,message?:string}
+ */
+function handle_saas_get_provision_status(PDO $pdo, int $user_id, int $tenant_id): array
+{
+    $stmt = $pdo->prepare(
+        'SELECT t.status AS tenant_status, t.instance_url, t.provision_attempts, t.provision_stage,
+                (COALESCE(LENGTH(t.provision_last_error), 0) > 0) AS provision_has_error
+           FROM saas_users u
+           JOIN saas_tenants t ON t.id = u.tenant_id
+          WHERE u.id = ? AND u.tenant_id = ?
+          LIMIT 1'
+    );
+    $stmt->execute([$user_id, $tenant_id]);
+    $row = $stmt->fetch();
+    if (!$row) {
+        http_response_code(404);
+        return ['status' => 'error', 'message' => 'User not found.'];
+    }
+
+    return [
+        'status' => 'success',
+        'data'   => [
+            'tenant_status' => $row['tenant_status'],
+            'instance_url'  => $row['tenant_status'] === 'active' ? $row['instance_url'] : null,
+            'provisioning'  => saas_provision_status_payload($row),
+        ],
+    ];
 }

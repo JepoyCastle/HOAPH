@@ -152,6 +152,7 @@ const SaasApp = (() => {
     }
 
     function route() {
+        stopProvisionPolling();   // a poll belongs to one dashboard render; never leave one running
         const raw   = globalThis.location.hash.replace('#', '').split('?')[0];
         const query = Object.fromEntries(new URLSearchParams(globalThis.location.hash.split('?')[1] || ''));
         const page  = raw || 'home';
@@ -845,7 +846,7 @@ const SaasApp = (() => {
             if (result?.status === 'success' && result?.code === 'active') {
                 renderAuthCard(container,
                     '<i class="bi bi-check-circle-fill text-success me-2"></i>Email Verified!',
-                    `<p class="text-muted mb-4">Your email has been verified and your HOA instance is ready. Check your email for login credentials.</p>
+                    `<p class="text-muted mb-4">Your email has been verified and your HOA instance is ready. Log in with the email address and password you registered with.</p>
                      <a href="#login" class="btn btn-primary btn-lg w-100 fw-semibold">
                          Log In Now <i class="bi bi-arrow-right ms-1"></i>
                      </a>`
@@ -853,14 +854,24 @@ const SaasApp = (() => {
             } else if (result?.code === 'provisioning') {
                 renderAuthCard(container,
                     '<i class="bi bi-gear-wide-connected text-primary me-2"></i>Setting Up Your HOA…',
-                    `<p class="text-muted mb-4">Email verified! Your HOA instance is being provisioned and will be ready shortly. You'll receive an email once it's live.</p>
-                     <a href="#login" class="btn btn-outline-primary w-100">Check Back Later</a>`
+                    `<p class="text-muted mb-4">Email verified! We're setting up your HOA system now. This usually takes a minute or two.
+                        Log in with the email address and password you registered with to follow the progress.</p>
+                     <a href="#login" class="btn btn-primary btn-lg w-100 fw-semibold">
+                         Log In <i class="bi bi-arrow-right ms-1"></i>
+                     </a>`
                 );
             } else if (result?.code === 'token_expired') {
                 renderAuthCard(container,
                     '<i class="bi bi-clock-history text-warning me-2"></i>Link Expired',
                     `<p class="text-muted mb-3">This verification link has expired.</p>
                      <a href="#resend" class="btn btn-primary btn-lg w-100">Get a New Link</a>`
+                );
+            } else if (result?.status === 'success') {
+                // Verified, but the account is not active right now (e.g. suspended).
+                renderAuthCard(container,
+                    '<i class="bi bi-check-circle-fill text-success me-2"></i>Email Verified',
+                    `<p class="text-muted mb-4">${sanitizeHTML(result.message || 'Your email has been verified.')}</p>
+                     <a href="#login" class="btn btn-primary btn-lg w-100 fw-semibold">Log In</a>`
                 );
             } else {
                 renderAuthCard(container,
@@ -927,9 +938,8 @@ const SaasApp = (() => {
         pending_provisioning: {
             icon: 'bi-gear-wide-connected', color: 'info',
             label: 'Setting Up Your HOA System…',
-            message: 'Your HOA instance is being provisioned. This usually takes less than a minute.',
-            action: `<button class="btn btn-outline-info" onclick="window.location.reload()">
-                        <i class="bi bi-arrow-clockwise me-1"></i>Refresh Status</button>`,
+            message: 'Your HOA instance is being set up. This usually takes a minute or two, and this page updates by itself.',
+            action: null,
         },
         active: {
             icon: 'bi-check-circle-fill', color: 'success',
@@ -947,6 +957,79 @@ const SaasApp = (() => {
             action: null,
         },
     };
+
+    // ─── New-HOA provisioning progress (HOAPH-23) ─────────────────────────────
+    // Setting up a new HOA runs in a background worker. The dashboard shows where it is
+    // and polls a light endpoint (get_provision_status) until the HOA is ready.
+    let provisionPollTimer = null;
+
+    const PROVISION_STAGES = {
+        queued:      { pct: 5,  text: 'Waiting for a free slot…' },
+        starting:    { pct: 10, text: 'Getting started…' },
+        database:    { pct: 25, text: 'Creating your HOA database…' },
+        schema:      { pct: 50, text: 'Loading your HOA system…' },
+        config:      { pct: 70, text: 'Connecting everything together…' },
+        certificate: { pct: 85, text: 'Securing your HOA address…' },
+        finishing:   { pct: 95, text: 'Almost done…' },
+        failed:      { pct: 50, text: 'That step took longer than expected. Trying again…' },
+    };
+
+    function provisionStatusHTML(p) {
+        const st    = p?.state || 'working';
+        const stage = PROVISION_STAGES[p?.stage] || PROVISION_STAGES.queued;
+        if (st === 'failed') {
+            return `<div class="alert alert-warning text-start mb-0">
+                This is taking longer than usual. We have been notified and are looking into it.
+                You can close this page and log in again later.
+            </div>`;
+        }
+        const text = st === 'retrying'
+            ? 'That step took longer than expected. We are trying again automatically.'
+            : stage.text;
+        return `<div class="progress mb-2" style="height:8px" aria-hidden="true">
+                    <div class="progress-bar progress-bar-striped progress-bar-animated bg-success" style="width:${stage.pct}%"></div>
+                </div>
+                <p class="small text-muted mb-0">${sanitizeHTML(text)}</p>`;
+    }
+
+    function stopProvisionPolling() {
+        if (provisionPollTimer) {
+            clearTimeout(provisionPollTimer);
+            provisionPollTimer = null;
+        }
+    }
+
+    // Exactly one loop at a time: it is stopped on every navigation (route()) and before
+    // a new one starts. Every 3 s for the first 3 minutes, then every 10 s. It pauses
+    // while the tab is hidden, ignores network errors and 5xx pages (it just tries
+    // again) and leaves only when the session is gone (401) or the HOA is ready.
+    function startProvisionPolling(container) {
+        stopProvisionPolling();
+        const startedAt = Date.now();
+        const schedule = () => {
+            provisionPollTimer = setTimeout(tick, (Date.now() - startedAt) < 180000 ? 3000 : 10000);
+        };
+        async function tick() {
+            provisionPollTimer = null;
+            if (state.page !== 'dashboard') return;
+            if (document.hidden) { schedule(); return; }
+            const res = await apiGetProvisionStatus();
+            if (state.page !== 'dashboard') return;
+            if (res?.httpStatus === 401) { navigate('login'); return; }
+            if (res?.status === 'success') {
+                const p = res.data?.provisioning || {};
+                if (p.state === 'ready') {
+                    state.dashboardData = null;       // refetch once, then draw the active dashboard
+                    renderDashboardPage(container);
+                    return;
+                }
+                const el = document.getElementById('provision-status');
+                if (el) el.innerHTML = provisionStatusHTML(p);
+            }
+            schedule();
+        }
+        schedule();
+    }
 
     async function ensureDashboardData() {
         // Always fetch fresh data from server to get accurate tenant status
@@ -977,6 +1060,13 @@ const SaasApp = (() => {
         } else {
             const ok = await ensureDashboardData();
             if (!ok) { navigate('login'); return; }
+        }
+
+        // The HOA's own database does not exist until provisioning has finished, so the
+        // wizard has nothing to talk to yet. The dashboard shows progress instead.
+        if (['pending_verification', 'pending_provisioning'].includes(state.tenant?.status)) {
+            navigate('dashboard');
+            return;
         }
 
         const safeName = sanitizeHTML(state.user?.name || '');
@@ -1046,7 +1136,13 @@ const SaasApp = (() => {
                                     </div>
                                     <h5 class="fw-bold mb-2">${sanitizeHTML(cfg.label)}</h5>
                                     <p class="text-muted mb-4">${sanitizeHTML(cfg.message)}</p>
-                                    ${cfg.action || ''}
+                                    ${status === 'pending_provisioning'
+                                        ? `<div id="provision-status" role="status" aria-live="polite">${provisionStatusHTML(dd.provisioning)}</div>
+                                           <button type="button" class="btn btn-success mt-4" disabled>
+                                               <i class="bi bi-magic me-1"></i>Start setup wizard
+                                           </button>
+                                           <div class="form-text mt-2">The setup wizard opens up as soon as your HOA system is ready.</div>`
+                                        : (cfg.action || '')}
                                 </div>
                             </div>
                         </div>
@@ -1054,6 +1150,7 @@ const SaasApp = (() => {
                 </div>
             </div>`;
             bindLogout();
+            if (status === 'pending_provisioning') startProvisionPolling(container);
             return;
         }
 
@@ -2582,6 +2679,11 @@ const SaasApp = (() => {
             }
             const resp = await fetch(url, opts);
             const data = await resp.json();
+            if (data && typeof data === 'object') {
+                // Non-enumerable: callers that need the HTTP status can read it; nothing that
+                // spreads or serialises a response sees it.
+                Object.defineProperty(data, 'httpStatus', { value: resp.status, enumerable: false });
+            }
             if (resp.status === 429) {
                 showToast(data?.message || 'Too many requests. Please wait a moment.', 'warning');
                 return data;
@@ -2600,6 +2702,7 @@ const SaasApp = (() => {
     async function apiLogout()         { return apiCall('logout', {}, 'POST'); }
     async function apiVerify(token)    { return apiCall('verify_email', { token }, 'GET'); }
     async function apiGetDashboard()   { return apiCall('get_dashboard', {}, 'GET'); }
+    async function apiGetProvisionStatus() { return apiCall('get_provision_status', {}, 'GET'); }
 
     // Billing APIs
     async function apiGetSubscription()          { return apiCall('get_subscription', {}, 'GET'); }

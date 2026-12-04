@@ -100,6 +100,17 @@ function handle_saas_delete_account(PDO $pdo, int $user_id, int $tenant_id, arra
         return ['status' => 'error', 'message' => 'Account deletion is already in progress.'];
     }
 
+    // A tenant that is still being provisioned must not be deleted underneath the
+    // background worker. This lock is held by this connection until the request ends,
+    // which covers the whole deletion; the worker, if it starts meanwhile, finds the
+    // tenant busy and then finds the row gone.
+    $prov_lock = $pdo->prepare("SELECT GET_LOCK(CONCAT('hoaph_provision_', ?), 5)");
+    $prov_lock->execute([$tenant_id]);
+    if ((int) $prov_lock->fetchColumn() !== 1) {
+        http_response_code(409);
+        return ['status' => 'error', 'message' => 'Your HOA is still being set up. Please try again in a minute.'];
+    }
+
     // ── Check for active subscriptions ───────────────────────────────────────
     $sub_stmt = $pdo->prepare(
         "SELECT id, status FROM saas_subscriptions

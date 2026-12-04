@@ -1,0 +1,16 @@
+# HOA PH - run the provisioning worker every minute (HOAPH-23)
+# The safety net behind verify_email's immediate hand-off: if that hand-off is lost
+# (Apache restart, crash), a waiting tenant is picked up within a minute.
+# A oneshot service never overlaps itself, and the worker has its own global lock.
+
+[Unit]
+Description=Run the HOA PH provisioning worker every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+Persistent=false
+Unit=hoaph-provision.service
+
+[Install]
+WantedBy=timers.target

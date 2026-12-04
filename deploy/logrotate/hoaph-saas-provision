@@ -1,0 +1,10 @@
+# Install: install -m 0644 hoaph-saas-provision /etc/logrotate.d/hoaph-saas-provision
+# Also create the directory once:  install -d -o www-data -g adm -m 0750 /var/log/hoaph-saas
+/var/log/hoaph-saas/provision.log {
+    weekly
+    rotate 8
+    compress
+    missingok
+    notifempty
+    create 0640 www-data adm
+}

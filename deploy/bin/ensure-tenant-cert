@@ -7,7 +7,14 @@
 # Usage: ensure-tenant-cert <slug>
 # Keeps every name already on the certificate. Renewal stays on the
 # existing webroot authenticator, so unattended renew continues to work.
+#
+# Exit codes (the provisioning worker reads them, HOAPH-23):
+#   0  the host is on the certificate
+#   1  temporary problem (lock timeout, certbot failed): retrying may work
+#   2  unusable slug (invalid or reserved): retrying cannot help
+#   3  the certificate is full (Let's Encrypt allows 100 names): retrying cannot help
 set -euo pipefail
+SECONDS=0
 
 if [[ $# -ne 1 ]]; then
   echo "usage: ensure-tenant-cert <slug>" >&2
@@ -65,7 +72,7 @@ trap 'rm -f "$tmp"' EXIT
 count="$(wc -l < "$tmp")"
 if [[ "$count" -gt 100 ]]; then
   echo "certificate already holds ${count} names; Let's Encrypt allows 100" >&2
-  exit 1
+  exit 3
 fi
 
 args=()
@@ -84,4 +91,4 @@ certbot certonly \
   "${args[@]}" >> "$log" 2>&1
 
 systemctl reload apache2
-echo "$(date -Is) certificate now includes ${host}" >> "$log"
+echo "$(date -Is) certificate now includes ${host} (took ${SECONDS}s)" >> "$log"

@@ -152,6 +152,11 @@ const SaasWizard = (() => {
             container.innerHTML = `<div class="d-flex align-items-center justify-content-center" style="min-height:60vh">
                 <div class="text-center text-muted"><div class="spinner-border text-success mb-3"></div><p>Loading setup wizard...</p></div></div>`;
             const res = await api('get_wizard', {}, 'GET');
+            if (res && res.code === 'provisioning') {
+                toast('Your HOA system is still being set up. The wizard opens as soon as it is ready.', 'info');
+                if (_navigateFn) _navigateFn('dashboard');
+                return;
+            }
             if (!res || res.status !== 'success') {
                 container.innerHTML = '<div class="alert alert-danger m-4">Failed to load wizard data. Please try again.</div>';
                 return;

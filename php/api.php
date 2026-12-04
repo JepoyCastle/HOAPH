@@ -17,6 +17,7 @@ header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
 header('Referrer-Policy: no-referrer');
 header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
 header('X-Powered-By: ');
+header('Cache-Control: no-store');
 
 // ── Session (secure cookie settings) ────────────────────────────────────────
 // Only trust X-Forwarded-Proto from known local/proxy IPs
@@ -87,7 +88,7 @@ if (!in_array($action, $public_actions, true)) {
 $csrf_exempt = ['login', 'register', 'verify_email', 'resend_verification', 'forgot_password',
                 'validate_reset_token', 'reset_password', 'get_dashboard',
                 'get_subscription', 'get_invoices', 'get_payments', 'get_payment_methods',
-                'get_portal_status', 'get_wizard', 'get_wizard_officers',
+                'get_portal_status', 'get_provision_status', 'get_wizard', 'get_wizard_officers',
                 'get_wizard_team', 'get_wizard_properties_summary', 'webhook'];
 if ($method === 'POST' && !in_array($action, $csrf_exempt, true)) {
     $token = $input['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
@@ -161,6 +162,11 @@ try {
         // ── Dashboard ────────────────────────────────────────────────────────
         case 'get_dashboard':
             $response = handle_saas_get_dashboard($pdo, $user_id, $tenant_id);
+            break;
+
+        // Light status poll while a new HOA is being provisioned (HOAPH-23).
+        case 'get_provision_status':
+            $response = handle_saas_get_provision_status($pdo, $user_id, $tenant_id);
             break;
 
         // ── Billing ──────────────────────────────────────────────────────────

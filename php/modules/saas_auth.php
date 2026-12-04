@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 // Platform mailer: config, branded templates and the sender (HOAPH-11).
 require_once __DIR__ . '/saas_mail.php';
+require_once __DIR__ . '/saas_provision_queue.php';
 
 require_once dirname(__DIR__) . '/reserved_slugs.php';
 
@@ -149,13 +150,6 @@ function saas_tenant_db_identifiers(string $slug, int $tenant_id): array
     return ['db_name' => $db_name, 'db_user' => $db_user];
 }
 
-/**
- * Stamp path used to keep a failed provision from hammering Let's Encrypt.
- */
-function saas_provision_retry_stamp(int $tenant_id): string
-{
-    return '/var/lib/hoaph-saas/provision-retry/' . $tenant_id;
-}
 
 /**
  * Add {slug}.hoaph.site to the live certificate before the URL is published.
@@ -168,10 +162,10 @@ function ensure_tenant_certificate(string $slug): void
         return;
     }
     if (!preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $slug)) {
-        throw new \RuntimeException('Refusing a certificate for an invalid HOA address.');
+        throw new SaasProvisionPermanentException('Refusing a certificate for an invalid HOA address.');
     }
     if (hoaph_is_reserved_tenant_slug($slug)) {
-        throw new \RuntimeException('Refusing a certificate for a reserved address.');
+        throw new SaasProvisionPermanentException('Refusing a certificate for a reserved address.');
     }
 
     $script = '/opt/hoaph-saas/bin/ensure-tenant-cert';
@@ -185,46 +179,53 @@ function ensure_tenant_certificate(string $slug): void
     exec($cmd . ' 2>&1', $output, $code);
     if ($code !== 0) {
         error_log('[ensure_tenant_certificate] ' . $slug . ' exit ' . $code . ' ' . trim(implode("\n", $output)));
+        // Helper exit 2 = unusable slug, 3 = the shared certificate is full: retrying cannot help.
+        if ($code === 2 || $code === 3) {
+            throw new SaasProvisionPermanentException('Cannot install a TLS certificate for ' . $slug . '.hoaph.site (helper exit ' . $code . ').');
+        }
         throw new \RuntimeException('Could not install a TLS certificate for ' . $slug . '.hoaph.site.');
     }
 }
 
 /**
  * Provision a dedicated HOA database plus tenant-scoped config and uploads.
- * Called after email verification succeeds. Safe to call again while the
- * tenant is still pending_provisioning.
  *
- * @param PDO $saas_pdo Active connection to hoaph_saas_db
- * @param int $tenant_id
- * @return void
- * @throws \RuntimeException on critical provisioning failure
+ * Called by the background worker (php/cron_provision.php), never from a web
+ * request. Safe to call again for a tenant that is still pending_provisioning.
+ *
+ * @param PDO           $saas_pdo     Active connection to hoaph_saas_db
+ * @param int           $tenant_id
+ * @param int           $saas_user_id The tenant owner's saas_users.id
+ * @param int           $lock_wait    Seconds to wait for another run on this tenant (0 = do not wait)
+ * @param callable|null $runner       Replaces provision_tenant_run (tests)
+ * @throws SaasProvisionBusyException    another process is provisioning this tenant
+ * @throws SaasProvisionAbortedException the tenant is no longer waiting for provisioning
+ * @throws \Throwable                    the run failed; the failure is already recorded
  */
-function provision_tenant(PDO $saas_pdo, int $tenant_id, int $saas_user_id): void
+function provision_tenant(PDO $saas_pdo, int $tenant_id, int $saas_user_id, int $lock_wait = 0, ?callable $runner = null): void
 {
-    @set_time_limit(180);
-
-    $stamp = saas_provision_retry_stamp($tenant_id);
-    if (is_file($stamp) && (time() - (int) filemtime($stamp)) < 720) {
-        throw new \RuntimeException('Provisioning will retry shortly.');
-    }
+    @set_time_limit(900);
 
     $lock_name = 'hoaph_provision_' . $tenant_id;
-    $locked = $saas_pdo->query('SELECT GET_LOCK(' . $saas_pdo->quote($lock_name) . ', 30)')->fetchColumn();
+    $locked = $saas_pdo->query(
+        'SELECT GET_LOCK(' . $saas_pdo->quote($lock_name) . ', ' . max(0, $lock_wait) . ')'
+    )->fetchColumn();
     if ((int) $locked !== 1) {
-        throw new \RuntimeException('Provisioning is already running for this HOA.');
+        throw new SaasProvisionBusyException('Provisioning is already running for this HOA.');
     }
 
     try {
-        provision_tenant_run($saas_pdo, $tenant_id, $saas_user_id);
-        if (is_file($stamp)) {
-            @unlink($stamp);
+        // Counted only now that the lock is held, so a busy tenant does not burn an attempt.
+        if (!saas_provision_mark_started($saas_pdo, $tenant_id)) {
+            throw new SaasProvisionAbortedException('Tenant is not waiting for provisioning.');
         }
+        ($runner ?? 'provision_tenant_run')($saas_pdo, $tenant_id, $saas_user_id);
+        saas_provision_mark_success($saas_pdo, $tenant_id);
+    } catch (SaasProvisionAbortedException $e) {
+        saas_provision_mark_aborted($saas_pdo, $tenant_id);
+        throw $e;
     } catch (\Throwable $e) {
-        $dir = dirname($stamp);
-        if (!is_dir($dir)) {
-            @mkdir($dir, 0750, true);
-        }
-        @touch($stamp);
+        saas_provision_mark_failure($saas_pdo, $tenant_id, $e, $e instanceof SaasProvisionPermanentException);
         throw $e;
     } finally {
         $saas_pdo->query('SELECT RELEASE_LOCK(' . $saas_pdo->quote($lock_name) . ')');
@@ -232,12 +233,17 @@ function provision_tenant(PDO $saas_pdo, int $tenant_id, int $saas_user_id): voi
 }
 
 /**
- * @throws \RuntimeException on critical provisioning failure
+ * The actual work. Idempotent: it can be run again for a tenant that failed part-way.
+ *
+ * @throws SaasProvisionAbortedException   the tenant is not (or no longer) pending_provisioning
+ * @throws SaasProvisionPermanentException retrying cannot help
+ * @throws \RuntimeException               a step failed; a later attempt may succeed
  */
 function provision_tenant_run(PDO $saas_pdo, int $tenant_id, int $saas_user_id): void
 {
     $stmt = $saas_pdo->prepare(
-        'SELECT t.id, t.slug, t.hoa_name, t.plan, u.full_name, u.email, u.password_hash
+        'SELECT t.id, t.slug, t.hoa_name, t.plan, t.status, t.provision_import_done_at,
+                u.full_name, u.email, u.password_hash
          FROM saas_tenants t
          JOIN saas_users u ON u.tenant_id = t.id
          WHERE t.id = ? AND u.id = ?
@@ -246,18 +252,52 @@ function provision_tenant_run(PDO $saas_pdo, int $tenant_id, int $saas_user_id):
     $stmt->execute([$tenant_id, $saas_user_id]);
     $tenant = $stmt->fetch();
     if (!$tenant) {
-        throw new \RuntimeException("Tenant {$tenant_id} not found.");
+        throw new SaasProvisionAbortedException("Tenant {$tenant_id} not found.");
+    }
+    // Only a tenant that is waiting for provisioning may be provisioned. Anything else
+    // (deleted, suspended, cancelled, already live) must never be touched by a retry.
+    if ((string) $tenant['status'] !== 'pending_provisioning') {
+        throw new SaasProvisionAbortedException('Tenant is not waiting for provisioning (status ' . $tenant['status'] . ').');
     }
 
     $ids     = saas_tenant_db_identifiers((string) $tenant['slug'], $tenant_id);
     $db_name = $ids['db_name'];
     $db_user = $ids['db_user'];
-    $db_pass = bin2hex(random_bytes(16));   // 32-char hex password
 
-    // Publish a matching certificate before any URL is marked live. A later
-    // database failure can be retried; the hostname must not be served with
-    // the platform certificate in the meantime.
-    ensure_tenant_certificate((string) $tenant['slug']);
+    // Two long slugs can map to the same database name. Never share a database.
+    $clash = $saas_pdo->prepare('SELECT id FROM saas_tenants WHERE db_name = ? AND id <> ? LIMIT 1');
+    $clash->execute([$db_name, $tenant_id]);
+    if ($clash->fetchColumn()) {
+        throw new SaasProvisionPermanentException('Another HOA already uses the database name ' . $db_name . '.');
+    }
+    // Record the names before anything is created, so a failed or deleted provision
+    // can always find (and clean up) what it made.
+    $saas_pdo->prepare('UPDATE saas_tenants SET db_name = ?, db_user = ? WHERE id = ?')
+        ->execute([$db_name, $db_user, $tenant_id]);
+
+    $config_dir  = '/etc/hoaph-saas/tenants';
+    $config_path = "{$config_dir}/{$db_name}.php";
+
+    // Reuse the database password from an earlier run, so a retry does not change it
+    // underneath a config file that may already be in use.
+    $db_pass = '';
+    if (is_file($config_path)) {
+        $existing = (static function (string $path) {
+            try {
+                return require $path;
+            } catch (\Throwable $e) {
+                return null;
+            }
+        })($config_path);
+        if (is_array($existing) && preg_match('/^[a-f0-9]{32}$/', (string) ($existing['db_pass'] ?? '')) === 1) {
+            $db_pass = (string) $existing['db_pass'];
+        }
+    }
+    if ($db_pass === '') {
+        $db_pass = bin2hex(random_bytes(16));   // 32-char hex password
+    }
+
+    saas_provision_mark_stage($saas_pdo, $tenant_id, 'database');
 
     // ── Root PDO for DDL (no dbname — creating the database) ─────────────────
     $cfg      = require '/etc/hoaph-saas/config.php';
@@ -293,6 +333,7 @@ function provision_tenant_run(PDO $saas_pdo, int $tenant_id, int $saas_user_id):
         $db_user
     ));
     $root_pdo->exec('FLUSH PRIVILEGES');
+    saas_provision_mark_stage($saas_pdo, $tenant_id, 'schema');
 
     // ── Run HOA schema on the new DB ─────────────────────────────────────────
     // Import the pre-built schema dump (tables + seed data) from the demo DB.
@@ -313,12 +354,55 @@ function provision_tenant_run(PDO $saas_pdo, int $tenant_id, int $saas_user_id):
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
     );
     $users_ready = (bool) $tenant_pdo->query("SHOW TABLES LIKE 'users'")->fetchColumn();
-    if (!$users_ready) {
+    // The import is complete when this tenant is marked so on the platform side, or when it
+    // is a tenant that went live before that marker existed (config file + users table).
+    $import_done = !empty($tenant['provision_import_done_at']) || ($users_ready && is_file($config_path));
+    if (!$import_done) {
+        if ($users_ready) {
+            // A half-finished import from an earlier attempt. The dump has no DROP TABLE, so
+            // it cannot be applied over existing tables: start again from an empty database.
+            // Safe because this tenant never went live (no config file, not marked done) --
+            // but refuse if anything looks like real data.
+            foreach (['properties', 'owners', 'payments'] as $guard_table) {
+                try {
+                    if ((int) $tenant_pdo->query("SELECT COUNT(*) FROM {$guard_table}")->fetchColumn() > 0) {
+                        throw new SaasProvisionPermanentException("Refusing to recreate {$db_name}: table {$guard_table} has rows.");
+                    }
+                } catch (SaasProvisionPermanentException $guard) {
+                    throw $guard;
+                } catch (\Throwable $missing) {
+                    // table does not exist yet: nothing to protect
+                }
+            }
+            unset($tenant_pdo);
+            $root_pdo->exec(sprintf('DROP DATABASE IF EXISTS `%s`', $db_name));
+            $root_pdo->exec(sprintf(
+                'CREATE DATABASE `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci',
+                $db_name
+            ));
+            $root_pdo->exec(sprintf("GRANT ALL PRIVILEGES ON `%s`.* TO '%s'@'localhost'", $db_name, $db_user));
+            $root_pdo->exec('FLUSH PRIVILEGES');
+            $tenant_pdo = new PDO(
+                sprintf('mysql:host=%s;dbname=%s;charset=utf8mb4', $cfg['db_host'] ?? 'localhost', $db_name),
+                $cfg['db_user'],
+                $cfg['db_pass'],
+                [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+            );
+        }
         $sql = file_get_contents($schema_sql);
         if ($sql === false || $sql === '') {
-            throw new \RuntimeException('Provisioning schema is empty.');
+            throw new SaasProvisionPermanentException('Provisioning schema is empty.');
         }
         $tenant_pdo->exec($sql);
+        // PDO::exec on a multi-statement dump can hide an error after the first statement,
+        // so check the result: the table count must equal the dump's CREATE TABLE count.
+        $expected_tables = (int) preg_match_all('/^CREATE TABLE\b/m', $sql);
+        $actual_tables   = (int) $tenant_pdo->query(
+            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'"
+        )->fetchColumn();
+        if ($expected_tables < 1 || $actual_tables !== $expected_tables) {
+            throw new \RuntimeException("Schema import incomplete: expected {$expected_tables} tables, found {$actual_tables}.");
+        }
         // Lean module set for this new database only. Existing tenants are
         // never updated here, because this block runs only when users did
         // not exist yet (first schema import).
@@ -389,6 +473,10 @@ function provision_tenant_run(PDO $saas_pdo, int $tenant_id, int $saas_user_id):
         } catch (\Throwable $e) {
             error_log('[provision_tenant] integration_credentials create skipped: ' . $e->getMessage());
         }
+    }
+
+    if (!$import_done) {
+        $saas_pdo->prepare('UPDATE saas_tenants SET provision_import_done_at = NOW() WHERE id = ?')->execute([$tenant_id]);
     }
 
     // ── Create superadmin user in tenant DB ──────────────────────────────
@@ -475,10 +563,9 @@ function provision_tenant_run(PDO $saas_pdo, int $tenant_id, int $saas_user_id):
         unset($tenant_pdo);
 
     // ── Write tenant-specific config file ─────────────────────────────────────
-    $config_dir  = '/etc/hoaph-saas/tenants';
-    $config_path = "{$config_dir}/{$db_name}.php";
-    if (!is_dir($config_dir)) {
-        mkdir($config_dir, 0750, true);
+    saas_provision_mark_stage($saas_pdo, $tenant_id, 'config');
+    if (!is_dir($config_dir) && !mkdir($config_dir, 0750, true) && !is_dir($config_dir)) {
+        throw new \RuntimeException('Could not create the tenant config directory.');
     }
     $config_content = sprintf(
         "<?php\nreturn [\n    'db_host'    => 'localhost',\n    'db_name'    => '%s',\n"
@@ -487,8 +574,16 @@ function provision_tenant_run(PDO $saas_pdo, int $tenant_id, int $saas_user_id):
         $db_user,
         $db_pass
     );
-    file_put_contents($config_path, $config_content);
-    chmod($config_path, 0640);
+    $current_config = is_file($config_path) ? file_get_contents($config_path) : false;
+    if ($current_config !== $config_content) {
+        // Atomic: write beside the target under a dot-name (so hoaph_*.php globs never see
+        // it), then rename. A reader never sees a half-written file.
+        $tmp = "{$config_dir}/.{$db_name}.tmp";
+        if (file_put_contents($tmp, $config_content, LOCK_EX) === false || !chmod($tmp, 0640) || !rename($tmp, $config_path)) {
+            @unlink($tmp);
+            throw new \RuntimeException('Could not write the tenant config file.');
+        }
+    }
 
     // ── Create tenant uploads directory ───────────────────────────────────────
     // All wildcard tenant hosts are served from the shared tenant app codebase
@@ -496,24 +591,37 @@ function provision_tenant_run(PDO $saas_pdo, int $tenant_id, int $saas_user_id):
     // /var/www/hoaph-data/{slug}/uploads/.
     $uploads_dir = '/var/www/hoaph-data/' . $tenant['slug'] . '/uploads';
     $subdirs = ['avatars', 'documents', 'violations', 'proofs', 'backups', 'construction_docs'];
-    if (!is_dir($uploads_dir)) {
-        mkdir($uploads_dir, 0750, true);
-        foreach ($subdirs as $sub) {
-            mkdir($uploads_dir . '/' . $sub, 0750, true);
+    foreach (array_merge([''], $subdirs) as $sub) {
+        $dir = $sub === '' ? $uploads_dir : $uploads_dir . '/' . $sub;
+        if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
+            throw new \RuntimeException('Could not create ' . $dir);
         }
-        chown($uploads_dir, 'www-data');
-        chgrp($uploads_dir, 'www-data');
     }
+    @chown($uploads_dir, 'www-data');
+    @chgrp($uploads_dir, 'www-data');
 
+    // ── Add the hostname to the certificate, then go live ─────────────────────
+    // Deliberately last: a tenant that fails earlier (name clash, bad schema) must not use
+    // up one of the ~100 names on the shared certificate or a Let's Encrypt order.
+    saas_provision_mark_stage($saas_pdo, $tenant_id, 'certificate');
+    ensure_tenant_certificate((string) $tenant['slug']);
+
+    saas_provision_mark_stage($saas_pdo, $tenant_id, 'finishing');
     $instance_url = 'https://' . $tenant['slug'] . '.hoaph.site';
-
-    // ── Update tenant record ──────────────────────────────────────────────────
-    $trial_ends = date('Y-m-d H:i:s', strtotime('+14 days'));
+    $trial_days   = defined('SAAS_TRIAL_DAYS') ? (int) SAAS_TRIAL_DAYS : 14;
+    $trial_ends   = date('Y-m-d H:i:s', strtotime('+' . $trial_days . ' days'));
+    // COALESCE: a re-run must never extend a trial. The status guard: it must never revive a
+    // tenant that was cancelled, suspended or deleted while it was being provisioned.
     $upd = $saas_pdo->prepare(
-        'UPDATE saas_tenants SET db_name = ?, db_user = ?, instance_url = ?, status = ?,
-                trial_ends_at = ? WHERE id = ?'
+        "UPDATE saas_tenants
+            SET db_name = ?, db_user = ?, instance_url = ?, status = 'active',
+                trial_ends_at = COALESCE(trial_ends_at, ?)
+          WHERE id = ? AND status = 'pending_provisioning'"
     );
-    $upd->execute([$db_name, $db_user, $instance_url, 'active', $trial_ends, $tenant_id]);
+    $upd->execute([$db_name, $db_user, $instance_url, $trial_ends, $tenant_id]);
+    if ($upd->rowCount() !== 1) {
+        throw new SaasProvisionAbortedException('Tenant changed state while it was being provisioned.');
+    }
 
     // No auto-subscription. User must add a payment method via PayMongo
     // card validation before subscribing. Trial runs on tenant.trial_ends_at only.
@@ -734,7 +842,11 @@ function handle_saas_login(PDO $pdo, array $data): array
 }
 
 /**
- * Consume a one-time email verification token, then provision the tenant instance.
+ * Consume a one-time email verification token and queue the HOA for provisioning.
+ *
+ * Provisioning itself (database, schema, certificate, config) runs in a background
+ * worker, so this answers in well under a second. The dashboard polls
+ * get_provision_status until the HOA is ready.
  *
  * @param PDO   $pdo
  * @param array $data { token: string }  (also accepts $_GET['token'])
@@ -779,36 +891,65 @@ function handle_saas_verify_email(PDO $pdo, array $data): array
 
     try {
         $pdo->beginTransaction();
-        $pdo->prepare('UPDATE saas_email_verifications SET is_used = 1 WHERE id = ?')
-            ->execute([$row['id']]);
+        // Single use, atomically: of two concurrent requests carrying the same token
+        // (a double click, a link scanner) only one can flip is_used from 0 to 1.
+        $used = $pdo->prepare('UPDATE saas_email_verifications SET is_used = 1 WHERE id = ? AND is_used = 0');
+        $used->execute([$row['id']]);
+        if ($used->rowCount() !== 1) {
+            $pdo->rollBack();
+            http_response_code(409);
+            return ['status' => 'error', 'message' => 'This verification link has already been used.'];
+        }
         $pdo->prepare('UPDATE saas_users SET is_email_verified = 1, email_verified_at = NOW() WHERE id = ?')
             ->execute([$row['user_id']]);
-        $pdo->prepare('UPDATE saas_tenants SET status = ? WHERE id = ?')
-            ->execute(['pending_provisioning', $row['tenant_id']]);
+        // Only a tenant still waiting for verification moves on. A suspended, cancelled or
+        // already-live tenant must not be re-provisioned by a leftover link.
+        $queue = $pdo->prepare(
+            "UPDATE saas_tenants
+                SET status = 'pending_provisioning', provision_attempts = 0, provision_stage = 'queued',
+                    provision_next_attempt_at = NULL, provision_last_error = NULL
+              WHERE id = ? AND status = 'pending_verification'"
+        );
+        $queue->execute([$row['tenant_id']]);
+        $queued = $queue->rowCount() === 1;
         $pdo->commit();
     } catch (\Throwable $e) {
-        $pdo->rollBack();
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
         error_log('SaaS verify_email DB error: ' . $e->getMessage());
         http_response_code(500);
         return ['status' => 'error', 'message' => 'Verification failed. Please try again.'];
     }
 
-    // Provision the HOA instance (may take a few seconds)
-    try {
-        provision_tenant($pdo, (int) $row['tenant_id'], (int) $row['user_id']);
-    } catch (\Throwable $e) {
-        error_log('SaaS provisioning failed for tenant ' . $row['tenant_id'] . ': ' . $e->getMessage());
+    $st = $pdo->prepare('SELECT status FROM saas_tenants WHERE id = ?');
+    $st->execute([$row['tenant_id']]);
+    $tenant_status = (string) $st->fetchColumn();
+
+    // Hand the work to the background worker and return at once. If the hand-off is
+    // lost for any reason, the minute timer provisions the tenant anyway.
+    if ($queued) {
+        saas_provision_kick((int) $row['tenant_id']);
+    }
+
+    if ($tenant_status === 'active') {
         return [
             'status'  => 'success',
-            'message' => 'Email verified! Your HOA instance is being set up and will be ready shortly.',
+            'message' => 'Email verified! Your HOA instance is ready.',
+            'code'    => 'active',
+        ];
+    }
+    if ($tenant_status === 'pending_provisioning') {
+        return [
+            'status'  => 'success',
+            'message' => 'Email verified! We are setting up your HOA system. This usually takes a minute or two.',
             'code'    => 'provisioning',
         ];
     }
-
     return [
         'status'  => 'success',
-        'message' => 'Email verified! Your HOA instance is ready. You can now log in.',
-        'code'    => 'active',
+        'message' => 'Email verified. Your account is not active right now; please contact support.',
+        'code'    => 'verified',
     ];
 }
 

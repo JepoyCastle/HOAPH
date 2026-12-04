@@ -1,0 +1,29 @@
+# HOA PH - background provisioning worker (HOAPH-23)
+#
+# Provisions every tenant that is waiting (status pending_provisioning, due now):
+# database, schema import, config, uploads, TLS certificate name, then marks the
+# tenant active. Started every minute by hoaph-provision.timer as a safety net, and
+# also directly by verify_email for the tenant that just verified. A global lock in
+# the worker keeps a single worker running at a time, so the two never collide.
+#
+# Install (by hand, as root; deploy_vps.ps1 does not copy files under deploy/):
+#   install -m 0644 hoaph-provision.service hoaph-provision.timer /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now hoaph-provision.timer
+#
+# Do NOT add NoNewPrivileges=, ProtectSystem= or PrivateTmp= here: the worker runs
+# `sudo` for the certificate helper, writes /etc/hoaph-saas/tenants and
+# /var/www/hoaph-data, and creates MySQL accounts.
+
+[Unit]
+Description=HOA PH tenant provisioning worker
+After=mysql.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+ExecStart=/usr/bin/php /var/www/hoaph/php/cron_provision.php --max-seconds=540
+# --max-seconds stops it taking new tenants after ~9 minutes; this is the hard stop.
+TimeoutStartSec=600
+Nice=5

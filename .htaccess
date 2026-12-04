@@ -25,6 +25,12 @@ RedirectMatch 404 /\.(?!well-known)
     Require all denied
 </FilesMatch>
 
+# Command-line workers (cron_*.php) are never run over HTTP. They also refuse to
+# run outside the CLI; this is the second lock on the door.
+<FilesMatch "^cron_[a-z_]+\.php$">
+    Require all denied
+</FilesMatch>
+
 # Block sensitive directories. Unanchored so it also matches subdirectory
 # installs (e.g. /hoaph/temp/… on local XAMPP as well as /temp/… in production).
 RedirectMatch 404 /(temp|backups|migrations|scripts|node_modules|vendor|tests|demo)/

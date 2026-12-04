@@ -44,6 +44,10 @@ putenv('HOAPH_SKIP_TENANT_CERT=1');
 // the full message but sends nothing (php/modules/saas_mail.php).
 putenv('HOAPH_MAIL_TRANSPORT=log');
 
+// verify_email hands provisioning to a background worker. Tests must never start one
+// (it would create a real database and a MySQL user).
+putenv('HOAPH_PROVISION_SPAWN=0');
+
 // Fake REMOTE_ADDR for rate-limiting tests
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 
@@ -135,6 +139,15 @@ CREATE TABLE saas_tenants (
     db_name     VARCHAR(100),
     db_user     VARCHAR(100),
     instance_url VARCHAR(500),
+    trial_ends_at DATETIME NULL,
+    is_child_hoa TINYINT(1) NOT NULL DEFAULT 0,
+    provision_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    provision_stage VARCHAR(32) NULL,
+    provision_started_at DATETIME NULL,
+    provision_next_attempt_at DATETIME NULL,
+    provision_last_error VARCHAR(500) NULL,
+    provision_import_done_at DATETIME NULL,
+    provisioned_at DATETIME NULL,
     created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at  DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_status (status)
@@ -473,12 +486,15 @@ $token_hash = hash('sha256', $raw_token);
 $pdo->prepare("INSERT INTO saas_email_verifications (user_id, token_hash, expires_at) VALUES (?, ?, ?)")
     ->execute([$uid, $token_hash, date('Y-m-d H:i:s', strtotime('+24 hours'))]);
 
-// Verification will attempt provisioning which will fail (no schema.sql for test),
-// but the email verification itself should succeed
+// Verification must NOT provision: that is the background worker's job (HOAPH-23). The
+// request only queues the tenant and answers at once.
+$t0 = microtime(true);
 $result = handle_saas_verify_email($pdo, ['token' => $raw_token]);
-// It may return 'success' with code 'provisioning' or 'active' depending on whether
-// provisioning succeeds (it won't in test env since there's no schema.sql/root creds)
+$elapsed = microtime(true) - $t0;
 assert_eq('success', $result['status'], '4.1 Verification succeeds');
+assert_eq('provisioning', $result['code'] ?? '', '4.1 Response says the HOA is being set up');
+assert_true($elapsed < 2.0, '4.1 Verification answers in under 2 seconds (took ' . round($elapsed, 3) . ' s)');
+assert_true(!str_contains($result['message'] ?? '', 'credentials'), '4.1 Message does not promise an email that is never sent');
 
 // Check DB state
 $user_row = (int)$pdo->query("SELECT is_email_verified FROM saas_users WHERE id = $uid")->fetchColumn();
@@ -487,9 +503,11 @@ assert_eq(1, $user_row, '4.1 User is now email_verified');
 $verif_row = (int)$pdo->query("SELECT is_used FROM saas_email_verifications WHERE token_hash = '$token_hash'")->fetchColumn();
 assert_eq(1, $verif_row, '4.1 Token is marked as used');
 
-$tenant_row = $pdo->query("SELECT status FROM saas_tenants WHERE id = $tid")->fetchColumn();
-// Status is either 'pending_provisioning' (if provision_tenant failed) or 'active' (if it succeeded)
-assert_true(in_array($tenant_row, ['pending_provisioning', 'active']), '4.1 Tenant status advanced from pending_verification');
+$tenant_now = $pdo->query("SELECT status, provision_attempts, provision_stage FROM saas_tenants WHERE id = $tid")->fetch();
+assert_eq('pending_provisioning', $tenant_now['status'], '4.1 Tenant is queued for provisioning');
+assert_eq(0, (int) $tenant_now['provision_attempts'], '4.1 No provisioning attempt was made inside the request');
+assert_eq('queued', $tenant_now['provision_stage'], '4.1 Provisioning stage is "queued"');
+assert_true($pdo->query("SHOW DATABASES LIKE 'hoaph_verify_hoa'")->fetch() === false, '4.1 The request created no tenant database');
 
 // 4.2 Empty token
 $r = handle_saas_verify_email($pdo, ['token' => '']);
@@ -524,6 +542,28 @@ $pdo->prepare("INSERT INTO saas_email_verifications (user_id, token_hash, expire
 $r = handle_saas_verify_email($pdo, ['token' => $expired_token]);
 assert_eq('error', $r['status'], '4.6 Expired token returns error');
 assert_eq('token_expired', $r['code'] ?? '', '4.6 Code is token_expired');
+
+// 4.7 A leftover link must not move a tenant that is not waiting for verification:
+// a suspended tenant stays suspended, a live tenant stays live and is not re-provisioned.
+foreach (['suspended' => 'verified', 'active' => 'active'] as $existing_status => $expected_code) {
+    reset_tables($pdo);
+    $pdo->prepare("INSERT INTO saas_tenants (hoa_name, slug, plan, status, trial_ends_at) VALUES (?, ?, 'trial', ?, '2030-01-01 00:00:00')")
+        ->execute(['Leftover HOA ' . $existing_status, 'leftover-' . $existing_status, $existing_status]);
+    $tid = (int)$pdo->lastInsertId();
+    $pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_hash, role) VALUES (?, 'Left Over', ?, ?, 'owner')")
+        ->execute([$tid, 'leftover-' . $existing_status . '@example.test', password_hash('TestPass123!', PASSWORD_BCRYPT)]);
+    $uid = (int)$pdo->lastInsertId();
+    $tok = bin2hex(random_bytes(32));
+    $pdo->prepare("INSERT INTO saas_email_verifications (user_id, token_hash, expires_at) VALUES (?, ?, ?)")
+        ->execute([$uid, hash('sha256', $tok), date('Y-m-d H:i:s', strtotime('+24 hours'))]);
+    $r = handle_saas_verify_email($pdo, ['token' => $tok]);
+    $after = $pdo->query("SELECT status, provision_attempts, trial_ends_at FROM saas_tenants WHERE id = $tid")->fetch();
+    assert_eq('success', $r['status'], "4.7 Leftover link on a {$existing_status} tenant still verifies the email");
+    assert_eq($expected_code, $r['code'] ?? '', "4.7 Response code for a {$existing_status} tenant is {$expected_code}");
+    assert_eq($existing_status, $after['status'], "4.7 A {$existing_status} tenant keeps its status");
+    assert_eq(0, (int) $after['provision_attempts'], "4.7 A {$existing_status} tenant is not queued for provisioning");
+    assert_eq('2030-01-01 00:00:00', $after['trial_ends_at'], "4.7 A {$existing_status} tenant's trial date is untouched");
+}
 
 
 // ══════════════════════════════════════════════════════════════════════════════
