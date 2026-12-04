@@ -26,23 +26,25 @@ function handle_platform_login(PDO $pdo, array $data): array
     // Rate limiting is isolated from tenant-app logins via the pa: prefix.
     // Only failed attempts are recorded — successful sign-ins must not lock the account.
     $ip          = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-    $window      = date('Y-m-d H:i:s', strtotime('-15 minutes'));
+    // Window computed by MySQL, the clock that stamps attempted_at (NOW()); a PHP-built window
+    // (Asia/Manila) against a UTC column was 8 hours ahead and made every count zero.
     $attempt_key = platform_admin_attempt_key($username);
 
     $stmt = $pdo->prepare(
         "SELECT COUNT(*) FROM saas_login_attempts
-         WHERE ip_address = ? AND email LIKE 'pa:%' AND attempted_at > ?"
+         WHERE ip_address = ? AND email LIKE 'pa:%' AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)"
     );
-    $stmt->execute([$ip, $window]);
+    $stmt->execute([$ip]);
     if ((int) $stmt->fetchColumn() >= 10) {
         http_response_code(429);
         return ['status' => 'error', 'message' => 'Too many attempts. Please try again later.'];
     }
 
     $stmt = $pdo->prepare(
-        'SELECT COUNT(*) FROM saas_login_attempts WHERE email = ? AND attempted_at > ?'
+        'SELECT COUNT(*) FROM saas_login_attempts
+          WHERE email = ? AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)'
     );
-    $stmt->execute([$attempt_key, $window]);
+    $stmt->execute([$attempt_key]);
     if ((int) $stmt->fetchColumn() >= 5) {
         http_response_code(429);
         return ['status' => 'error', 'message' => 'Account temporarily locked. Try again later.'];

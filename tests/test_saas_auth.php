@@ -128,6 +128,13 @@ $pdo = new PDO(
     ]
 );
 
+// Same clocks as production: MySQL runs in UTC, PHP in Asia/Manila (UTC+8). A window computed in
+// PHP and compared with a column written by NOW() is then 8 hours off, which is how the login
+// throttle silently stopped counting anything. Tests that run on a machine where both clocks
+// agree would never notice.
+$pdo->exec("SET time_zone = '+00:00'");
+date_default_timezone_set('Asia/Manila');
+
 // Create SaaS tables (same schema as production)
 $pdo->exec("
 CREATE TABLE saas_tenants (
@@ -523,13 +530,52 @@ assert_contains('Too many attempts', $r['message'], '3.2 Email rate limit messag
 reset_tables($pdo);
 $seed = seed_verified_user($pdo);
 $_SERVER['REMOTE_ADDR'] = '10.0.0.3';
-$old_time = date('Y-m-d H:i:s', strtotime('-20 minutes'));
 for ($i = 0; $i < 25; $i++) {
-    $pdo->prepare("INSERT INTO saas_login_attempts (ip_address, email, attempted_at) VALUES ('10.0.0.3', 'test@example.com', ?)")
-        ->execute([$old_time]);
+    $pdo->exec("INSERT INTO saas_login_attempts (ip_address, email, attempted_at) VALUES ('10.0.0.3', 'test@example.com', DATE_SUB(NOW(), INTERVAL 20 MINUTE))");
 }
 $r = handle_saas_login($pdo, ['email' => $seed['email'], 'password' => $seed['password']]);
 assert_eq('success', $r['status'], '3.3 Old attempts (>15 min) not counted');
+
+// 3.4 The window must be measured on MySQL's clock (HOAPH-LOGIN-LIMIT). Rows stamped a minute ago still
+// count, even though PHP (Manila) and MySQL (UTC) disagree by 8 hours. Before the fix this returned success.
+reset_tables($pdo);
+$seed = seed_verified_user($pdo);
+$_SERVER['REMOTE_ADDR'] = '10.0.1.1';
+for ($i = 0; $i < 10; $i++) {
+    $pdo->exec("INSERT INTO saas_login_attempts (ip_address, email, attempted_at) VALUES ('10.0.2.$i', '{$seed['email']}', DATE_SUB(NOW(), INTERVAL 1 MINUTE))");
+}
+$r = handle_saas_login($pdo, ['email' => $seed['email'], 'password' => $seed['password']]);
+assert_eq('error', $r['status'], '3.4 Ten attempts a minute ago (UTC column, Manila PHP) lock the address, even with the right password');
+assert_contains('Too many attempts', (string) ($r['message'] ?? ''), '3.4 ...with the rate-limit message');
+
+// 3.5 Platform admin login uses the same window and the same clock
+require_once __DIR__ . '/../admin/php/modules/platform_auth.php';
+$pdo->exec('ALTER TABLE saas_users ADD COLUMN is_platform_admin TINYINT(1) NOT NULL DEFAULT 0, ADD COLUMN platform_admin_username VARCHAR(64) NULL');
+reset_tables($pdo);
+$_SERVER['REMOTE_ADDR'] = '10.0.3.1';
+for ($i = 0; $i < 5; $i++) {
+    $pdo->exec("INSERT INTO saas_login_attempts (ip_address, email, attempted_at) VALUES ('10.0.3.$i', 'pa:root', DATE_SUB(NOW(), INTERVAL 1 MINUTE))");
+}
+$r = handle_platform_login($pdo, ['username' => 'root', 'password' => 'whatever']);
+assert_eq('error', $r['status'], '3.5 Five failed platform logins in the last minute lock that account');
+assert_contains('temporarily locked', (string) ($r['message'] ?? ''), '3.5 ...with the lock message');
+
+reset_tables($pdo);
+$_SERVER['REMOTE_ADDR'] = '10.0.3.1';
+for ($i = 0; $i < 10; $i++) {
+    $pdo->exec("INSERT INTO saas_login_attempts (ip_address, email, attempted_at) VALUES ('10.0.3.1', 'pa:user$i', DATE_SUB(NOW(), INTERVAL 1 MINUTE))");
+}
+$r = handle_platform_login($pdo, ['username' => 'another', 'password' => 'whatever']);
+assert_contains('Too many attempts', (string) ($r['message'] ?? ''), '3.5 Ten failed platform logins from one network in the last minute lock that network');
+
+reset_tables($pdo);
+$_SERVER['REMOTE_ADDR'] = '10.0.3.1';
+for ($i = 0; $i < 10; $i++) {
+    $pdo->exec("INSERT INTO saas_login_attempts (ip_address, email, attempted_at) VALUES ('10.0.3.1', 'pa:root', DATE_SUB(NOW(), INTERVAL 20 MINUTE))");
+}
+$r = handle_platform_login($pdo, ['username' => 'root', 'password' => 'whatever']);
+assert_contains('Invalid username', (string) ($r['message'] ?? ''), '3.5 Platform attempts older than 15 minutes do not count');
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 
 
 // ══════════════════════════════════════════════════════════════════════════════

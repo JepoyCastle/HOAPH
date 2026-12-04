@@ -958,22 +958,26 @@ function handle_saas_login(PDO $pdo, array $data): array
     }
 
     // Rate limiting: max 20 attempts per IP in 15 min, max 10 per email in 15 min
+    // The window is computed by MySQL, the same clock that stamps attempted_at (NOW()). It used
+    // to be built in PHP (Asia/Manila) and compared with a UTC column, 8 hours in the future, so
+    // no attempt ever counted and the limit never fired.
     $ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
-    $window = date('Y-m-d H:i:s', strtotime('-15 minutes'));
 
     $stmt = $pdo->prepare(
-        'SELECT COUNT(*) FROM saas_login_attempts WHERE ip_address = ? AND attempted_at > ?'
+        'SELECT COUNT(*) FROM saas_login_attempts
+          WHERE ip_address = ? AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)'
     );
-    $stmt->execute([$ip, $window]);
+    $stmt->execute([$ip]);
     if ((int) $stmt->fetchColumn() >= 20) {
         http_response_code(429);
         return ['status' => 'error', 'message' => 'Too many attempts. Please try again later.'];
     }
 
     $stmt = $pdo->prepare(
-        'SELECT COUNT(*) FROM saas_login_attempts WHERE email = ? AND attempted_at > ?'
+        'SELECT COUNT(*) FROM saas_login_attempts
+          WHERE email = ? AND attempted_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)'
     );
-    $stmt->execute([$email, $window]);
+    $stmt->execute([$email]);
     if ((int) $stmt->fetchColumn() >= 10) {
         http_response_code(429);
         return ['status' => 'error', 'message' => 'Too many attempts. Please try again later.'];
