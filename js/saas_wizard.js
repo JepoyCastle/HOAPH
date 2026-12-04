@@ -462,8 +462,6 @@ const SaasWizard = (() => {
         const grace = s.penalty_grace_days || '30';
         const cap = s.penalty_cap_pct || '0';
         const autoLate = s.auto_calculate_late_fees !== '0';
-        const latePct = s.late_fee_percentage || '5';
-        const lateCap = s.late_fee_cap_days || '90';
 
         return `
         <div class="alert alert-info alert-dismissible fade show small" role="alert">
@@ -517,17 +515,8 @@ const SaasWizard = (() => {
                         <label class="form-check-label fw-semibold" for="wiz-auto-late">Auto-calculate Late Fees</label>
                     </div>
                 </div>
-                <div class="col-md-6">
-                    <label class="form-label fw-semibold">Late Fee Percentage</label>
-                    <div class="input-group">
-                        <input type="number" class="form-control" id="wiz-late-pct" value="${esc(latePct)}" min="0" max="100" step="0.01">
-                        <span class="input-group-text">%</span>
-                    </div>
-                </div>
-                <div class="col-md-6">
-                    <label class="form-label fw-semibold">Late-fee days</label>
-                    <input type="number" class="form-control" id="wiz-late-cap" value="${esc(lateCap)}" min="0" max="365">
-                    <div class="form-text">Stop adding late fees after this many days. 0 means they keep accruing.</div>
+                <div class="col-12">
+                    <div class="form-text">The penalty above is what adds to an overdue balance. Finer late-fee rules can be set later inside your HOA system, under Settings.</div>
                 </div>
             </div>
         </div>`;
@@ -697,12 +686,6 @@ const SaasWizard = (() => {
             { key: 'module_maintenance_enabled', icon: 'bi-wrench',         label: 'Maintenance Requests', desc: 'Track maintenance work orders',     default: false, group: 'Assets & Facilities', plan: 'enterprise' },
         ];
 
-        const features = [
-            { key: 'enable_membership_fee',  icon: 'bi-person-badge',      label: 'Membership Fee',  desc: 'Charge a one-time membership fee per owner', default: true, plan: 'starter' },
-            { key: 'enable_fine_management', icon: 'bi-currency-exchange', label: 'Fine Management', desc: 'Manage violation fines and payments',        default: true, plan: 'professional' },
-            { key: 'enable_tenant_tracking', icon: 'bi-people',            label: 'Tenant Tracking', desc: 'Track renters and non-owner occupants',      default: true, plan: 'starter' },
-        ];
-
         const groupIcons = { 'Core': 'bi-shield-check', 'Financials': 'bi-cash-stack', 'Accounting': 'bi-calculator', 'Community': 'bi-people', 'Assets & Facilities': 'bi-building-gear' };
 
         const grouped = {};
@@ -754,28 +737,6 @@ const SaasWizard = (() => {
         <h5 class="fw-bold mb-0"><i class="bi bi-grid-3x3 me-2 text-success"></i>System Modules</h5>
         <p class="form-text">There is no limit on properties. After your free trial you pay ₱5 for each property in your registry, each month.</p>
         ${groupsHtml}
-        <hr class="my-3">
-        <h5 class="fw-bold mb-3"><i class="bi bi-toggles me-2 text-success"></i>Feature Flags</h5>
-        <div class="row g-2">
-            ${features.map(f => {
-                const checked = s[f.key] !== undefined ? s[f.key] === '1' : f.default;
-                const fPlanBadge = '';
-                return `
-                <div class="col-md-6">
-                    <div class="card h-100 ${checked ? 'border-success' : ''}">
-                        <div class="card-body py-2 px-3 d-flex align-items-center gap-3">
-                            <div class="form-check form-switch mb-0">
-                                <input class="form-check-input wiz-feature-toggle" type="checkbox" id="wiz-${f.key}" data-key="${f.key}" ${checked ? 'checked' : ''}>
-                            </div>
-                            <div class="flex-grow-1">
-                                <div class="fw-semibold small"><i class="bi ${f.icon} me-1 text-success"></i>${esc(f.label)}${fPlanBadge}</div>
-                                <div class="text-muted" style="font-size:0.75rem;">${esc(f.desc)}</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>`;
-            }).join('')}
-        </div>
         <div class="text-end mt-3">
             <button class="btn btn-sm btn-outline-success me-1" id="wiz-enable-all">Enable All</button>
             <button class="btn btn-sm btn-outline-secondary" id="wiz-disable-all">Disable Optional</button>
@@ -1294,8 +1255,6 @@ const SaasWizard = (() => {
                 data.penalty_grace_days = document.getElementById('wiz-grace-days')?.value || '30';
                 data.penalty_cap_pct = document.getElementById('wiz-penalty-cap')?.value || '0';
                 data.auto_calculate_late_fees = document.getElementById('wiz-auto-late')?.checked ? '1' : '0';
-                data.late_fee_percentage = document.getElementById('wiz-late-pct')?.value || '5';
-                data.late_fee_cap_days = document.getElementById('wiz-late-cap')?.value || '90';
                 break;
             case 4:
                 data.overdue_reminder_enabled = document.getElementById('wiz-reminder-enabled')?.checked ? '1' : '0';
@@ -1347,7 +1306,6 @@ const SaasWizard = (() => {
                 break;
             case 3:
                 if (parseFloat(data.penalty_rate) < 0) return bad('wiz-penalty-rate', 'Penalty and late-fee rates cannot be negative.');
-                if (parseFloat(data.late_fee_percentage) < 0) return bad('wiz-late-pct', 'Penalty and late-fee rates cannot be negative.');
                 break;
             case 2:
                 if (!data.hoa_billing_start_month) return bad('wiz-hoa-start-month', 'Please set a valid HOA billing start month and year.');
