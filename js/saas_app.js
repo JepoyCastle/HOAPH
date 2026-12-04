@@ -786,6 +786,7 @@ const SaasApp = (() => {
     }
 
     function bindLoginForm(form) {
+        clearErrorsOnInput(form);
         document.getElementById('toggle-login-pass')?.addEventListener('click', () => {
             const inp  = inputEl('login-password');
             const icon = document.querySelector('#toggle-login-pass i');
@@ -820,6 +821,7 @@ const SaasApp = (() => {
             if (!valid) {
                 if (errors.email)    showFieldError('login-email', errors.email);
                 if (errors.password) showFieldError('login-password', errors.password);
+                focusFirstError(form);
                 return;
             }
             const btn = document.getElementById('login-submit');
@@ -2950,8 +2952,10 @@ const SaasApp = (() => {
                             </ul>
                         </div>
                         <p class="fw-medium mb-2">Enter your password to confirm:</p>
-                        <input type="password" class="form-control" id="delete-confirm-password"
-                               placeholder="Your current password" autocomplete="current-password">
+                        <form id="delete-form" autocomplete="off">
+                            <input type="password" class="form-control" id="delete-confirm-password"
+                                   placeholder="Your current password" autocomplete="current-password">
+                        </form>
                         <div id="delete-error" class="text-danger small mt-2 d-none"></div>
                     </div>
                     <div class="modal-footer border-0 pt-0">
@@ -3087,6 +3091,9 @@ const SaasApp = (() => {
 
         // Confirm delete
         const confirmBtn = /** @type {HTMLButtonElement} */ (document.getElementById('confirm-delete-btn'));
+        // The password field sits in a <form> (so browsers and password managers treat it properly); Enter in it
+        // is the same as pressing the button.
+        document.getElementById('delete-form')?.addEventListener('submit', (e) => { e.preventDefault(); confirmBtn?.click(); });
         if (confirmBtn) {
             confirmBtn.addEventListener('click', async () => {
                 const passwordInput = inputEl('delete-confirm-password');
