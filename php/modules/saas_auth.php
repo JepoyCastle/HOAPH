@@ -845,6 +845,93 @@ function saas_register_response(bool $mailed): array
 }
 
 /**
+ * The sign-up THIS browser created and nobody has verified yet, if there is one: the account the registration
+ * marker in the session points at (see saas_signup_session_matches), still unverified, its tenant still waiting
+ * for verification. Only that browser can reach it, so it is safe to let it correct its own sign-up.
+ *
+ * @return array{id:int,tenant_id:int,slug:string}|null
+ */
+function saas_find_replaceable_signup(PDO $pdo): ?array
+{
+    $uid = (int) ($_SESSION['saas_signup_uid'] ?? 0);
+    if ($uid <= 0 || !saas_signup_session_matches($uid)) {
+        return null;
+    }
+    $st = $pdo->prepare(
+        "SELECT u.id, u.tenant_id, t.slug
+           FROM saas_users u
+           JOIN saas_tenants t ON t.id = u.tenant_id
+          WHERE u.id = ? AND u.is_email_verified = 0 AND u.is_platform_admin = 0 AND t.status = 'pending_verification'
+          LIMIT 1"
+    );
+    $st->execute([$uid]);
+    $row = $st->fetch();
+    return $row ? ['id' => (int) $row['id'], 'tenant_id' => (int) $row['tenant_id'], 'slug' => (string) $row['slug']] : null;
+}
+
+/**
+ * Apply a corrected sign-up (new email, name, HOA name, password) to the pending one: same user and tenant rows,
+ * every earlier verification link retired, a fresh link sent to the NEW address. The address has already been
+ * checked against existing accounts by the caller.
+ *
+ * @param array{id:int,tenant_id:int,slug:string} $pending
+ * @return array<string,mixed>
+ */
+function saas_replace_pending_signup(
+    PDO $pdo,
+    array $pending,
+    string $hoa_name,
+    string $full_name,
+    string $email,
+    string $norm,
+    string $password_hash,
+    ?string $consent_ip,
+    string $consent_ua
+): array {
+    // Keep the slug unless the HOA name changed to something that would give a different one.
+    $base = generate_slug($hoa_name);
+    $slug = $pending['slug'];
+    if ($slug !== $base && !preg_match('/^' . preg_quote($base, '/') . '-\d+$/', $slug)) {
+        $slug = ensure_unique_slug($pdo, $base);
+    }
+
+    $token      = bin2hex(random_bytes(32));
+    $expires_ts = time() + SAAS_VERIFY_TTL_HOURS * 3600;
+    try {
+        $pdo->beginTransaction();
+        $pdo->prepare('UPDATE saas_tenants SET hoa_name = ?, slug = ?, updated_at = NOW() WHERE id = ?')
+            ->execute([$hoa_name, $slug, $pending['tenant_id']]);
+        $pdo->prepare(
+            'UPDATE saas_users
+                SET full_name = ?, email = ?, email_normalized = ?, password_hash = ?,
+                    terms_accepted_at = NOW(), terms_version = ?, privacy_accepted_at = NOW(), privacy_version = ?,
+                    consent_ip = ?, consent_user_agent = ?, updated_at = NOW()
+              WHERE id = ?'
+        )->execute([
+            $full_name, $email, $norm, $password_hash,
+            SAAS_TERMS_VERSION, SAAS_PRIVACY_VERSION, $consent_ip, $consent_ua, $pending['id'],
+        ]);
+        $pdo->prepare('UPDATE saas_email_verifications SET is_used = 1 WHERE user_id = ? AND is_used = 0')
+            ->execute([$pending['id']]);
+        $pdo->prepare('INSERT INTO saas_email_verifications (user_id, token_hash, expires_at) VALUES (?, ?, ?)')
+            ->execute([$pending['id'], hash('sha256', $token), date('Y-m-d H:i:s', $expires_ts)]);
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('SaaS register (replace pending) failed: ' . $e->getMessage());
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Registration failed. Please try again.'];
+    }
+
+    // The link opened in this browser may still sign in the (corrected) account.
+    $_SESSION['saas_signup_at'] = time();
+    $mailed = send_verification_email($email, $full_name, $token, $hoa_name, $expires_ts);
+    return saas_register_response($mailed);
+}
+
+/**
  * The existing account, if any, that a new sign-up for this address would duplicate: the same
  * address, or another address for the same mailbox (alias, case, Gmail dots). Platform admins
  * are matched by their exact address only. Exact matches win, then verified accounts, then the
@@ -1087,10 +1174,17 @@ function saas_register_account(
     ?string $consent_ip,
     string $consent_ua
 ): array {
+    // "Wrong email? Change it": the same browser that created a sign-up still waiting for verification is
+    // correcting it, so that sign-up is updated in place rather than a second tenant being created. The
+    // address is still checked against every OTHER account first, with the same neutral answer as ever.
+    $pending  = saas_find_replaceable_signup($pdo);
     $existing = saas_find_existing_account($pdo, $email, $norm);
-    if ($existing !== null) {
+    if ($existing !== null && ($pending === null || (int) $existing['id'] !== $pending['id'])) {
         saas_handle_duplicate_signup($pdo, $existing, $norm);
         return saas_register_response(true);
+    }
+    if ($pending !== null) {
+        return saas_replace_pending_signup($pdo, $pending, $hoa_name, $full_name, $email, $norm, $password_hash, $consent_ip, $consent_ua);
     }
 
     $slug       = ensure_unique_slug($pdo, generate_slug($hoa_name));

@@ -116,13 +116,43 @@ const SaasApp = (() => {
             cfb.textContent = message;
             return;
         }
-        let fb = input.nextElementSibling;
+        // Inside an input group (password + eye button) the message goes AFTER the whole group, so the button
+        // stays attached to its field; it is not a sibling of the invalid input there, so show it explicitly.
+        const group = input.closest('.input-group');
+        const anchor = group || input;
+        let fb = anchor.nextElementSibling;
         if (!fb?.classList.contains('invalid-feedback')) {
             fb = document.createElement('div');
-            fb.className = 'invalid-feedback';
-            input.after(fb);
+            fb.className = 'invalid-feedback' + (group ? ' d-block' : '');
+            fb.setAttribute('role', 'alert');
+            anchor.after(fb);
         }
         fb.textContent = message;
+    }
+
+    // Take one field out of its error state as soon as the person starts correcting it.
+    function clearFieldError(input) {
+        if (!input) return;
+        input.classList.remove('is-invalid');
+        const group = input.closest('.input-group');
+        const holder = input.type === 'checkbox' ? (input.closest('.form-check') || input.parentElement) : null;
+        const fb = holder ? holder.querySelector(':scope > .invalid-feedback') : (group || input).nextElementSibling;
+        if (fb?.classList?.contains('invalid-feedback')) fb.remove();
+    }
+
+    // Wire every field of a form so typing (or ticking) clears that field's own error.
+    function clearErrorsOnInput(form) {
+        form?.querySelectorAll('input, select, textarea').forEach(el => {
+            el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', () => clearFieldError(el));
+        });
+    }
+
+    // After a failed submit: put the cursor in the first field with a problem and bring it into view.
+    function focusFirstError(form) {
+        const first = form?.querySelector('.is-invalid');
+        if (!first) return;
+        first.focus({ preventScroll: true });
+        first.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
 
     function clearErrors(form) {
@@ -233,6 +263,8 @@ const SaasApp = (() => {
 
         function dismiss() {
             document.getElementById('saas-cookie-banner')?.remove();
+            document.body.classList.remove('has-cookie-banner');
+            document.body.style.removeProperty('--cookie-banner-h');
         }
 
         function render(opts = {}) {
@@ -264,6 +296,10 @@ const SaasApp = (() => {
                     </div>
                 </div>`;
             document.body.appendChild(banner);
+            // The banner is fixed to the bottom of the screen: leave room for it under the page, so it never
+            // sits on top of the submit button or the "Log in" link (see .has-cookie-banner in index.html).
+            document.body.classList.add('has-cookie-banner');
+            document.body.style.setProperty('--cookie-banner-h', banner.offsetHeight + 'px');
             banner.querySelector('#saas-cookie-accept').addEventListener('click', () => {
                 set('accepted');
                 dismiss();
@@ -404,7 +440,9 @@ const SaasApp = (() => {
             errors.email = 'Please enter a valid email address.';
         if (!data.password || data.password.length < 8)
             errors.password = 'Password must be at least 8 characters.';
-        if (!data.confirm_password || data.password !== data.confirm_password)
+        if (!data.confirm_password)
+            errors.confirm_password = 'Please repeat your password.';
+        else if (data.password !== data.confirm_password)
             errors.confirm_password = 'Passwords do not match.';
         if (!data.accept_terms)
             errors.accept_terms = 'Please agree to the Terms of Service to continue.';
@@ -413,9 +451,13 @@ const SaasApp = (() => {
         return { valid: Object.keys(errors).length === 0, errors };
     }
 
-    function renderRegisterPage(container) {
+    // `draft` carries what the visitor typed (not the passwords) when they come back from "Wrong email? Change it".
+    function renderRegisterPage(container, draft = null) {
         const body = `
             <p class="text-muted mb-4">Start your 14-day free trial. No credit card required.</p>
+            ${draft ? `<div class="alert alert-info small" role="status">
+                Fix the details below and submit again. Your first sign-up is replaced, not duplicated, and a new
+                link goes to the corrected address.</div>` : ''}
             <form id="register-form" novalidate>
                 <div class="mb-3">
                     <label for="reg-hoa-name" class="form-label fw-semibold">
@@ -445,7 +487,7 @@ const SaasApp = (() => {
                     <div class="input-group">
                         <input type="password" id="reg-password" class="form-control form-control-lg"
                                placeholder="At least 8 characters" maxlength="128" autocomplete="new-password">
-                        <button type="button" class="btn btn-outline-secondary" id="toggle-reg-pass">
+                        <button type="button" class="btn btn-outline-secondary" id="toggle-reg-pass" data-toggle-for="reg-password" aria-label="Show password">
                             <i class="bi bi-eye"></i>
                         </button>
                     </div>
@@ -460,8 +502,13 @@ const SaasApp = (() => {
                     <label for="reg-confirm" class="form-label fw-semibold">
                         <i class="bi bi-lock-fill me-1 text-primary"></i>Confirm Password
                     </label>
-                    <input type="password" id="reg-confirm" class="form-control form-control-lg"
-                           placeholder="Repeat your password" maxlength="128" autocomplete="new-password">
+                    <div class="input-group">
+                        <input type="password" id="reg-confirm" class="form-control form-control-lg"
+                               placeholder="Repeat your password" maxlength="128" autocomplete="new-password">
+                        <button type="button" class="btn btn-outline-secondary" id="toggle-reg-confirm" data-toggle-for="reg-confirm" aria-label="Show password">
+                            <i class="bi bi-eye"></i>
+                        </button>
+                    </div>
                 </div>
                 <div class="form-check mb-2">
                     <input type="checkbox" class="form-check-input" id="reg-accept-terms">
@@ -483,15 +530,33 @@ const SaasApp = (() => {
         const footer = `Already have an account? <a href="#login" class="text-primary fw-semibold">Log in</a>`;
         renderAuthCard(container, 'Get Started', body, footer);
         bindRegisterForm(document.getElementById('register-form'));
+        if (draft) {
+            // Prefill what they typed (never a password) and put the cursor on the address they need to fix.
+            inputEl('reg-hoa-name').value  = draft.hoa_name  || '';
+            inputEl('reg-full-name').value = draft.full_name || '';
+            inputEl('reg-email').value     = draft.email     || '';
+            inputEl('reg-email').focus();
+            inputEl('reg-email').select();
+        }
+    }
+
+    // Every eye button (data-toggle-for="<input id>") shows or hides its own password field.
+    function bindPasswordToggles(root) {
+        root.querySelectorAll('[data-toggle-for]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const inp = document.getElementById(btn.dataset.toggleFor);
+                if (!inp) return;
+                inp.type = inp.type === 'password' ? 'text' : 'password';
+                const icon = btn.querySelector('i');
+                if (icon) icon.className = inp.type === 'password' ? 'bi bi-eye' : 'bi bi-eye-slash';
+                btn.setAttribute('aria-label', inp.type === 'password' ? 'Show password' : 'Hide password');
+            });
+        });
     }
 
     function bindRegisterForm(form) {
-        document.getElementById('toggle-reg-pass')?.addEventListener('click', () => {
-            const inp = inputEl('reg-password');
-            const icon = document.querySelector('#toggle-reg-pass i');
-            inp.type = inp.type === 'password' ? 'text' : 'password';
-            icon.className = inp.type === 'password' ? 'bi bi-eye' : 'bi bi-eye-slash';
-        });
+        bindPasswordToggles(form);
+        clearErrorsOnInput(form);
         document.getElementById('reg-password')?.addEventListener('input', function () {
             const val = /** @type {HTMLInputElement} */ (this).value;
             const bar = document.getElementById('reg-pw-bar');
@@ -515,12 +580,11 @@ const SaasApp = (() => {
             bar.className = 'progress-bar ' + lvl.cls;
             lbl.textContent = lvl.text;
         });
-        document.getElementById('reg-confirm')?.addEventListener('input', /** @this {HTMLInputElement} */ function () {
+        // Tell them about a mismatch when they leave the field, not on every keystroke (typing is clearing the error).
+        document.getElementById('reg-confirm')?.addEventListener('blur', /** @this {HTMLInputElement} */ function () {
             const pw = inputEl('reg-password')?.value || '';
             if (this.value && this.value !== pw) {
-                this.classList.add('is-invalid');
-            } else {
-                this.classList.remove('is-invalid');
+                showFieldError('reg-confirm', 'Passwords do not match.');
             }
         });
 
@@ -545,6 +609,7 @@ const SaasApp = (() => {
                 if (errors.confirm_password) showFieldError('reg-confirm', errors.confirm_password);
                 if (errors.accept_terms)    showFieldError('reg-accept-terms', errors.accept_terms);
                 if (errors.accept_privacy)  showFieldError('reg-accept-privacy', errors.accept_privacy);
+                focusFirstError(form);
                 return;
             }
             const btn = document.getElementById('reg-submit');
@@ -557,9 +622,12 @@ const SaasApp = (() => {
             setLoading(btn, false);
             const fieldInputs = { email: 'reg-email', accept_terms: 'reg-accept-terms', accept_privacy: 'reg-accept-privacy' };
             if (result?.status === 'success') {
+                // Kept (never the password) so "Wrong email? Change it" can bring the form back filled in.
+                state.registerDraft = { hoa_name: data.hoa_name, full_name: data.full_name, email: data.email };
                 renderRegisterSuccess(appEl(), sanitizeHTML(data.email), result, data.email);
             } else if (result?.field && fieldInputs[result.field]) {
                 showFieldError(fieldInputs[result.field], result.message);
+                focusFirstError(form);
             } else {
                 showFormAlert(form, result?.message || 'Registration failed. Please try again.');
             }
@@ -575,7 +643,7 @@ const SaasApp = (() => {
         const status   = mailSent
             ? `<p class="text-muted mb-3">
                  We've sent an email${sender ? ` from <strong>${sender}</strong>` : ''}
-                 to <strong>${safeEmail}</strong>. Open it to finish setting up your account;
+                 to <strong style="overflow-wrap:anywhere;word-break:break-word">${safeEmail}</strong>. Open it to finish setting up your account;
                  the link expires in ${hours} hours. If this address already has an HOA PH account,
                  the email will say so and show you how to log in.
                </p>`
@@ -592,9 +660,15 @@ const SaasApp = (() => {
              </div>
              <button type="button" class="btn btn-outline-primary w-100 mb-2" id="reg-resend-btn" disabled>Send a new link</button>
              <div id="reg-resend-status" class="small text-muted mb-3" role="status" aria-live="polite"></div>
+             <button type="button" class="btn btn-link w-100 mb-2" id="reg-wrong-email">Wrong email? Change it</button>
              <a href="#login" class="btn btn-outline-secondary w-100">Back to Login</a>`,
         );
         bindResendButton(rawEmail || '', RESEND_COOLDOWN_SECONDS);
+        // Back to the form with everything filled in. Submitting again corrects THIS sign-up (the server
+        // replaces it) rather than creating a second HOA.
+        document.getElementById('reg-wrong-email')?.addEventListener('click', () => {
+            renderRegisterPage(appEl(), state.registerDraft || { email: rawEmail || '' });
+        });
     }
 
     // The cooldown after the card appears, and after each resend, in seconds. The server

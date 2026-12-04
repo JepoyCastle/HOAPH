@@ -241,6 +241,16 @@ function reset_tables(PDO $pdo): void
 }
 
 // Helper: seed a verified user + active tenant for login tests
+/**
+ * Register as a visitor who has never been to the site: a fresh browser session, so no sign-up marker from an
+ * earlier test call. (One PHP process plays many visitors here; in production each browser has its own session.)
+ */
+function register_as_stranger(PDO $pdo, array $data): array
+{
+    $_SESSION = [];
+    return handle_saas_register($pdo, $data);
+}
+
 function seed_verified_user(PDO $pdo, string $email = 'test@example.com', string $password = 'StrongPass123!'): array
 {
     $hash = password_hash($password, PASSWORD_BCRYPT);
@@ -260,7 +270,7 @@ reset_tables($pdo);
 
 // 1.1 Successful registration
 saas_mail_outbox_clear();
-$result = handle_saas_register($pdo, [
+$result = register_as_stranger($pdo, [
     'hoa_name'  => 'Acme HOA',
     'full_name' => 'John Doe',
     'email'     => 'john@acme.test',
@@ -300,19 +310,19 @@ foreach (['hoa_name', 'full_name', 'email', 'password'] as $field) {
         'password'  => 'TestPass123!',
     ];
     $data[$field] = '';
-    $r = handle_saas_register($pdo, $data);
+    $r = register_as_stranger($pdo, $data);
     assert_eq('error', $r['status'], "1.2 Missing '$field' returns error");
 }
 
 // 1.3 Invalid email
-$r = handle_saas_register($pdo, [
+$r = register_as_stranger($pdo, [
     'hoa_name' => 'Test', 'full_name' => 'Test', 'email' => 'not-an-email', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 assert_eq('error', $r['status'], '1.3 Invalid email returns error');
 assert_contains('Invalid email', $r['message'], '1.3 Error mentions invalid email');
 
 // 1.4 Short password
-$r = handle_saas_register($pdo, [
+$r = register_as_stranger($pdo, [
     'hoa_name' => 'Test', 'full_name' => 'Test', 'email' => 'short@example.test', 'password' => '1234567', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 assert_eq('error', $r['status'], '1.4 Short password returns error');
@@ -320,13 +330,14 @@ assert_contains('8 characters', $r['message'], '1.4 Error mentions minimum lengt
 
 // 1.5 Name too long (>200 chars)
 $long_name = str_repeat('A', 201);
-$r = handle_saas_register($pdo, [
+$r = register_as_stranger($pdo, [
     'hoa_name' => $long_name, 'full_name' => 'Test', 'email' => 'long@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 assert_eq('error', $r['status'], '1.5 Name >200 chars returns error');
 
 // 1.6 Duplicate email — returns success (anti-enumeration)
-$r = handle_saas_register($pdo, [
+$_SESSION = [];   // a different visitor (a new browser session), not the one that created john@acme.test
+$r = register_as_stranger($pdo, [
     'hoa_name' => 'Dupe HOA', 'full_name' => 'Dupe User', 'email' => 'john@acme.test', 'password' => 'AnotherPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 assert_eq('success', $r['status'], '1.6 Duplicate email returns success (anti-enumeration)');
@@ -335,7 +346,7 @@ $cnt = (int)$pdo->query("SELECT COUNT(*) FROM saas_tenants WHERE hoa_name = 'Dup
 assert_eq(0, $cnt, '1.6 No duplicate tenant created');
 
 // 1.7 SQL injection in fields
-$r = handle_saas_register($pdo, [
+$r = register_as_stranger($pdo, [
     'hoa_name'  => "'; DROP TABLE saas_tenants; --",
     'full_name' => "Robert'); DROP TABLE saas_users;--",
     'email'     => 'sqli@example.test',
@@ -348,7 +359,7 @@ assert_true(in_array('saas_tenants', $tables), '1.7 saas_tenants table still exi
 assert_true(in_array('saas_users', $tables), '1.7 saas_users table still exists');
 
 // 1.8 XSS in fields
-$r = handle_saas_register($pdo, [
+$r = register_as_stranger($pdo, [
     'hoa_name'  => '<script>alert("xss")</script>',
     'full_name' => '<img onerror=alert(1) src=x>',
     'email'     => 'xss@example.test',
@@ -365,11 +376,11 @@ assert_eq('acme-hoa', $slug, '1.9 Slug generated correctly from HOA name');
 
 // 1.10 Slug uniqueness — register another with same name
 reset_tables($pdo);
-handle_saas_register($pdo, [
+register_as_stranger($pdo, [
     'hoa_name' => 'Sunshine Village', 'full_name' => 'User One',
     'email' => 'one@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
-handle_saas_register($pdo, [
+register_as_stranger($pdo, [
     'hoa_name' => 'Sunshine Village', 'full_name' => 'User Two',
     'email' => 'two@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
@@ -380,7 +391,7 @@ assert_eq('sunshine-village-2', $slugs[1], '1.10 Second slug gets -2 suffix');
 // 1.11 Consent is required, and checked before anything else (HOAPH-13)
 reset_tables($pdo);
 $base = ['hoa_name' => 'Consent HOA', 'full_name' => 'Con Sent', 'email' => 'consent@example.test', 'password' => 'TestPass123!'];
-$r = handle_saas_register($pdo, $base);          // no consent keys at all: a stale cached page
+$r = register_as_stranger($pdo, $base);          // no consent keys at all: a stale cached page
 assert_eq('error', $r['status'], '1.11 Registration without consent is refused');
 assert_eq('accept_terms', $r['field'] ?? '', '1.11 The error points at the Terms checkbox');
 assert_contains('reload', $r['message'] ?? '', '1.11 A client that sent no consent keys is told to reload');
@@ -388,20 +399,20 @@ assert_eq(0, (int) $pdo->query('SELECT COUNT(*) FROM saas_tenants')->fetchColumn
 assert_eq(0, (int) $pdo->query('SELECT COUNT(*) FROM saas_users')->fetchColumn(), '1.11 No user row was created');
 
 // 1.12 Both boxes are needed
-$r = handle_saas_register($pdo, $base + ['accept_terms' => true]);
+$r = register_as_stranger($pdo, $base + ['accept_terms' => true]);
 assert_eq('accept_privacy', $r['field'] ?? '', '1.12 Terms alone is not enough: the Privacy box is required too');
 assert_true(!str_contains($r['message'] ?? '', 'reload'), '1.12 A client that did send the keys is not told to reload');
 
 // 1.13 Anything that is not a real "yes" is refused
 foreach ([false, 0, '0', 'false', ''] as $falsy) {
-    $r = handle_saas_register($pdo, $base + ['accept_terms' => $falsy, 'accept_privacy' => true]);
+    $r = register_as_stranger($pdo, $base + ['accept_terms' => $falsy, 'accept_privacy' => true]);
     assert_eq('error', $r['status'], '1.13 accept_terms = ' . var_export($falsy, true) . ' is refused');
 }
 assert_eq(0, (int) $pdo->query('SELECT COUNT(*) FROM saas_users')->fetchColumn(), '1.13 Nothing was created by any refused attempt');
 
 // 1.14 The evidence is stored
 $_SERVER['HTTP_USER_AGENT'] = "TestBrowser/1.0\r\n(injected)";
-$r = handle_saas_register($pdo, $base + ['accept_terms' => true, 'accept_privacy' => 'true']);
+$r = register_as_stranger($pdo, $base + ['accept_terms' => true, 'accept_privacy' => 'true']);
 unset($_SERVER['HTTP_USER_AGENT']);
 assert_eq('success', $r['status'], '1.14 Registration succeeds with both boxes ticked');
 $u = $pdo->query("SELECT * FROM saas_users WHERE email = 'consent@example.test'")->fetch();
@@ -419,7 +430,7 @@ reset_tables($pdo);
 $ip_hash = saas_rate_subject_hash('register_ip', '127.0.0.1');
 $ins = $pdo->prepare('INSERT INTO saas_rate_events (action, subject_hash) VALUES (?, ?)');
 for ($i = 0; $i < 20; $i++) { $ins->execute(['register_ip', $ip_hash]); }
-$r = handle_saas_register($pdo, ['hoa_name' => 'Cap HOA', 'full_name' => 'Cap User', 'email' => 'cap@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true]);
+$r = register_as_stranger($pdo, ['hoa_name' => 'Cap HOA', 'full_name' => 'Cap User', 'email' => 'cap@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true]);
 assert_eq('rate_limited', $r['code'] ?? '', '1.16 The 21st sign-up from one network in an hour is refused');
 assert_eq(0, (int) $pdo->query('SELECT COUNT(*) FROM saas_users')->fetchColumn(), '1.16 ...and nothing is created');
 reset_tables($pdo);
@@ -858,7 +869,7 @@ assert_eq(1, (int)$pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHE
 // 5.7 Resend straight after registering works (the old silent 2-minute cooldown swallowed it)
 reset_tables($pdo);
 saas_mail_outbox_clear();
-handle_saas_register($pdo, ['hoa_name' => 'Fresh HOA', 'full_name' => 'Fresh User', 'email' => 'fresh@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true]);
+register_as_stranger($pdo, ['hoa_name' => 'Fresh HOA', 'full_name' => 'Fresh User', 'email' => 'fresh@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true]);
 $r = handle_saas_resend_verification($pdo, ['email' => 'fresh@example.test']);
 $fresh_uid = (int)$pdo->query("SELECT id FROM saas_users WHERE email = 'fresh@example.test'")->fetchColumn();
 assert_eq('success', $r['status'], '5.7 Resend right after registering is accepted');
@@ -975,7 +986,7 @@ echo "\n═══ TEST GROUP 8: Edge Cases ═══\n";
 reset_tables($pdo);
 
 // 8.1 Register with Unicode HOA name
-$r = handle_saas_register($pdo, [
+$r = register_as_stranger($pdo, [
     'hoa_name'  => 'Barrio Ñoño Résidents',
     'full_name' => 'José García',
     'email'     => 'jose@example.test',
@@ -986,7 +997,7 @@ $slug = $pdo->query("SELECT slug FROM saas_tenants ORDER BY id DESC LIMIT 1")->f
 assert_true(strlen($slug) > 0, '8.1 Slug generated from Unicode name');
 
 // 8.2 Case-insensitive email
-handle_saas_register($pdo, [
+register_as_stranger($pdo, [
     'hoa_name' => 'Case HOA', 'full_name' => 'User',
     'email' => 'UPPER@EXAMPLE.TEST', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
@@ -1006,11 +1017,11 @@ assert_eq('error', $r['status'], '8.4 Verify on empty DB returns error');
 
 // 8.5 Multiple registrations create separate tenants
 reset_tables($pdo);
-handle_saas_register($pdo, [
+register_as_stranger($pdo, [
     'hoa_name' => 'HOA Alpha', 'full_name' => 'Alice',
     'email' => 'alice@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
-handle_saas_register($pdo, [
+register_as_stranger($pdo, [
     'hoa_name' => 'HOA Beta', 'full_name' => 'Bob',
     'email' => 'bob@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
@@ -1176,6 +1187,7 @@ $pu = $pdo->query("SELECT * FROM saas_users WHERE email = 'pending@corp.ph'")->f
 $old_token = $pdo->query("SELECT token_hash FROM saas_email_verifications WHERE user_id = " . (int) $pu['id'])->fetchColumn();
 saas_mail_outbox_clear();
 $before = $counts();
+$_SESSION = [];   // another visitor (the first sign-up was made in a different browser)
 $reg(['email' => 'pending+retry@corp.ph', 'full_name' => 'Second Person', 'hoa_name' => 'Pending Two', 'password' => 'Other-Pass-777']);
 $after = $pdo->query("SELECT * FROM saas_users WHERE id = " . (int) $pu['id'])->fetch();
 assert_eq($before[0], $counts()[0], '10.5 No second user');
@@ -1227,7 +1239,118 @@ $other = null;
 // (the confirm handler lives in saas_account.php; its SQL is covered by the account-features suite)
 assert_true(function_exists('saas_normalize_email'), '10.8 saas_normalize_email is loaded wherever the account module runs');
 
-$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+// ══════════════════════════════════════════════════════════════════════════════
+// TEST GROUP 11: "Wrong email? Change it" corrects the visitor's own pending sign-up (HOAPH-20)
+// ══════════════════════════════════════════════════════════════════════════════
+echo "\n═══ TEST GROUP 11: Correcting a pending sign-up ═══\n";
+$sign = function (array $over = []) use ($pdo): array {
+    return handle_saas_register($pdo, $over + [
+        'hoa_name' => 'Wrong Email HOA', 'full_name' => 'Wendy Wrong', 'email' => 'wrong@corp.ph', 'password' => 'FirstPass123!',
+        'accept_terms' => true, 'accept_privacy' => true,
+    ]);
+};
+$tenants_n = fn () => (int) $pdo->query('SELECT COUNT(*) FROM saas_tenants')->fetchColumn();
+$users_n   = fn () => (int) $pdo->query('SELECT COUNT(*) FROM saas_users')->fetchColumn();
+
+// 11.1 The same browser fixes a typo in the address
+reset_tables($pdo);
+$_SESSION = [];
+saas_mail_outbox_clear();
+$first = $sign();
+$uid   = (int) $pdo->query("SELECT id FROM saas_users WHERE email = 'wrong@corp.ph'")->fetchColumn();
+$old_tokens = $pdo->query("SELECT token_hash FROM saas_email_verifications WHERE user_id = $uid")->fetchAll(PDO::FETCH_COLUMN);
+$old_hash   = (string) $pdo->query("SELECT password_hash FROM saas_users WHERE id = $uid")->fetchColumn();
+saas_mail_outbox_clear();
+$second = $sign(['email' => 'right@corp.ph', 'full_name' => 'Wendy Right', 'hoa_name' => 'Right Email HOA', 'password' => 'SecondPass456!']);
+assert_eq('success', $second['status'], '11.1 the corrected sign-up is accepted');
+assert_eq(json_encode($first), json_encode($second), '11.1 ...and answers exactly like the first one');
+assert_eq(1, $users_n(), '11.1 still ONE user: the pending sign-up was updated, not duplicated');
+assert_eq(1, $tenants_n(), '11.1 ...and ONE tenant');
+$u = $pdo->query("SELECT * FROM saas_users WHERE id = $uid")->fetch();
+assert_eq('right@corp.ph', $u['email'], '11.1 the account now has the corrected address');
+assert_eq(saas_normalize_email('right@corp.ph'), $u['email_normalized'], '11.1 ...and its normalised mailbox follows');
+assert_eq('Wendy Right', $u['full_name'], '11.1 the corrected name');
+assert_true($u['password_hash'] !== $old_hash && password_verify('SecondPass456!', $u['password_hash']), '11.1 the new password replaces the old one');
+$t = $pdo->query('SELECT hoa_name, slug, status FROM saas_tenants')->fetch();
+assert_eq('Right Email HOA', $t['hoa_name'], '11.1 the corrected HOA name');
+assert_eq('right-email-hoa', $t['slug'], '11.1 ...with a matching address for its site');
+assert_eq('pending_verification', $t['status'], '11.1 still waiting for verification');
+$box = saas_mail_outbox();
+assert_eq(1, count($box), '11.1 exactly one email goes out');
+assert_eq('right@corp.ph', $box[0]['to'] ?? '', '11.1 ...to the NEW address');
+assert_eq(1, (int) $pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHERE user_id = $uid AND is_used = 0")->fetchColumn(), '11.1 exactly one link is live');
+$all_old_used = true;
+foreach ($old_tokens as $oh) {
+    $all_old_used = $all_old_used && (int) $pdo->query('SELECT is_used FROM saas_email_verifications WHERE token_hash = ' . $pdo->quote($oh))->fetchColumn() === 1;
+}
+assert_true($all_old_used, '11.1 the link sent to the wrong address is retired');
+assert_eq($uid, $_SESSION['saas_signup_uid'] ?? 0, '11.1 this browser is still the one that registered it');
+
+// 11.2 The old link says so, instead of verifying the wrong person
+$old_raw_hash = $old_tokens[0];
+$pdo->exec("INSERT INTO saas_email_verifications (user_id, token_hash, expires_at, is_used) VALUES ($uid, '" . hash('sha256', 'oldlinktoken') . "', DATE_ADD(NOW(), INTERVAL 1 DAY), 1)");
+$r = handle_saas_verify_email($pdo, ['token' => 'oldlinktoken']);
+assert_eq('link_replaced', $r['code'] ?? '', '11.2 a link that went to the wrong address now says it was replaced');
+
+// 11.3 Another browser cannot touch it: it simply makes its own sign-up
+$_SESSION = [];
+$other = $sign(['email' => 'stranger@corp.ph', 'hoa_name' => 'Stranger HOA']);
+assert_eq(2, $users_n(), '11.3 a different browser creates its own account');
+assert_eq('right@corp.ph', (string) $pdo->query("SELECT email FROM saas_users WHERE id = $uid")->fetchColumn(), '11.3 ...and the first one is untouched');
+
+// 11.4 The corrected address belongs to someone else: neutral answer, nothing replaced
+reset_tables($pdo);
+$_SESSION = [];
+$seed = seed_verified_user($pdo, 'taken@corp.ph', 'StrongPass123!');
+$_SESSION = [];
+$mine = $sign();                                         // this browser's own pending sign-up
+$mine_uid = (int) $pdo->query("SELECT id FROM saas_users WHERE email = 'wrong@corp.ph'")->fetchColumn();
+saas_mail_outbox_clear();
+$before_n = [$users_n(), $tenants_n()];
+$r = $sign(['email' => 'taken@corp.ph', 'hoa_name' => 'Other Name']);
+assert_eq(json_encode($mine), json_encode($r), '11.4 an address that already has an account gets the same answer as any other');
+assert_eq($before_n, [$users_n(), $tenants_n()], '11.4 ...and nothing was created');
+assert_eq('wrong@corp.ph', (string) $pdo->query("SELECT email FROM saas_users WHERE id = $mine_uid")->fetchColumn(), '11.4 the pending sign-up was NOT overwritten by it');
+$box = saas_mail_outbox();
+assert_true(count($box) === 1 && ($box[0]['to'] ?? '') === 'taken@corp.ph', '11.4 the existing owner is told, at their own address');
+
+// 11.5 The same address with a new password or name updates the pending sign-up
+reset_tables($pdo);
+$_SESSION = [];
+$sign();
+$uid = (int) $pdo->query("SELECT id FROM saas_users WHERE email = 'wrong@corp.ph'")->fetchColumn();
+$sign(['full_name' => 'Wendy Fixed', 'password' => 'ThirdPass789!']);
+$u = $pdo->query("SELECT full_name, password_hash FROM saas_users WHERE id = $uid")->fetch();
+assert_eq(1, $users_n(), '11.5 retyping the same address does not make a second account');
+assert_true($u['full_name'] === 'Wendy Fixed' && password_verify('ThirdPass789!', $u['password_hash']), '11.5 the corrected name and password are kept');
+
+// 11.6 A verified account is never replaced, and neither is one whose browser marker has expired
+reset_tables($pdo);
+$_SESSION = [];
+$sign();
+$uid = (int) $pdo->query("SELECT id FROM saas_users WHERE email = 'wrong@corp.ph'")->fetchColumn();
+$pdo->exec("UPDATE saas_users SET is_email_verified = 1 WHERE id = $uid");
+$sign(['email' => 'second@corp.ph', 'hoa_name' => 'Second HOA']);
+assert_eq(2, $users_n(), '11.6 once verified, the same browser registering again makes a NEW account');
+assert_eq('wrong@corp.ph', (string) $pdo->query("SELECT email FROM saas_users WHERE id = $uid")->fetchColumn(), '11.6 ...and the verified one is untouched');
+reset_tables($pdo);
+$_SESSION = [];
+$sign();
+$_SESSION['saas_signup_at'] = time() - (SAAS_VERIFY_TTL_HOURS * 3600 + 60);
+$sign(['email' => 'late@corp.ph', 'hoa_name' => 'Late HOA']);
+assert_eq(2, $users_n(), '11.6 a sign-up marker older than the link lifetime is not honoured');
+
+// 11.7 Same HOA name keeps its address; a pending tenant that is not waiting for verification is not touched
+reset_tables($pdo);
+$_SESSION = [];
+$sign();
+$slug_before = (string) $pdo->query('SELECT slug FROM saas_tenants')->fetchColumn();
+$sign(['email' => 'again@corp.ph']);
+assert_eq($slug_before, (string) $pdo->query('SELECT slug FROM saas_tenants')->fetchColumn(), '11.7 the site address is kept when the HOA name is unchanged');
+$pdo->exec("UPDATE saas_tenants SET status = 'pending_provisioning'");
+$sign(['email' => 'third@corp.ph', 'hoa_name' => 'Third HOA']);
+assert_eq(2, $users_n(), '11.7 a sign-up already moving to provisioning is not rewritten');
+$_SESSION = [];
 $_SESSION = [];
 
 // ══════════════════════════════════════════════════════════════════════════════
