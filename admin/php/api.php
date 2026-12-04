@@ -47,6 +47,11 @@ if (!file_exists($db_path)) {
 }
 try {
     require_once $db_path;
+    // Shared platform mailer (HOAPH-11). Optional so an older tree cannot 500 the admin API.
+    $saas_mail_path = dirname($db_path) . '/modules/saas_mail.php';
+    if (is_file($saas_mail_path)) {
+        require_once $saas_mail_path;
+    }
     require_once __DIR__ . '/modules/platform_auth.php';
     require_once __DIR__ . '/modules/platform_password.php';
     require_once __DIR__ . '/modules/platform_tenants.php';

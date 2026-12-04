@@ -508,15 +508,17 @@ function handle_saas_request_email_change(PDO $pdo, int $user_id, int $tenant_id
         return ['status' => 'error', 'message' => 'That email is already in use by another account.'];
     }
 
-    $token   = bin2hex(random_bytes(32));
-    $expires = date('Y-m-d H:i:s', strtotime('+24 hours'));
+    $token      = bin2hex(random_bytes(32));
+    $ttl_hours  = defined('SAAS_EMAIL_CHANGE_TTL_HOURS') ? (int) SAAS_EMAIL_CHANGE_TTL_HOURS : 24;
+    $expires_ts = time() + $ttl_hours * 3600;
+    $expires    = date('Y-m-d H:i:s', $expires_ts);
     $pdo->prepare(
         'UPDATE saas_users SET pending_email = ?, pending_email_token = ?, pending_email_expires = ?, updated_at = NOW() WHERE id = ?'
     )->execute([$new_email, $token, $expires, $user_id]);
 
     $sent = false;
     if (function_exists('send_email_change_confirmation')) {
-        $sent = send_email_change_confirmation($new_email, (string) $user['full_name'], $token);
+        $sent = send_email_change_confirmation($new_email, (string) $user['full_name'], $token, $expires_ts);
     }
 
     return [

@@ -7,49 +7,8 @@ declare(strict_types=1);
  *           handle_saas_resend_verification, handle_saas_logout
  */
 
-/**
- * Load PHPMailer from the local tree first, then known VPS paths.
- */
-function saas_ensure_phpmailer(): bool
-{
-    if (class_exists(\PHPMailer\PHPMailer\PHPMailer::class, false)) {
-        return true;
-    }
-    $root = dirname(__DIR__, 2);
-    foreach ([
-        $root . '/vendor/autoload.php',
-        '/var/www/hoaph/vendor/autoload.php',
-    ] as $autoload) {
-        if (!is_file($autoload)) {
-            continue;
-        }
-        require_once $autoload;
-        if (class_exists(\PHPMailer\PHPMailer\PHPMailer::class)) {
-            return true;
-        }
-    }
-    $candidates = [
-        $root . '/vendor/phpmailer/phpmailer/src/',
-        $root . '/app/php/PHPMailer/',
-        $root . '/app/PHPMailer/',
-        $root . '/PHPMailer/',
-        '/var/www/hoaph-app/php/PHPMailer/',
-        '/var/www/hoaph-app/PHPMailer/',
-        '/var/www/hoaph/PHPMailer/',
-    ];
-    foreach ($candidates as $pm) {
-        if (is_file($pm . 'PHPMailer.php')) {
-            require_once $pm . 'Exception.php';
-            require_once $pm . 'PHPMailer.php';
-            require_once $pm . 'SMTP.php';
-            return class_exists(\PHPMailer\PHPMailer\PHPMailer::class, false);
-        }
-    }
-    return false;
-}
-
-use PHPMailer\PHPMailer\PHPMailer;
-use PHPMailer\PHPMailer\Exception as PHPMailerException;
+// Platform mailer: config, branded templates and the sender (HOAPH-11).
+require_once __DIR__ . '/saas_mail.php';
 
 require_once dirname(__DIR__) . '/reserved_slugs.php';
 
@@ -99,144 +58,51 @@ function ensure_unique_slug(PDO $pdo, string $base): string
 }
 
 /**
- * Send an account verification email.
+ * Send an account verification email (branded HTML + plain text).
  *
- * @param string $to_email Recipient address
- * @param string $to_name  Recipient display name
- * @param string $token    Raw verification token (64 hex chars)
- * @return bool            true on success, false on failure (non-fatal)
+ * @param string   $to_email   Recipient address
+ * @param string   $to_name    Recipient display name
+ * @param string   $token      Raw verification token (64 hex chars)
+ * @param string   $hoa_name   The HOA being registered (shown only when it is safe to print)
+ * @param int|null $expires_ts When the token stops working; default now + SAAS_VERIFY_TTL_HOURS
+ * @return bool                true on success, false on failure (non-fatal)
  */
-function send_verification_email(string $to_email, string $to_name, string $token): bool
+function send_verification_email(string $to_email, string $to_name, string $token, string $hoa_name = '', ?int $expires_ts = null): bool
 {
-    $cfg        = require '/etc/hoaph-saas/config.php';
-    $verify_url = rtrim($cfg['app_url'], '/') . '/#verify?token='
-                  . urlencode($token);
+    $conf       = saas_mail_config();
+    $verify_url = $conf['app_url'] . '/#verify?token=' . urlencode($token);
+    $expires_ts ??= time() + SAAS_VERIFY_TTL_HOURS * 3600;
 
-    $safe_name = htmlspecialchars($to_name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    $safe_url  = htmlspecialchars($verify_url, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-
-    $html_body = <<<HTML
-    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
-        <h2 style="color:#0d6efd">Welcome to HOA PH!</h2>
-        <p>Hi {$safe_name},</p>
-        <p>Click the button below to verify your email and activate your HOA instance:</p>
-        <p style="text-align:center;margin:30px 0">
-            <a href="{$safe_url}"
-               style="background:#0d6efd;color:#fff;padding:12px 28px;border-radius:6px;
-                      text-decoration:none;font-size:16px">
-                Verify Email &amp; Activate
-            </a>
-        </p>
-        <p style="color:#666;font-size:13px">
-            This link expires in 24 hours. If you did not register, ignore this email.
-        </p>
-        <p style="color:#666;font-size:12px">Or copy: {$safe_url}</p>
-    </div>
-    HTML;
-
-    if (!saas_ensure_phpmailer()) {
-        error_log('saas_auth: PHPMailer not available');
-        return false;
-    }
-    $mail = new PHPMailer(true);
-    try {
-        $mail->isSMTP();
-        $mail->Host       = $cfg['smtp_host']   ?? 'smtp.gmail.com';
-        $mail->SMTPAuth   = true;
-        $mail->Username   = $cfg['smtp_user']   ?? '';
-        $mail->Password   = $cfg['smtp_pass']   ?? '';
-        $mail->SMTPSecure = $cfg['smtp_secure'] ?? 'tls';
-        $mail->Port       = (int) ($cfg['smtp_port'] ?? 587);
-        $mail->SMTPOptions = [
-            'ssl' => [
-                'verify_peer'       => true,
-                'verify_peer_name'  => true,
-                'allow_self_signed' => false,
-            ],
-        ];
-        $mail->setFrom($cfg['mail_from'] ?? '', $cfg['mail_from_name'] ?? 'HOA PH');
-        $mail->addAddress($to_email, $to_name);
-        $mail->Subject  = 'Verify your HOA PH account';
-        $mail->isHTML(true);
-        $mail->Body     = $html_body;
-        $mail->AltBody  = "Verify your email: $verify_url\n\nThis link expires in 24 hours.";
-        $mail->send();
-        return true;
-    } catch (PHPMailerException $e) {
-        error_log('SaaS verification email failed for ' . $to_email . ': ' . $e->getMessage());
-        return false;
-    }
+    return saas_send_mail(
+        $to_email,
+        $to_name,
+        saas_mail_tpl_verification($to_name, $hoa_name, $verify_url, $expires_ts, $conf),
+        ['conf' => $conf]
+    );
 }
 
 /**
  * Send the confirmation link for an email-change request to the NEW address.
  * The login email only changes once this link is confirmed.
  *
- * @param string $to_email New email address to confirm
- * @param string $to_name  User's display name
- * @param string $token    64-hex confirmation token
+ * @param string   $to_email   New email address to confirm
+ * @param string   $to_name    User's display name
+ * @param string   $token      64-hex confirmation token
+ * @param int|null $expires_ts When the token stops working; default now + SAAS_EMAIL_CHANGE_TTL_HOURS
  * @return bool
  */
-function send_email_change_confirmation(string $to_email, string $to_name, string $token): bool
+function send_email_change_confirmation(string $to_email, string $to_name, string $token, ?int $expires_ts = null): bool
 {
-    $cfg         = require '/etc/hoaph-saas/config.php';
-    $confirm_url = rtrim($cfg['app_url'], '/') . '/#confirm-email?token=' . urlencode($token);
+    $conf        = saas_mail_config();
+    $confirm_url = $conf['app_url'] . '/#confirm-email?token=' . urlencode($token);
+    $expires_ts ??= time() + SAAS_EMAIL_CHANGE_TTL_HOURS * 3600;
 
-    $safe_name = htmlspecialchars($to_name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    $safe_url  = htmlspecialchars($confirm_url, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-
-    $html_body = <<<HTML
-    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
-        <h2 style="color:#0d6efd">Confirm your new email</h2>
-        <p>Hi {$safe_name},</p>
-        <p>We received a request to change the email on your HOA PH account to this address.
-           Click below to confirm — your sign-in email will only change after you do.</p>
-        <p style="text-align:center;margin:30px 0">
-            <a href="{$safe_url}"
-               style="background:#0d6efd;color:#fff;padding:12px 28px;border-radius:6px;
-                      text-decoration:none;font-size:16px">
-                Confirm New Email
-            </a>
-        </p>
-        <p style="color:#666;font-size:13px">
-            This link expires in 24 hours. If you did not request this, you can ignore this email.
-        </p>
-        <p style="color:#666;font-size:12px">Or copy: {$safe_url}</p>
-    </div>
-    HTML;
-
-    if (!saas_ensure_phpmailer()) {
-        error_log('saas_auth: PHPMailer not available');
-        return false;
-    }
-    $mail = new PHPMailer(true);
-    try {
-        $mail->isSMTP();
-        $mail->Host       = $cfg['smtp_host']   ?? 'smtp.gmail.com';
-        $mail->SMTPAuth   = true;
-        $mail->Username   = $cfg['smtp_user']   ?? '';
-        $mail->Password   = $cfg['smtp_pass']   ?? '';
-        $mail->SMTPSecure = $cfg['smtp_secure'] ?? 'tls';
-        $mail->Port       = (int) ($cfg['smtp_port'] ?? 587);
-        $mail->SMTPOptions = [
-            'ssl' => [
-                'verify_peer'       => true,
-                'verify_peer_name'  => true,
-                'allow_self_signed' => false,
-            ],
-        ];
-        $mail->setFrom($cfg['mail_from'] ?? '', $cfg['mail_from_name'] ?? 'HOA PH');
-        $mail->addAddress($to_email, $to_name);
-        $mail->Subject  = 'Confirm your new HOA PH email';
-        $mail->isHTML(true);
-        $mail->Body     = $html_body;
-        $mail->AltBody  = "Confirm your new email: $confirm_url\n\nThis link expires in 24 hours.";
-        $mail->send();
-        return true;
-    } catch (PHPMailerException $e) {
-        error_log('SaaS email-change confirmation failed for ' . $to_email . ': ' . $e->getMessage());
-        return false;
-    }
+    return saas_send_mail(
+        $to_email,
+        $to_name,
+        saas_mail_tpl_email_change($to_name, $confirm_url, $expires_ts, $conf),
+        ['conf' => $conf]
+    );
 }
 
 /**
@@ -692,7 +558,8 @@ function handle_saas_register(PDO $pdo, array $data): array
     $password_hash = password_hash($password, PASSWORD_BCRYPT);
     $token         = bin2hex(random_bytes(32));
     $token_hash    = hash('sha256', $token);          // store hash, send raw token in email
-    $expires_at    = date('Y-m-d H:i:s', strtotime('+24 hours'));
+    $expires_ts    = time() + SAAS_VERIFY_TTL_HOURS * 3600;
+    $expires_at    = date('Y-m-d H:i:s', $expires_ts);
 
     // Check email uniqueness
     $stmt = $pdo->prepare('SELECT id FROM saas_users WHERE email = ? LIMIT 1');
@@ -736,13 +603,18 @@ function handle_saas_register(PDO $pdo, array $data): array
 
     // Account is created even if SMTP fails; tell the user the truth so they
     // can use Resend instead of waiting for an email that will never arrive.
-    $mailed = send_verification_email($email, $full_name, $token);
+    $conf   = saas_mail_config();
+    $mailed = send_verification_email($email, $full_name, $token, $hoa_name, $expires_ts);
 
     return [
-        'status'  => 'success',
-        'message' => $mailed
+        'status'           => 'success',
+        'message'          => $mailed
             ? 'Account created! Please check your email to verify your address.'
-            : 'Account created, but the verification email could not be sent. Use Resend on the login page, or email hoamsph@gmail.com.',
+            : 'Account created, but the verification email could not be sent. Use "Request a new link", or write to '
+                . ($conf['reply_to'] !== '' ? $conf['reply_to'] : 'us') . '.',
+        'mail_sent'        => $mailed,
+        'sender'           => $conf['from_email'] !== '' ? $conf['from_name'] . ' <' . $conf['from_email'] . '>' : '',
+        'expires_in_hours' => SAAS_VERIFY_TTL_HOURS,
     ];
 }
 
@@ -958,7 +830,9 @@ function handle_saas_resend_verification(PDO $pdo, array $data): array
     }
 
     $stmt = $pdo->prepare(
-        'SELECT id, full_name, is_email_verified FROM saas_users WHERE email = ? LIMIT 1'
+        'SELECT u.id, u.full_name, u.is_email_verified, t.hoa_name
+           FROM saas_users u LEFT JOIN saas_tenants t ON t.id = u.tenant_id
+          WHERE u.email = ? LIMIT 1'
     );
     $stmt->execute([$email]);
     $user = $stmt->fetch();
@@ -985,11 +859,12 @@ function handle_saas_resend_verification(PDO $pdo, array $data): array
 
     $token      = bin2hex(random_bytes(32));
     $token_hash = hash('sha256', $token);      // store hash only
-    $expires_at = date('Y-m-d H:i:s', strtotime('+24 hours'));
+    $expires_ts = time() + SAAS_VERIFY_TTL_HOURS * 3600;
+    $expires_at = date('Y-m-d H:i:s', $expires_ts);
     $pdo->prepare('INSERT INTO saas_email_verifications (user_id, token_hash, expires_at) VALUES (?, ?, ?)')
         ->execute([$user['id'], $token_hash, $expires_at]);
 
-    send_verification_email($email, $user['full_name'], $token);
+    send_verification_email($email, $user['full_name'], $token, (string) ($user['hoa_name'] ?? ''), $expires_ts);
 
     return $generic;
 }
@@ -1202,12 +1077,13 @@ function handle_saas_forgot_password(PDO $pdo, array $data): array
     // Generate and store new token (store hash, email raw)
     $token      = bin2hex(random_bytes(32));
     $token_hash = hash('sha256', $token);
-    $expires_at = date('Y-m-d H:i:s', strtotime('+1 hour'));
+    $expires_ts = time() + SAAS_RESET_TTL_MINUTES * 60;
+    $expires_at = date('Y-m-d H:i:s', $expires_ts);
 
     $pdo->prepare('INSERT INTO saas_password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)')
         ->execute([$user['id'], $token_hash, $expires_at]);
 
-    send_password_reset_email($email, $user['full_name'], $token);
+    send_password_reset_email($email, $user['full_name'], $token, $expires_ts);
 
     return $generic;
 }
@@ -1380,71 +1256,24 @@ function update_tenant_password(PDO $pdo, int $saas_user_id, string $password_ha
 }
 
 /**
- * Send a password reset email via PHPMailer.
+ * Send a password reset email.
  *
- * @param string $to_email
- * @param string $to_name
- * @param string $token     Raw token (64 hex chars)
+ * @param string   $to_email
+ * @param string   $to_name
+ * @param string   $token      Raw token (64 hex chars)
+ * @param int|null $expires_ts When the token stops working; default now + SAAS_RESET_TTL_MINUTES
  * @return bool
  */
-function send_password_reset_email(string $to_email, string $to_name, string $token): bool
+function send_password_reset_email(string $to_email, string $to_name, string $token, ?int $expires_ts = null): bool
 {
-    $cfg       = require '/etc/hoaph-saas/config.php';
-    $reset_url = rtrim($cfg['app_url'], '/') . '/#reset-password?token='
-                 . urlencode($token);
+    $conf      = saas_mail_config();
+    $reset_url = $conf['app_url'] . '/#reset-password?token=' . urlencode($token);
+    $expires_ts ??= time() + SAAS_RESET_TTL_MINUTES * 60;
 
-    $safe_name = htmlspecialchars($to_name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    $safe_url  = htmlspecialchars($reset_url, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-
-    $html_body = <<<HTML
-    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
-        <h2 style="color:#0d6efd">Reset Your Password</h2>
-        <p>Hi {$safe_name},</p>
-        <p>We received a request to reset your HOA PH password. Click the button below to choose a new password:</p>
-        <p style="text-align:center;margin:30px 0">
-            <a href="{$safe_url}"
-               style="background:#0d6efd;color:#fff;padding:12px 28px;border-radius:6px;
-                      text-decoration:none;font-size:16px">
-                Reset Password
-            </a>
-        </p>
-        <p style="color:#666;font-size:13px">
-            This link expires in 1 hour. If you did not request this, you can safely ignore this email.
-        </p>
-        <p style="color:#666;font-size:12px">Or copy: {$safe_url}</p>
-    </div>
-    HTML;
-
-    if (!saas_ensure_phpmailer()) {
-        error_log('saas_auth: PHPMailer not available');
-        return false;
-    }
-    $mail = new PHPMailer(true);
-    try {
-        $mail->isSMTP();
-        $mail->Host       = $cfg['smtp_host']   ?? 'smtp.gmail.com';
-        $mail->SMTPAuth   = true;
-        $mail->Username   = $cfg['smtp_user']   ?? '';
-        $mail->Password   = $cfg['smtp_pass']   ?? '';
-        $mail->SMTPSecure = $cfg['smtp_secure'] ?? 'tls';
-        $mail->Port       = (int) ($cfg['smtp_port'] ?? 587);
-        $mail->SMTPOptions = [
-            'ssl' => [
-                'verify_peer'       => true,
-                'verify_peer_name'  => true,
-                'allow_self_signed' => false,
-            ],
-        ];
-        $mail->setFrom($cfg['mail_from'] ?? '', $cfg['mail_from_name'] ?? 'HOA PH');
-        $mail->addAddress($to_email, $to_name);
-        $mail->Subject  = 'Reset your HOA PH password';
-        $mail->isHTML(true);
-        $mail->Body     = $html_body;
-        $mail->AltBody  = "Reset your password: $reset_url\n\nThis link expires in 1 hour.";
-        $mail->send();
-        return true;
-    } catch (PHPMailerException $e) {
-        error_log('SaaS password reset email failed for ' . $to_email . ': ' . $e->getMessage());
-        return false;
-    }
+    return saas_send_mail(
+        $to_email,
+        $to_name,
+        saas_mail_tpl_password_reset($to_name, $reset_url, $expires_ts, 'owner', $conf),
+        ['conf' => $conf]
+    );
 }

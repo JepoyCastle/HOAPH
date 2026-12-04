@@ -20,7 +20,7 @@ declare(strict_types=1);
  * ones the tenant-facing SaaS app validates, so emailed links work end-to-end.
  */
 
-// PHPMailer is loaded on demand via platform_ensure_phpmailer() in pt_send_owner_email().
+// Email goes through the shared platform mailer (php/modules/saas_mail.php, loaded by admin/php/api.php).
 
 /**
  * Dispatch a tenant quick action.
@@ -284,21 +284,19 @@ function pt_resend_verification(PDO $pdo, array $tenant): array
 
     $token      = bin2hex(random_bytes(32));
     $token_hash = hash('sha256', $token);
-    $expires_at = date('Y-m-d H:i:s', time() + 86400); // 24h
+    $expires_ts = time() + (defined('SAAS_VERIFY_TTL_HOURS') ? (int) SAAS_VERIFY_TTL_HOURS : 24) * 3600;
+    $expires_at = date('Y-m-d H:i:s', $expires_ts);
     $pdo->prepare('INSERT INTO saas_email_verifications (user_id, token_hash, expires_at) VALUES (?, ?, ?)')
         ->execute([$owner_id, $token_hash, $expires_at]);
 
-    $cfg       = pt_load_config();
+    $cfg        = pt_load_config();
     $verify_url = pt_app_url($cfg) . '/#verify?token=' . urlencode($token);
-    $sent       = pt_send_owner_email(
-        $cfg,
+    $sent       = pt_send_template_mail(
         (string) $tenant['owner_email'],
         (string) $tenant['owner_name'],
-        'Verify your HOA PH account',
-        'Verify Email &amp; Activate',
-        $verify_url,
-        'Click the button below to verify your email and activate your HOA instance:',
-        'This link expires in 24 hours.'
+        function_exists('saas_mail_tpl_verification')
+            ? saas_mail_tpl_verification((string) $tenant['owner_name'], (string) ($tenant['hoa_name'] ?? ''), $verify_url, $expires_ts)
+            : null
     );
 
     pa_audit(
@@ -339,21 +337,19 @@ function pt_send_password_reset(PDO $pdo, array $tenant): array
 
     $token      = bin2hex(random_bytes(32));
     $token_hash = hash('sha256', $token);
-    $expires_at = date('Y-m-d H:i:s', time() + 3600); // 1h
+    $expires_ts = time() + (defined('SAAS_RESET_TTL_MINUTES') ? (int) SAAS_RESET_TTL_MINUTES : 60) * 60;
+    $expires_at = date('Y-m-d H:i:s', $expires_ts);
     $pdo->prepare('INSERT INTO saas_password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)')
         ->execute([$owner_id, $token_hash, $expires_at]);
 
     $cfg       = pt_load_config();
     $reset_url = pt_app_url($cfg) . '/#reset-password?token=' . urlencode($token);
-    $sent      = pt_send_owner_email(
-        $cfg,
+    $sent      = pt_send_template_mail(
         (string) $tenant['owner_email'],
         (string) $tenant['owner_name'],
-        'Reset your HOA PH password',
-        'Reset Password',
-        $reset_url,
-        'A password reset was requested for your HOA PH account. Click the button below to choose a new password:',
-        'This link expires in 1 hour.'
+        function_exists('saas_mail_tpl_password_reset')
+            ? saas_mail_tpl_password_reset((string) $tenant['owner_name'], $reset_url, $expires_ts, 'owner')
+            : null
     );
 
     pa_audit(
@@ -545,77 +541,18 @@ function pt_sync_tenant_password(array $tenant, string $email, string $password_
 }
 
 /**
- * Send a branded action email to a tenant owner via PHPMailer.
- * Returns false (and logs) if PHPMailer or SMTP config is unavailable.
+ * Send a platform email built by one of the saas_mail_tpl_* templates.
+ * Returns false (and logs) when the shared mailer or the message is unavailable;
+ * callers already handle that ("the email could not be sent").
  *
- * @param array<string,mixed> $cfg
+ * @param array{subject:string,html:string,text:string}|null $msg
  */
-function pt_send_owner_email(
-    array $cfg,
-    string $to_email,
-    string $to_name,
-    string $subject,
-    string $button_label,
-    string $action_url,
-    string $intro,
-    string $footer
-): bool {
-    if (function_exists('platform_ensure_phpmailer')) {
-        platform_ensure_phpmailer();
-    }
-    if (!class_exists(\PHPMailer\PHPMailer\PHPMailer::class, false) || empty($cfg)) {
-        error_log('Platform: owner email skipped (no mailer/config) for ' . $to_email);
+function pt_send_template_mail(string $to_email, string $to_name, ?array $msg): bool
+{
+    if ($msg === null || !function_exists('saas_send_mail')) {
+        error_log('Platform: shared mailer unavailable, owner email skipped for '
+            . (function_exists('saas_mail_mask_email') ? saas_mail_mask_email($to_email) : 'recipient'));
         return false;
     }
-
-    $safe_name = htmlspecialchars($to_name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    $safe_url  = htmlspecialchars($action_url, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    $safe_intro = htmlspecialchars($intro, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    $safe_footer = htmlspecialchars($footer, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-
-    $html_body = <<<HTML
-    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
-        <h2 style="color:#0d6efd">HOA PH</h2>
-        <p>Hi {$safe_name},</p>
-        <p>{$safe_intro}</p>
-        <p style="text-align:center;margin:30px 0">
-            <a href="{$safe_url}"
-               style="background:#0d6efd;color:#fff;padding:12px 28px;border-radius:6px;
-                      text-decoration:none;font-size:16px">
-                {$button_label}
-            </a>
-        </p>
-        <p style="color:#666;font-size:13px">{$safe_footer}</p>
-        <p style="color:#666;font-size:12px">Or copy: {$safe_url}</p>
-    </div>
-    HTML;
-
-    $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
-    try {
-        $mail->isSMTP();
-        $mail->Host       = $cfg['smtp_host']   ?? 'smtp.gmail.com';
-        $mail->SMTPAuth   = true;
-        $mail->Username   = $cfg['smtp_user']   ?? '';
-        $mail->Password   = $cfg['smtp_pass']   ?? '';
-        $mail->SMTPSecure = $cfg['smtp_secure'] ?? 'tls';
-        $mail->Port       = (int) ($cfg['smtp_port'] ?? 587);
-        $mail->SMTPOptions = [
-            'ssl' => [
-                'verify_peer'       => true,
-                'verify_peer_name'  => true,
-                'allow_self_signed' => false,
-            ],
-        ];
-        $mail->setFrom($cfg['mail_from'] ?? '', $cfg['mail_from_name'] ?? 'HOA PH');
-        $mail->addAddress($to_email, $to_name);
-        $mail->Subject = $subject;
-        $mail->isHTML(true);
-        $mail->Body    = $html_body;
-        $mail->AltBody = "{$intro}\n\n{$action_url}\n\n{$footer}";
-        $mail->send();
-        return true;
-    } catch (\Throwable $e) {
-        error_log('Platform: owner email failed for ' . $to_email . ': ' . $e->getMessage());
-        return false;
-    }
+    return saas_send_mail($to_email, $to_name, $msg);
 }

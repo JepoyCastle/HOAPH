@@ -266,7 +266,7 @@ function handle_platform_change_password(PDO $pdo, array $data, int $admin_id): 
 }
 
 /**
- * Send a password reset email to a platform admin.
+ * Send a password reset email to a platform admin (branded template, shared mailer).
  *
  * @param string $to_email
  * @param string $to_name
@@ -275,74 +275,24 @@ function handle_platform_change_password(PDO $pdo, array $data, int $admin_id): 
  */
 function send_platform_admin_reset_email(string $to_email, string $to_name, string $token): bool
 {
+    if (!function_exists('saas_send_mail') || !function_exists('saas_mail_tpl_password_reset')) {
+        error_log('Platform admin password reset email skipped: shared mailer not loaded');
+        return false;
+    }
+    $conf = saas_mail_config();
+
+    // The reset link points at the admin panel (hash/token format matches its JS router).
     $cfg_path = '/etc/hoaph-saas/config.php';
-    if (!is_file($cfg_path)) {
-        error_log('Platform admin password reset email skipped: SaaS config not found');
-        return false;
-    }
-    $cfg = require $cfg_path;
-    if (!is_array($cfg)) {
-        error_log('Platform admin password reset email skipped: SaaS config is invalid');
-        return false;
-    }
-
-    if (!platform_ensure_phpmailer()) {
-        error_log('Platform admin password reset email skipped: PHPMailer not available');
-        return false;
-    }
-
-    // Reset URL points to admin panel (hash/token format matches JS router)
-    $admin_url = rtrim($cfg['admin_url'] ?? str_replace('hoaph.site', 'admin.hoaph.site', rtrim($cfg['app_url'] ?? '', '/')), '/');
+    $cfg      = is_file($cfg_path) ? require $cfg_path : [];
+    $cfg      = is_array($cfg) ? $cfg : [];
+    $admin_url = rtrim((string) ($cfg['admin_url'] ?? str_replace('hoaph.site', 'admin.hoaph.site', $conf['app_url'])), '/');
     $reset_url = $admin_url . '/#reset-password/' . urlencode($token);
+    $expires_ts = time() + (defined('SAAS_RESET_TTL_MINUTES') ? (int) SAAS_RESET_TTL_MINUTES : 60) * 60;
 
-    $safe_name = htmlspecialchars($to_name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    $safe_url  = htmlspecialchars($reset_url, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-
-    $html_body = <<<HTML
-    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto">
-        <h2 style="color:#0d6efd">Platform Admin — Reset Password</h2>
-        <p>Hi {$safe_name},</p>
-        <p>We received a password reset request for the HOA PH Platform Admin panel. Click the button below:</p>
-        <p style="text-align:center;margin:30px 0">
-            <a href="{$safe_url}"
-               style="background:#0d6efd;color:#fff;padding:12px 28px;border-radius:6px;
-                      text-decoration:none;font-size:16px">
-                Reset Admin Password
-            </a>
-        </p>
-        <p style="color:#666;font-size:13px">
-            This link expires in 1 hour. If you did not request this, someone may be attempting to access your admin account.
-        </p>
-        <p style="color:#666;font-size:12px">Or copy: {$safe_url}</p>
-    </div>
-    HTML;
-
-    $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
-    try {
-        $mail->isSMTP();
-        $mail->Host       = $cfg['smtp_host']   ?? 'smtp.gmail.com';
-        $mail->SMTPAuth   = true;
-        $mail->Username   = $cfg['smtp_user']   ?? '';
-        $mail->Password   = $cfg['smtp_pass']   ?? '';
-        $mail->SMTPSecure = $cfg['smtp_secure'] ?? 'tls';
-        $mail->Port       = (int) ($cfg['smtp_port'] ?? 587);
-        $mail->SMTPOptions = [
-            'ssl' => [
-                'verify_peer'       => true,
-                'verify_peer_name'  => true,
-                'allow_self_signed' => false,
-            ],
-        ];
-        $mail->setFrom($cfg['mail_from'] ?? '', $cfg['mail_from_name'] ?? 'HOA PH');
-        $mail->addAddress($to_email, $to_name);
-        $mail->Subject  = '[HOA PH Admin] Reset your platform admin password';
-        $mail->isHTML(true);
-        $mail->Body     = $html_body;
-        $mail->AltBody  = "Reset your platform admin password: $reset_url\n\nThis link expires in 1 hour.";
-        $mail->send();
-        return true;
-    } catch (\Throwable $e) {
-        error_log('Platform admin password reset email failed for ' . $to_email . ': ' . $e->getMessage());
-        return false;
-    }
+    return saas_send_mail(
+        $to_email,
+        $to_name,
+        saas_mail_tpl_password_reset($to_name, $reset_url, $expires_ts, 'platform_admin', $conf),
+        ['conf' => $conf]
+    );
 }

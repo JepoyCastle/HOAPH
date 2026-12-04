@@ -499,7 +499,7 @@ const SaasApp = (() => {
             });
             setLoading(btn, false);
             if (result?.status === 'success') {
-                renderRegisterSuccess(appEl(), sanitizeHTML(data.email));
+                renderRegisterSuccess(appEl(), sanitizeHTML(data.email), result);
             } else if (result?.field === 'email') {
                 showFieldError('reg-email', result.message);
             } else {
@@ -508,16 +508,28 @@ const SaasApp = (() => {
         });
     }
 
-    function renderRegisterSuccess(container, safeEmail) {
+    // `result` is the register API response. Older responses carry no mail_sent
+    // flag; treat those as "sent" so a stale cache never shows a false alarm.
+    function renderRegisterSuccess(container, safeEmail, result) {
+        const mailSent = result?.mail_sent !== false;
+        const sender   = sanitizeHTML(result?.sender || '');
+        const hours    = Number(result?.expires_in_hours) || 24;
+        const status   = mailSent
+            ? `<p class="text-muted mb-3">
+                 We've sent a verification link${sender ? ` from <strong>${sender}</strong>` : ''}
+                 to <strong>${safeEmail}</strong>. Click the link in the email to activate your
+                 HOA account. It expires in ${hours} hours.
+               </p>`
+            : `<div class="alert alert-warning mb-3">
+                 <i class="bi bi-exclamation-triangle me-1"></i>
+                 ${sanitizeHTML(result?.message || 'We could not send the verification email.')}
+               </div>`;
         renderAuthCard(container,
             '<i class="bi bi-envelope-check text-success me-2"></i>Check Your Email',
-            `<p class="text-muted mb-3">
-                We've sent a verification link to <strong>${safeEmail}</strong>.
-                Click the link in the email to activate your HOA account.
-             </p>
+            `${status}
              <div class="alert alert-info mb-3">
                  <i class="bi bi-info-circle me-1"></i>
-                 Didn't receive it? Check your spam folder or
+                 Didn't receive it? Check your spam folder or Promotions tab, or
                  <a href="#resend" class="alert-link">request a new link</a>.
              </div>
              <a href="#login" class="btn btn-outline-primary w-100">Back to Login</a>`,
@@ -897,7 +909,7 @@ const SaasApp = (() => {
                 <div class="alert alert-success">
                     <i class="bi bi-check-circle me-1"></i>
                     If an unverified account exists for that email, a new link has been sent.
-                    Check your inbox (and spam folder).
+                    Check your inbox (and spam folder). The link expires in 24 hours.
                 </div>
                 <a href="#login" class="btn btn-outline-primary w-100 mt-2">Back to Login</a>`;
         });

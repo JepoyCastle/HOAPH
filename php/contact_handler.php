@@ -1,14 +1,13 @@
 <?php
 /**
  * Contact Form Handler
- * Receives POST from contact.html and sends email via Gmail SMTP (PHPMailer).
- * Credentials are loaded from /etc/hoaph-saas/config.php (outside webroot).
+ * Receives POST from contact.html and emails the HOA PH team through the shared
+ * platform mailer (modules/saas_mail.php). The visitor is only ever the Reply-To,
+ * never the From address. Credentials are loaded from /etc/hoaph-saas/config.php
+ * (outside webroot).
  */
 
 declare(strict_types=1);
-
-use PHPMailer\PHPMailer\PHPMailer;
-use PHPMailer\PHPMailer\Exception as MailerException;
 
 // --- Helpers -------------------------------------------------------------------
 
@@ -17,40 +16,6 @@ function json_response(bool $success, string $message = ''): never
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode(['success' => $success, 'message' => $message], JSON_UNESCAPED_UNICODE);
     exit;
-}
-
-function contact_ensure_phpmailer(): bool
-{
-    if (class_exists(PHPMailer::class, false)) {
-        return true;
-    }
-    $root = dirname(__DIR__);
-    $candidates = [
-        $root . '/vendor/autoload.php',
-        $root . '/app/php/PHPMailer/PHPMailer.php',
-        $root . '/app/PHPMailer/PHPMailer.php',
-        $root . '/PHPMailer/PHPMailer.php',
-        '/var/www/hoaph-app/php/PHPMailer/PHPMailer.php',
-        '/var/www/hoaph-app/PHPMailer/PHPMailer.php',
-        '/var/www/hoaph/PHPMailer/PHPMailer.php',
-    ];
-    foreach ($candidates as $path) {
-        if (!is_file($path)) {
-            continue;
-        }
-        if (str_ends_with($path, 'autoload.php')) {
-            require_once $path;
-        } else {
-            $dir = dirname($path);
-            require_once $dir . '/Exception.php';
-            require_once $dir . '/PHPMailer.php';
-            require_once $dir . '/SMTP.php';
-        }
-        if (class_exists(PHPMailer::class, false)) {
-            return true;
-        }
-    }
-    return false;
 }
 
 // --- Gate: POST only ----------------------------------------------------------
@@ -70,16 +35,24 @@ if (!file_exists($configPath)) {
 
 $cfg = require $configPath;
 
-$smtpUser = (string)($cfg['smtp_user'] ?? '');
-$smtpPass = (string)($cfg['smtp_pass'] ?? $cfg['smtp_password'] ?? '');
-$smtpHost = (string)($cfg['smtp_host'] ?? 'smtp.gmail.com');
-$smtpPort = (int)($cfg['smtp_port'] ?? 587);
-$smtpSecure = strtolower((string)($cfg['smtp_secure'] ?? 'tls'));
+$saasMail = __DIR__ . '/modules/saas_mail.php';
+if (!is_file($saasMail)) {
+    error_log('[contact_handler] modules/saas_mail.php is missing.');
+    json_response(false, 'Mailer not available.');
+}
+require_once $saasMail;
 
-if ($smtpUser === '' || $smtpPass === '') {
+$conf = saas_mail_config(is_array($cfg) ? $cfg : []);
+// The "log" transport (tests) needs no SMTP login; a real send does.
+if ($conf['transport'] === 'smtp' && ($conf['user'] === '' || $conf['pass'] === '')) {
     error_log('[contact_handler] SMTP credentials missing in server config.');
     json_response(false, 'Server configuration error.');
 }
+if ($conf['contact_to'] === '') {
+    error_log('[contact_handler] no destination address (contact_form_to / support_email / mail_from / smtp_user).');
+    json_response(false, 'Server configuration error.');
+}
+$supportAddress = $conf['reply_to'] !== '' ? $conf['reply_to'] : 'us';
 
 // --- Validate inputs ----------------------------------------------------------
 
@@ -131,75 +104,62 @@ if (is_file($rateFile)) {
     }
 }
 if ($hits['n'] >= 8) {
-    json_response(false, 'Too many messages from this network. Please email hoamsph@gmail.com directly.');
+    json_response(false, 'Too many messages from this network. Please email ' . $supportAddress . ' directly.');
 }
 $hits['n']++;
 @file_put_contents($rateFile, json_encode($hits), LOCK_EX);
 
-// --- Send via PHPMailer -------------------------------------------------------
+// --- Send ---------------------------------------------------------------------
 
-if (!contact_ensure_phpmailer()) {
-    error_log('[contact_handler] PHPMailer not found.');
-    json_response(false, 'Mailer not available.');
-}
+$displaySubject = $subject !== '' ? $subject : 'General Inquiry';
 
-$mail = new PHPMailer(true);
+$escapedName    = htmlspecialchars($name,    ENT_QUOTES, 'UTF-8');
+$escapedEmail   = htmlspecialchars($email,   ENT_QUOTES, 'UTF-8');
+$escapedSubject = htmlspecialchars($displaySubject, ENT_QUOTES, 'UTF-8');
+$escapedMessage = nl2br(htmlspecialchars($message, ENT_QUOTES, 'UTF-8'));
 
-try {
-    // Server settings
-    $mail->isSMTP();
-    $mail->Host       = $smtpHost !== '' ? $smtpHost : 'smtp.gmail.com';
-    $mail->SMTPAuth   = true;
-    $mail->Username   = $smtpUser;
-    $mail->Password   = $smtpPass;
-    $mail->SMTPSecure = ($smtpSecure === 'ssl') ? PHPMailer::ENCRYPTION_SMTPS : PHPMailer::ENCRYPTION_STARTTLS;
-    $mail->Port       = $smtpPort > 0 ? $smtpPort : (($smtpSecure === 'ssl') ? 465 : 587);
-    $mail->CharSet    = 'UTF-8';
-
-    // Recipients
-    $mail->setFrom($smtpUser, 'hoaph.site Contact Form');
-    $mail->addAddress($smtpUser, 'HOA PH Team');
-    $mail->addReplyTo($email, $name);
-
-    // Content
-    $displaySubject = $subject !== '' ? $subject : 'General Inquiry';
-    $mail->Subject = '[hoaph.site] ' . $displaySubject . ' — from ' . $name;
-
-    $escapedName    = htmlspecialchars($name,    ENT_QUOTES, 'UTF-8');
-    $escapedEmail   = htmlspecialchars($email,   ENT_QUOTES, 'UTF-8');
-    $escapedSubject = htmlspecialchars($displaySubject, ENT_QUOTES, 'UTF-8');
-    $escapedMessage = nl2br(htmlspecialchars($message, ENT_QUOTES, 'UTF-8'));
-
-    $mail->isHTML(true);
-    $mail->Body = <<<HTML
-    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
-      <div style="background:linear-gradient(135deg,#064e3b,#065f46,#059669);padding:24px 32px;">
-        <h2 style="color:#fff;margin:0;font-size:20px;">New Contact Form Submission</h2>
-        <p style="color:#a7f3d0;margin:4px 0 0;">hoaph.site</p>
-      </div>
-      <div style="padding:32px;">
-        <table style="width:100%;border-collapse:collapse;margin-bottom:24px;">
-          <tr><td style="padding:8px 0;color:#6b7280;width:120px;vertical-align:top;">Name</td><td style="padding:8px 0;font-weight:600;">{$escapedName}</td></tr>
-          <tr><td style="padding:8px 0;color:#6b7280;vertical-align:top;">Email</td><td style="padding:8px 0;"><a href="mailto:{$escapedEmail}" style="color:#065f46;">{$escapedEmail}</a></td></tr>
-          <tr><td style="padding:8px 0;color:#6b7280;vertical-align:top;">Subject</td><td style="padding:8px 0;">{$escapedSubject}</td></tr>
-        </table>
-        <div style="background:#f9fafb;border-left:4px solid #065f46;padding:16px 20px;border-radius:0 4px 4px 0;">
-          <p style="margin:0 0 8px;color:#6b7280;font-size:13px;text-transform:uppercase;letter-spacing:.05em;">Message</p>
-          <p style="margin:0;line-height:1.6;">{$escapedMessage}</p>
-        </div>
-      </div>
-      <div style="background:#f3f4f6;padding:16px 32px;font-size:12px;color:#9ca3af;">
-        Sent from the hoaph.site contact form &middot; Reply directly to respond to {$escapedName}
-      </div>
+$html = <<<HTML
+<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
+  <div style="background:linear-gradient(135deg,#064e3b,#065f46,#059669);padding:24px 32px;">
+    <h2 style="color:#fff;margin:0;font-size:20px;">New Contact Form Submission</h2>
+    <p style="color:#a7f3d0;margin:4px 0 0;">hoaph.site</p>
+  </div>
+  <div style="padding:32px;">
+    <table style="width:100%;border-collapse:collapse;margin-bottom:24px;">
+      <tr><td style="padding:8px 0;color:#6b7280;width:120px;vertical-align:top;">Name</td><td style="padding:8px 0;font-weight:600;">{$escapedName}</td></tr>
+      <tr><td style="padding:8px 0;color:#6b7280;vertical-align:top;">Email</td><td style="padding:8px 0;"><a href="mailto:{$escapedEmail}" style="color:#065f46;">{$escapedEmail}</a></td></tr>
+      <tr><td style="padding:8px 0;color:#6b7280;vertical-align:top;">Subject</td><td style="padding:8px 0;">{$escapedSubject}</td></tr>
+    </table>
+    <div style="background:#f9fafb;border-left:4px solid #065f46;padding:16px 20px;border-radius:0 4px 4px 0;">
+      <p style="margin:0 0 8px;color:#6b7280;font-size:13px;text-transform:uppercase;letter-spacing:.05em;">Message</p>
+      <p style="margin:0;line-height:1.6;">{$escapedMessage}</p>
     </div>
-    HTML;
+  </div>
+  <div style="background:#f3f4f6;padding:16px 32px;font-size:12px;color:#9ca3af;">
+    Sent from the hoaph.site contact form &middot; Reply directly to respond to {$escapedName}
+  </div>
+</div>
+HTML;
 
-    $mail->AltBody = "Name: {$name}\nEmail: {$email}\nSubject: {$displaySubject}\n\nMessage:\n{$message}";
+$sent = saas_send_mail(
+    $conf['contact_to'],
+    'HOA PH Team',
+    [
+        'subject' => '[hoaph.site] ' . $displaySubject . ' — from ' . $name,
+        'html'    => $html,
+        'text'    => "Name: {$name}\nEmail: {$email}\nSubject: {$displaySubject}\n\nMessage:\n{$message}",
+    ],
+    [
+        'conf'           => $conf,
+        'from_name'      => 'hoaph.site Contact Form',
+        'reply_to'       => [$email, $name],   // the visitor is never the From address
+        'auto_submitted' => false,              // a person wrote this; do not mark it auto-generated
+    ]
+);
 
-    $mail->send();
+if ($sent) {
     json_response(true, 'Your message has been sent. We\'ll get back to you soon!');
-
-} catch (MailerException $e) {
-    error_log('[contact_handler] PHPMailer error: ' . $mail->ErrorInfo);
-    json_response(false, 'Failed to send message. Please try again or email us directly at hoamsph@gmail.com.');
 }
+
+error_log('[contact_handler] message could not be sent');
+json_response(false, 'Failed to send message. Please try again or email us directly at ' . $supportAddress . '.');

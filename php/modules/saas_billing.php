@@ -668,29 +668,49 @@ function handle_saas_request_linked_hoa(PDO $pdo, int $tenant_id, array $data): 
 
     // Validate input
     $hoa_name = trim($data['hoa_name'] ?? '');
-    $contact_name  = htmlspecialchars(trim($data['contact_name'] ?? ''), ENT_QUOTES, 'UTF-8');
-    $contact_email = filter_var(trim($data['contact_email'] ?? ''), FILTER_VALIDATE_EMAIL);
+    $contact_name_raw = trim((string) ($data['contact_name'] ?? ''));
+    $contact_name     = htmlspecialchars($contact_name_raw, ENT_QUOTES, 'UTF-8');
+    $contact_email    = filter_var(trim($data['contact_email'] ?? ''), FILTER_VALIDATE_EMAIL);
 
     if (strlen($hoa_name) < 2 || strlen($hoa_name) > 200) {
         http_response_code(400);
         return ['status' => 'error', 'message' => 'HOA name must be between 2 and 200 characters.'];
     }
 
-    // Send notification to admin
+    // Send notification to the platform team. The old code used PHP mail(), which
+    // silently failed because the VPS has no sendmail; the shared mailer reports
+    // failures in the log. Still non-fatal for the requester.
     try {
-        $cfg = require '/etc/hoaph-saas/config.php';
-        $admin_email = $cfg['admin_email'] ?? 'hoamsph@gmail.com';
-        $subject = "New Linked HOA Request — {$sub['parent_name']}";
-        $body = "A new linked HOA has been requested.\n\n"
-            . "Parent Account: {$sub['parent_name']} (Tenant ID: {$tenant_id})\n"
-            . "Requested HOA Name: {$hoa_name}\n"
-            . "Contact: {$contact_name} <{$contact_email}>\n"
-            . "Slots Used: {$current_linked}/{$max_allowed}\n\n"
-            . "Please provision the new HOA instance and link it to tenant ID {$tenant_id}.";
-
-        mail($admin_email, $subject, $body, "From: noreply@hoaph.site");
-    } catch (\Exception $e) {
-        error_log("Linked HOA request email failed: " . $e->getMessage());
+        if (function_exists('saas_send_mail') && function_exists('saas_mail_config')) {
+            $conf = saas_mail_config();
+            if ($conf['admin_email'] === '') {
+                error_log('Linked HOA request: no admin_email / support address configured; notice not sent');
+            } else {
+                $msg = saas_mail_tpl_notice(
+                    'New Linked HOA Request — ' . (string) $sub['parent_name'],
+                    'New linked HOA request',
+                    [
+                        'Parent account: ' . (string) $sub['parent_name'] . ' (tenant ID ' . $tenant_id . ')',
+                        'Requested HOA name: ' . $hoa_name,
+                        'Contact: ' . $contact_name_raw . ' <' . (string) ($contact_email ?: 'no valid email given') . '>',
+                        'Slots used: ' . $current_linked . '/' . $max_allowed,
+                        'Please provision the new HOA instance and link it to tenant ID ' . $tenant_id . '.',
+                    ],
+                    $conf
+                );
+                $opts = ['conf' => $conf];
+                if ($contact_email) {
+                    $opts['reply_to'] = [(string) $contact_email, $contact_name_raw];
+                }
+                if (!saas_send_mail($conf['admin_email'], 'HOA PH team', $msg, $opts)) {
+                    error_log('Linked HOA request: notice email could not be sent for tenant ' . $tenant_id);
+                }
+            }
+        } else {
+            error_log('Linked HOA request: shared mailer not loaded; notice not sent for tenant ' . $tenant_id);
+        }
+    } catch (\Throwable $e) {
+        error_log('Linked HOA request email failed: ' . $e->getMessage());
         // Non-fatal — still return success to client
     }
 
