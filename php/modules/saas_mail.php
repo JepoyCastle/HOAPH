@@ -81,6 +81,8 @@ function saas_ensure_phpmailer(): bool
  *   support_email     Reply-To / "write to us"    (falls back to mail_from, then smtp_user)
  *   contact_form_to   where the contact form goes (falls back to support_email, mail_from, smtp_user)
  *   admin_email       internal notices            (falls back to support_email, mail_from, smtp_user)
+ *   For these three, no-reply style addresses (noreply@, do-not-reply@ ...) are skipped
+ *   in the fallback chain: they may be the visible From but must never receive replies.
  *   smtp_timeout      seconds, 3-60, default 15
  *   mail_transport    "smtp" (default) or "log"
  *   app_url           default https://hoaph.site
@@ -106,21 +108,25 @@ function saas_mail_config(?array $cfg = null): array
     }
 
     // First value among $keys that is a syntactically valid email address.
-    $addr = static function (array $keys) use ($cfg): string {
+    // With $real_inbox, no-reply style addresses are skipped: they are fine to send
+    // FROM, but nobody reads them, so they must never be where replies or the
+    // contact form land. (The live config has mail_from = noreply@hoaph.site.)
+    $addr = static function (array $keys, bool $real_inbox = false) use ($cfg): string {
         foreach ($keys as $k) {
             $v = isset($cfg[$k]) && is_string($cfg[$k]) ? trim($cfg[$k]) : '';
-            if ($v !== '' && filter_var($v, FILTER_VALIDATE_EMAIL) !== false) {
-                return $v;
+            if ($v === '' || filter_var($v, FILTER_VALIDATE_EMAIL) === false) {
+                continue;
             }
+            if ($real_inbox && preg_match('/^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|mailer-daemon|postmaster)@/i', $v) === 1) {
+                continue;
+            }
+            return $v;
         }
         return '';
     };
 
     $from  = $addr(['smtp_from_email', 'mail_from', 'smtp_user']);
-    $reply = $addr(['support_email', 'mail_from', 'smtp_user']);
-    if ($reply === '') {
-        $reply = $from;
-    }
+    $reply = $addr(['support_email', 'mail_from', 'smtp_user'], true);   // may be '' (no Reply-To is then sent)
 
     $name = '';
     foreach (['smtp_from_name', 'mail_from_name'] as $k) {
@@ -160,8 +166,8 @@ function saas_mail_config(?array $cfg = null): array
         'timeout'        => $timeout,
         'transport'      => $transport,
         'app_url'        => $app_url,
-        'contact_to'     => $addr(['contact_form_to', 'support_email', 'mail_from', 'smtp_user']),
-        'admin_email'    => $addr(['admin_email', 'support_email', 'mail_from', 'smtp_user']),
+        'contact_to'     => $addr(['contact_form_to', 'support_email', 'mail_from', 'smtp_user'], true),
+        'admin_email'    => $addr(['admin_email', 'support_email', 'mail_from', 'smtp_user'], true),
         'footer_company' => trim((string) ($cfg['mail_footer_company'] ?? '')),
         'footer_address' => trim((string) ($cfg['mail_footer_address'] ?? '')),
     ];

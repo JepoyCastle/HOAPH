@@ -101,6 +101,19 @@ check(saas_mail_config(['smtp_user' => 'a@example.test', 'smtp_password' => FAKE
 check(saas_mail_config($base_cfg)['contact_to'] === 'hello@example.test', '1.16 Contact form goes to mail_from by default');
 check(saas_mail_config(array_merge($base_cfg, ['contact_form_to' => 'inbox@example.test']))['contact_to'] === 'inbox@example.test', '1.17 contact_form_to overrides it');
 
+// The live platform config: mail_from is a no-reply address, the SMTP login is the real mailbox.
+$live_shape = ['smtp_user' => 'inbox@example.test', 'smtp_pass' => FAKE_SMTP_CREDENTIAL, 'mail_from' => 'noreply@example.test', 'mail_from_name' => 'HOA PH'];
+$c = saas_mail_config($live_shape);
+check($c['from_email'] === 'noreply@example.test', '1.18 A no-reply address is allowed as the visible From');
+check($c['reply_to'] === 'inbox@example.test', '1.19 ...but replies go to the real mailbox (smtp_user), never to the no-reply address');
+check($c['contact_to'] === 'inbox@example.test', '1.20 ...the contact form is delivered to the real mailbox');
+check($c['admin_email'] === 'inbox@example.test', '1.21 ...and so are internal notices');
+$only_noreply = ['smtp_user' => 'noreply@example.test', 'smtp_pass' => FAKE_SMTP_CREDENTIAL, 'mail_from' => 'noreply@example.test'];
+$c = saas_mail_config($only_noreply);
+check($c['reply_to'] === '' && $c['contact_to'] === '' && $c['admin_email'] === '', '1.22 With only no-reply addresses known there is no Reply-To and no delivery target (never a silent black hole)');
+$c = saas_mail_config(array_merge($live_shape, ['support_email' => 'support@example.test']));
+check($c['reply_to'] === 'support@example.test' && $c['contact_to'] === 'support@example.test', '1.23 An explicit support_email still wins');
+
 // ═══ 2. Helpers ═════════════════════════════════════════════════════════════
 echo "\n═══ 2. Helpers ═══\n";
 check(saas_mail_mask_email('jane.doe@example.test') === 'j***@example.test', '2.1 Email masking keeps only the first letter and the domain');
@@ -158,6 +171,14 @@ check(str_contains($html, '14-day free trial') && str_contains($html, 'No credit
 check(!str_contains($html, '{{PLACEHOLDER') && !str_contains($text, '{{PLACEHOLDER'), '3.24 No unfilled placeholder reaches an inbox');
 check(!str_contains($html, 'https://hoaph.site/img') && !preg_match('/<img\b/i', $html), '3.25 No remote images or tracking pixels');
 check(str_contains($html, '/privacy.html') && str_contains($html, '/terms.html'), '3.26 Privacy and Terms links are in the footer');
+
+// No real inbox known: the email is still sent, with no Reply-To and no "write to" line.
+$conf_nr = saas_mail_config($only_noreply);
+saas_mail_outbox_clear();
+saas_send_mail('qa@example.test', 'Ana', saas_mail_tpl_verification('Ana', 'Some HOA', $url, $exp, $conf_nr), ['conf' => $conf_nr]);
+$nr = mime_parts(saas_mail_outbox()[0]['mime'] ?? '');
+check(!preg_match('/^Reply-To:/mi', $nr['headers']), '3.27 No Reply-To header is sent when no real inbox is known');
+check(!str_contains($nr['parts']['text/plain'] ?? '', 'write to noreply'), '3.28 The footer never tells people to write to a no-reply address');
 
 // ═══ 4. Hostile input ═══════════════════════════════════════════════════════
 echo "\n═══ 4. Hostile input ═══\n";

@@ -10,7 +10,7 @@ This file is documentation. It is not deployed.
 | | Today |
 | --- | --- |
 | Platform mail transport | PHPMailer over Gmail SMTP (`smtp_*` in `/etc/hoaph-saas/config.php`) |
-| Visible From | the Gmail address in `mail_from` |
+| Configured From | `mail_from` = `noreply@hoaph.site`. Gmail SMTP rewrites it to the authenticated Gmail account on the wire (what recipients see) unless it is a verified "Send mail as" alias |
 | DNS host for hoaph.site | Namecheap (`pdns1/pdns2.registrar-servers.com`), not Cloudflare |
 | SPF (apex TXT) | `v=spf1 include:spf.efwd.registrar-servers.com ~all` (covers Namecheap email forwarding only) |
 | DMARC (`_dmarc.hoaph.site`) | none |
@@ -36,7 +36,7 @@ New optional keys in `/etc/hoaph-saas/config.php` (none are required; with none 
 | `mail_transport` | `smtp` or `log` (build only, send nothing) | `smtp` |
 | `mail_footer_company`, `mail_footer_address` | printed in the footer only when set | not shown |
 
-Never set `mail_from` to a no-reply address: the contact form's destination falls back to it.
+A no-reply address is fine as `mail_from` (the live value is `noreply@hoaph.site`): it may be the visible From, but Reply-To, the contact-form destination and internal notices skip no-reply addresses and fall back to `smtp_user`, so they always reach a real mailbox. If no real mailbox is known the email still sends, with no Reply-To, and the contact form refuses to run rather than deliver nowhere.
 
 ## 3. Choose how to send
 
