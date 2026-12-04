@@ -52,6 +52,7 @@ putenv('HOAPH_PROVISION_SPAWN=0');
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 
 require_once __DIR__ . '/../php/modules/saas_auth.php';
+require_once __DIR__ . '/../php/modules/saas_wizard.php';   // SAAS_WIZARD_TERMS_VERSION
 
 // ── Configuration ─────────────────────────────────────────────────────────────
 $cfg       = require '/etc/hoaph-saas/config.php';
@@ -165,6 +166,12 @@ CREATE TABLE saas_users (
     is_email_verified   TINYINT(1) DEFAULT 0,
     email_verified_at   DATETIME,
     last_login_at       DATETIME,
+    terms_accepted_at   DATETIME NULL,
+    terms_version       VARCHAR(20) NULL,
+    privacy_accepted_at DATETIME NULL,
+    privacy_version     VARCHAR(20) NULL,
+    consent_ip          VARCHAR(45) NULL,
+    consent_user_agent  VARCHAR(255) NULL,
     created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_tenant (tenant_id)
@@ -234,7 +241,7 @@ $result = handle_saas_register($pdo, [
     'hoa_name'  => 'Acme HOA',
     'full_name' => 'John Doe',
     'email'     => 'john@acme.test',
-    'password'  => 'SecurePass123!',
+    'password'  => 'SecurePass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 assert_eq('success', $result['status'], '1.1 Registration returns success');
 assert_contains('check your email', $result['message'], '1.1 Message mentions email verification');
@@ -276,14 +283,14 @@ foreach (['hoa_name', 'full_name', 'email', 'password'] as $field) {
 
 // 1.3 Invalid email
 $r = handle_saas_register($pdo, [
-    'hoa_name' => 'Test', 'full_name' => 'Test', 'email' => 'not-an-email', 'password' => 'TestPass123!',
+    'hoa_name' => 'Test', 'full_name' => 'Test', 'email' => 'not-an-email', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 assert_eq('error', $r['status'], '1.3 Invalid email returns error');
 assert_contains('Invalid email', $r['message'], '1.3 Error mentions invalid email');
 
 // 1.4 Short password
 $r = handle_saas_register($pdo, [
-    'hoa_name' => 'Test', 'full_name' => 'Test', 'email' => 'short@example.test', 'password' => '1234567',
+    'hoa_name' => 'Test', 'full_name' => 'Test', 'email' => 'short@example.test', 'password' => '1234567', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 assert_eq('error', $r['status'], '1.4 Short password returns error');
 assert_contains('8 characters', $r['message'], '1.4 Error mentions minimum length');
@@ -291,13 +298,13 @@ assert_contains('8 characters', $r['message'], '1.4 Error mentions minimum lengt
 // 1.5 Name too long (>200 chars)
 $long_name = str_repeat('A', 201);
 $r = handle_saas_register($pdo, [
-    'hoa_name' => $long_name, 'full_name' => 'Test', 'email' => 'long@example.test', 'password' => 'TestPass123!',
+    'hoa_name' => $long_name, 'full_name' => 'Test', 'email' => 'long@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 assert_eq('error', $r['status'], '1.5 Name >200 chars returns error');
 
 // 1.6 Duplicate email — returns success (anti-enumeration)
 $r = handle_saas_register($pdo, [
-    'hoa_name' => 'Dupe HOA', 'full_name' => 'Dupe User', 'email' => 'john@acme.test', 'password' => 'AnotherPass123!',
+    'hoa_name' => 'Dupe HOA', 'full_name' => 'Dupe User', 'email' => 'john@acme.test', 'password' => 'AnotherPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 assert_eq('success', $r['status'], '1.6 Duplicate email returns success (anti-enumeration)');
 // Verify no second tenant was created
@@ -309,7 +316,7 @@ $r = handle_saas_register($pdo, [
     'hoa_name'  => "'; DROP TABLE saas_tenants; --",
     'full_name' => "Robert'); DROP TABLE saas_users;--",
     'email'     => 'sqli@example.test',
-    'password'  => 'ValidPass123!',
+    'password'  => 'ValidPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 assert_eq('success', $r['status'], '1.7 SQL injection in names is safely handled');
 // Verify tables still exist
@@ -322,7 +329,7 @@ $r = handle_saas_register($pdo, [
     'hoa_name'  => '<script>alert("xss")</script>',
     'full_name' => '<img onerror=alert(1) src=x>',
     'email'     => 'xss@example.test',
-    'password'  => 'ValidPass123!',
+    'password'  => 'ValidPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 assert_eq('success', $r['status'], '1.8 XSS payloads handled');
 $xss_user = $pdo->query("SELECT full_name FROM saas_users WHERE email = 'xss@example.test'")->fetchColumn();
@@ -337,15 +344,52 @@ assert_eq('acme-hoa', $slug, '1.9 Slug generated correctly from HOA name');
 reset_tables($pdo);
 handle_saas_register($pdo, [
     'hoa_name' => 'Sunshine Village', 'full_name' => 'User One',
-    'email' => 'one@example.test', 'password' => 'TestPass123!',
+    'email' => 'one@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 handle_saas_register($pdo, [
     'hoa_name' => 'Sunshine Village', 'full_name' => 'User Two',
-    'email' => 'two@example.test', 'password' => 'TestPass123!',
+    'email' => 'two@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 $slugs = $pdo->query("SELECT slug FROM saas_tenants ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
 assert_eq('sunshine-village', $slugs[0], '1.10 First slug is base');
 assert_eq('sunshine-village-2', $slugs[1], '1.10 Second slug gets -2 suffix');
+
+// 1.11 Consent is required, and checked before anything else (HOAPH-13)
+reset_tables($pdo);
+$base = ['hoa_name' => 'Consent HOA', 'full_name' => 'Con Sent', 'email' => 'consent@example.test', 'password' => 'TestPass123!'];
+$r = handle_saas_register($pdo, $base);          // no consent keys at all: a stale cached page
+assert_eq('error', $r['status'], '1.11 Registration without consent is refused');
+assert_eq('accept_terms', $r['field'] ?? '', '1.11 The error points at the Terms checkbox');
+assert_contains('reload', $r['message'] ?? '', '1.11 A client that sent no consent keys is told to reload');
+assert_eq(0, (int) $pdo->query('SELECT COUNT(*) FROM saas_tenants')->fetchColumn(), '1.11 No tenant row was created');
+assert_eq(0, (int) $pdo->query('SELECT COUNT(*) FROM saas_users')->fetchColumn(), '1.11 No user row was created');
+
+// 1.12 Both boxes are needed
+$r = handle_saas_register($pdo, $base + ['accept_terms' => true]);
+assert_eq('accept_privacy', $r['field'] ?? '', '1.12 Terms alone is not enough: the Privacy box is required too');
+assert_true(!str_contains($r['message'] ?? '', 'reload'), '1.12 A client that did send the keys is not told to reload');
+
+// 1.13 Anything that is not a real "yes" is refused
+foreach ([false, 0, '0', 'false', ''] as $falsy) {
+    $r = handle_saas_register($pdo, $base + ['accept_terms' => $falsy, 'accept_privacy' => true]);
+    assert_eq('error', $r['status'], '1.13 accept_terms = ' . var_export($falsy, true) . ' is refused');
+}
+assert_eq(0, (int) $pdo->query('SELECT COUNT(*) FROM saas_users')->fetchColumn(), '1.13 Nothing was created by any refused attempt');
+
+// 1.14 The evidence is stored
+$_SERVER['HTTP_USER_AGENT'] = "TestBrowser/1.0\r\n(injected)";
+$r = handle_saas_register($pdo, $base + ['accept_terms' => true, 'accept_privacy' => 'true']);
+unset($_SERVER['HTTP_USER_AGENT']);
+assert_eq('success', $r['status'], '1.14 Registration succeeds with both boxes ticked');
+$u = $pdo->query("SELECT * FROM saas_users WHERE email = 'consent@example.test'")->fetch();
+assert_true($u !== false && $u['terms_accepted_at'] !== null && $u['privacy_accepted_at'] !== null, '1.14 Both acceptance times are recorded');
+assert_eq(SAAS_TERMS_VERSION, $u['terms_version'] ?? null, '1.14 The Terms version is recorded');
+assert_eq(SAAS_PRIVACY_VERSION, $u['privacy_version'] ?? null, '1.14 The Privacy version is recorded');
+assert_eq('127.0.0.1', $u['consent_ip'] ?? null, '1.14 The IP address is recorded');
+assert_true(str_contains((string) ($u['consent_user_agent'] ?? ''), 'TestBrowser/1.0') && !preg_match('/[\r\n]/', (string) ($u['consent_user_agent'] ?? '')), '1.14 The user agent is recorded without control characters');
+
+// 1.15 The registration and wizard Terms versions cannot drift apart
+assert_eq(SAAS_TERMS_VERSION, SAAS_WIZARD_TERMS_VERSION, '1.15 Registration and wizard use the same Terms version');
 
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -700,7 +744,7 @@ $r = handle_saas_register($pdo, [
     'hoa_name'  => 'Barrio Ñoño Résidents',
     'full_name' => 'José García',
     'email'     => 'jose@example.test',
-    'password'  => 'TestPass123!',
+    'password'  => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 assert_eq('success', $r['status'], '8.1 Unicode HOA name registers successfully');
 $slug = $pdo->query("SELECT slug FROM saas_tenants ORDER BY id DESC LIMIT 1")->fetchColumn();
@@ -709,7 +753,7 @@ assert_true(strlen($slug) > 0, '8.1 Slug generated from Unicode name');
 // 8.2 Case-insensitive email
 handle_saas_register($pdo, [
     'hoa_name' => 'Case HOA', 'full_name' => 'User',
-    'email' => 'UPPER@EXAMPLE.TEST', 'password' => 'TestPass123!',
+    'email' => 'UPPER@EXAMPLE.TEST', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 $stored = $pdo->query("SELECT email FROM saas_users WHERE email = 'upper@example.test'")->fetchColumn();
 assert_eq('upper@example.test', $stored, '8.2 Email stored lowercase');
@@ -729,11 +773,11 @@ assert_eq('error', $r['status'], '8.4 Verify on empty DB returns error');
 reset_tables($pdo);
 handle_saas_register($pdo, [
     'hoa_name' => 'HOA Alpha', 'full_name' => 'Alice',
-    'email' => 'alice@example.test', 'password' => 'TestPass123!',
+    'email' => 'alice@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 handle_saas_register($pdo, [
     'hoa_name' => 'HOA Beta', 'full_name' => 'Bob',
-    'email' => 'bob@example.test', 'password' => 'TestPass123!',
+    'email' => 'bob@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 $tenant_count = (int)$pdo->query("SELECT COUNT(*) FROM saas_tenants")->fetchColumn();
 $user_count = (int)$pdo->query("SELECT COUNT(*) FROM saas_users")->fetchColumn();

@@ -102,6 +102,20 @@ const SaasApp = (() => {
         const input = document.getElementById(inputId);
         if (!input) return;
         input.classList.add('is-invalid');
+        if (input.type === 'checkbox') {
+            // A checkbox sits before its label: the message goes after the label, inside .form-check
+            // (clearErrors removes it again).
+            const holder = input.closest('.form-check') || input.parentElement;
+            let cfb = holder.querySelector(':scope > .invalid-feedback');
+            if (!cfb) {
+                cfb = document.createElement('div');
+                cfb.className = 'invalid-feedback d-block';
+                cfb.setAttribute('role', 'alert');
+                holder.appendChild(cfb);
+            }
+            cfb.textContent = message;
+            return;
+        }
         let fb = input.nextElementSibling;
         if (!fb?.classList.contains('invalid-feedback')) {
             fb = document.createElement('div');
@@ -372,6 +386,10 @@ const SaasApp = (() => {
             errors.password = 'Password must be at least 8 characters.';
         if (!data.confirm_password || data.password !== data.confirm_password)
             errors.confirm_password = 'Passwords do not match.';
+        if (!data.accept_terms)
+            errors.accept_terms = 'Please agree to the Terms of Service to continue.';
+        if (!data.accept_privacy)
+            errors.accept_privacy = 'Please confirm you have read the Data Privacy Notice.';
         return { valid: Object.keys(errors).length === 0, errors };
     }
 
@@ -418,12 +436,25 @@ const SaasApp = (() => {
                         <small id="reg-pw-label" class="text-muted"></small>
                     </div>
                 </div>
-                <div class="mb-4">
+                <div class="mb-3">
                     <label for="reg-confirm" class="form-label fw-semibold">
                         <i class="bi bi-lock-fill me-1 text-primary"></i>Confirm Password
                     </label>
                     <input type="password" id="reg-confirm" class="form-control form-control-lg"
                            placeholder="Repeat your password" maxlength="128" autocomplete="new-password">
+                </div>
+                <div class="form-check mb-2">
+                    <input type="checkbox" class="form-check-input" id="reg-accept-terms">
+                    <label for="reg-accept-terms" class="form-check-label">
+                        I agree to the <a href="/terms.html" target="_blank" rel="noopener">Terms of Service</a>.
+                    </label>
+                </div>
+                <div class="form-check mb-4">
+                    <input type="checkbox" class="form-check-input" id="reg-accept-privacy">
+                    <label for="reg-accept-privacy" class="form-check-label">
+                        I have read the <a href="/privacy.html" target="_blank" rel="noopener">Data Privacy Notice</a>
+                        and agree to the processing of my personal data under the Data Privacy Act of 2012 (RA 10173).
+                    </label>
                 </div>
                 <button type="submit" id="reg-submit" class="btn btn-primary btn-lg w-100 fw-semibold">
                     Create My HOA Account <i class="bi bi-arrow-right ms-1"></i>
@@ -482,6 +513,8 @@ const SaasApp = (() => {
                 email:            inputEl('reg-email')?.value.trim().toLowerCase() || '',
                 password:         inputEl('reg-password')?.value || '',
                 confirm_password: inputEl('reg-confirm')?.value || '',
+                accept_terms:     !!inputEl('reg-accept-terms')?.checked,
+                accept_privacy:   !!inputEl('reg-accept-privacy')?.checked,
             };
             const { valid, errors } = validateRegisterForm(data);
             if (!valid) {
@@ -490,6 +523,8 @@ const SaasApp = (() => {
                 if (errors.email)           showFieldError('reg-email', errors.email);
                 if (errors.password)        showFieldError('reg-password', errors.password);
                 if (errors.confirm_password) showFieldError('reg-confirm', errors.confirm_password);
+                if (errors.accept_terms)    showFieldError('reg-accept-terms', errors.accept_terms);
+                if (errors.accept_privacy)  showFieldError('reg-accept-privacy', errors.accept_privacy);
                 return;
             }
             const btn = document.getElementById('reg-submit');
@@ -497,12 +532,14 @@ const SaasApp = (() => {
             const result = await apiRegister({
                 hoa_name: data.hoa_name, full_name: data.full_name,
                 email: data.email, password: data.password,
+                accept_terms: data.accept_terms, accept_privacy: data.accept_privacy,
             });
             setLoading(btn, false);
+            const fieldInputs = { email: 'reg-email', accept_terms: 'reg-accept-terms', accept_privacy: 'reg-accept-privacy' };
             if (result?.status === 'success') {
                 renderRegisterSuccess(appEl(), sanitizeHTML(data.email), result);
-            } else if (result?.field === 'email') {
-                showFieldError('reg-email', result.message);
+            } else if (result?.field && fieldInputs[result.field]) {
+                showFieldError(fieldInputs[result.field], result.message);
             } else {
                 showFormAlert(form, result?.message || 'Registration failed. Please try again.');
             }

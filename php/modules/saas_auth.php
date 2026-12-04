@@ -11,6 +11,14 @@ declare(strict_types=1);
 require_once __DIR__ . '/saas_mail.php';
 require_once __DIR__ . '/saas_provision_queue.php';
 
+/**
+ * Versions of the legal texts a new account agrees to at registration. They must match
+ * the "Effective Date" on terms.html / privacy.html and SAAS_WIZARD_TERMS_VERSION in
+ * saas_wizard.php (which the wizard records at launch). Change them all together.
+ */
+const SAAS_TERMS_VERSION   = '2026.04';
+const SAAS_PRIVACY_VERSION = '2026.04';
+
 require_once dirname(__DIR__) . '/reserved_slugs.php';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -662,6 +670,38 @@ function handle_saas_register(PDO $pdo, array $data): array
         return ['status' => 'error', 'message' => 'Password must be at least 8 characters.'];
     }
 
+    // Consent is required and checked BEFORE anything looks at the database, so the answer
+    // is the same whether or not the email is already registered (no account enumeration).
+    $accept_terms   = filter_var($data['accept_terms'] ?? false, FILTER_VALIDATE_BOOLEAN);
+    $accept_privacy = filter_var($data['accept_privacy'] ?? false, FILTER_VALIDATE_BOOLEAN);
+    // A browser still running the old cached page sends no consent keys and shows no
+    // checkbox; tell it to reload instead of leaving the user stuck.
+    $reload_hint = array_key_exists('accept_terms', $data) ? '' : ' Please reload this page and try again.';
+    if (!$accept_terms) {
+        http_response_code(400);
+        return [
+            'status'  => 'error',
+            'field'   => 'accept_terms',
+            'message' => 'Please agree to the Terms of Service to create your account.' . $reload_hint,
+        ];
+    }
+    if (!$accept_privacy) {
+        http_response_code(400);
+        return [
+            'status'  => 'error',
+            'field'   => 'accept_privacy',
+            'message' => 'Please confirm you have read the Data Privacy Notice.' . $reload_hint,
+        ];
+    }
+    // Evidence of where the agreement came from (the wizard records the same at step 10).
+    $consent_ip = filter_var($_SERVER['REMOTE_ADDR'] ?? '', FILTER_VALIDATE_IP) ?: null;
+    $consent_ua = mb_substr(
+        preg_replace('/[\x00-\x1F\x7F]/u', ' ', (string) ($_SERVER['HTTP_USER_AGENT'] ?? '')) ?? '',
+        0,
+        255,
+        'UTF-8'
+    );
+
     $slug          = ensure_unique_slug($pdo, generate_slug($hoa_name));
     $password_hash = password_hash($password, PASSWORD_BCRYPT);
     $token         = bin2hex(random_bytes(32));
@@ -691,9 +731,16 @@ function handle_saas_register(PDO $pdo, array $data): array
         $tenant_id = (int) $pdo->lastInsertId();
 
         $stmt = $pdo->prepare(
-            'INSERT INTO saas_users (tenant_id, full_name, email, password_hash, role) VALUES (?, ?, ?, ?, ?)'
+            'INSERT INTO saas_users
+                 (tenant_id, full_name, email, password_hash, role,
+                  terms_accepted_at, terms_version, privacy_accepted_at, privacy_version,
+                  consent_ip, consent_user_agent)
+             VALUES (?, ?, ?, ?, ?, NOW(), ?, NOW(), ?, ?, ?)'
         );
-        $stmt->execute([$tenant_id, $full_name, $email, $password_hash, 'owner']);
+        $stmt->execute([
+            $tenant_id, $full_name, $email, $password_hash, 'owner',
+            SAAS_TERMS_VERSION, SAAS_PRIVACY_VERSION, $consent_ip, $consent_ua,
+        ]);
         $user_id = (int) $pdo->lastInsertId();
 
         $stmt = $pdo->prepare(
