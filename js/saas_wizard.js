@@ -228,6 +228,10 @@ const SaasWizard = (() => {
                         : '<button class="btn btn-success btn-lg px-4" id="wizard-launch"><i class="bi bi-rocket-takeoff me-2"></i>Launch My HOA System</button>'}
                 </div>
             </div>
+            <p class="text-center small text-muted mt-3 mb-0">
+                No need to finish today. Each step you save is kept, and your HOA system is already open to use.
+                <a href="#dashboard" class="text-decoration-none">Finish later &rarr;</a>
+            </p>
         </div>`;
 
         renderStepContent();

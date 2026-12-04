@@ -197,8 +197,10 @@ function get_tenant_pdo(PDO $saas_pdo, int $tenant_id): PDO
     $db_slug   = str_replace('-', '_', $safe_slug);
     $config_file = '/etc/hoaph-saas/tenants/hoaph_' . $db_slug . '.php';
     $real_path = realpath($config_file);
+    // Compare with forward slashes and without a drive letter, so the same check holds on the Windows dev box.
+    $real_norm = $real_path === false ? '' : preg_replace('~^[A-Za-z]:~', '', str_replace('\\', '/', $real_path));
 
-    if ($real_path === false || !str_starts_with($real_path, '/etc/hoaph-saas/tenants/')) {
+    if ($real_path === false || !str_starts_with((string) $real_norm, '/etc/hoaph-saas/tenants/')) {
         throw new \RuntimeException('Tenant database configuration not found.');
     }
 
@@ -400,10 +402,21 @@ function handle_saas_get_wizard(PDO $pdo, int $tenant_id): array
         $wizard_settings['smtp_pass'] = '********';
     }
 
-    // Wizard always opens at step 1; users can jump forward via the step
-    // dots once a step has data. This avoids the confusing "why am I on
-    // step 7?" UX when prior testing left settings populated.
+    // Resume where the officer left off: the step after the furthest one they saved (every save records
+    // wizard_step_N_completed_at). A wizard nobody has saved a step in opens at step 1, and a launched one
+    // is not reopened at all. The step dots still let them jump anywhere.
     $step = 1;
+    if (!$already_done) {
+        $last_done = 0;
+        for ($n = 1; $n <= 9; $n++) {
+            if (!empty($rows["wizard_step_{$n}_completed_at"])) {
+                $last_done = $n;
+            }
+        }
+        if ($last_done > 0) {
+            $step = min(10, $last_done + 1);
+        }
+    }
 
     return [
         'status' => 'success',
@@ -537,6 +550,18 @@ function handle_saas_save_wizard(PDO $pdo, int $tenant_id, array $data): array
                  VALUES ('MONTHLY_DUES', 'Monthly Dues', 'Regular monthly homeowner association dues', 'dues', ?, ?, 1, 'monthly', 'active', 1, 1)
                  ON DUPLICATE KEY UPDATE pricing_type = VALUES(pricing_type), unit_amount = VALUES(unit_amount), is_system = 1"
             )->execute([$pt, $ua]);
+        }
+    }
+
+    // Remember how far they got, so the wizard can pick up there next time.
+    if ($current_step >= 1 && $current_step <= 9) {
+        try {
+            $t_pdo->prepare(
+                "INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)
+                 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)"
+            )->execute(["wizard_step_{$current_step}_completed_at", date('Y-m-d H:i:s')]);
+        } catch (\Throwable $e) {
+            error_log("SaaS wizard: could not record step {$current_step} for tenant {$tenant_id}: " . $e->getMessage());
         }
     }
 

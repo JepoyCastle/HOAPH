@@ -108,8 +108,8 @@ HTML;
             define('TENANT_UPLOADS_DIR', '/var/www/hoaph-data/' . $slug . '/uploads');
 
             // ── Access gate ──────────────────────────────────────────────────────
-            // The tenant is open only while the setup wizard is done AND the account is active AND
-            // one of these holds:
+            // The tenant is open only while the account is active AND one of these holds (the setup
+            // wizard is optional: an officer can use the system right after it is provisioned):
             //   - the 14-day free trial, plus the 15-day grace after it, has not run out; or
             //   - a subscription is active or past_due and its paid period, plus 15 days of grace,
             //     has not run out.
@@ -119,7 +119,6 @@ HTML;
             // Philippine times the platform stores. Only positive access is cached.
             $sub_cache_file = '/tmp/hoaph_sub_' . $db_slug . '.json';
             $access_ok = false;
-            $wizard_done = false;
             $lock_reason = 'trial_ended';
 
             // Check cache first (5-minute TTL). Only positive access is cached so a
@@ -129,10 +128,8 @@ HTML;
                 if (is_array($cached)
                     && ($cached['ts'] ?? 0) > time() - 300
                     && !empty($cached['active'])
-                    && !empty($cached['wizard_done'])
                 ) {
                     $access_ok   = true;
-                    $wizard_done = true;
                 } else {
                     @unlink($sub_cache_file);
                 }
@@ -162,7 +159,6 @@ HTML;
                     $stmt->execute(['slug' => $slug]);
                     $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
-                    $wizard_done   = !empty($row) && (int) ($row['wizard_completed'] ?? 0) === 1;
                     $tenant_active = (($row['tenant_status'] ?? '') === 'active');
 
                     $manila = new \DateTimeZone('Asia/Manila');
@@ -182,8 +178,8 @@ HTML;
                     $sub_ok   = in_array((string) ($row['sub_status'] ?? ''), ['active', 'past_due'], true)
                                 && $within_grace($row['sub_period_end'] ?? null);
 
-                    $access_ok = $wizard_done && $tenant_active && ($trial_ok || $sub_ok);
-                    if ($wizard_done && !$tenant_active) {
+                    $access_ok = $tenant_active && ($trial_ok || $sub_ok);
+                    if (!$tenant_active) {
                         $lock_reason = 'suspended';
                     }
                     $saas_pdo = null;
@@ -213,32 +209,12 @@ HTML;
                     exit;
                 }
 
-                if ($access_ok && $wizard_done) {
+                if ($access_ok) {
                     @file_put_contents($sub_cache_file, json_encode([
-                        'active'      => true,
-                        'wizard_done' => true,
-                        'ts'          => time(),
+                        'active' => true,
+                        'ts'     => time(),
                     ]), LOCK_EX);
                 }
-            }
-
-            if (!$wizard_done) {
-                $is_api = (
-                    (isset($_SERVER['HTTP_ACCEPT']) && str_contains($_SERVER['HTTP_ACCEPT'], 'application/json'))
-                    || isset($_SERVER['HTTP_X_CSRF_TOKEN'])
-                );
-                if ($is_api) {
-                    http_response_code(403);
-                    header('Content-Type: application/json; charset=utf-8');
-                    echo json_encode([
-                        'status'  => 'error',
-                        'message' => 'Please complete the setup wizard first.',
-                        'redirect_to' => 'https://hoaph.site/#wizard',
-                    ]);
-                    exit;
-                }
-                header('Location: https://hoaph.site/#wizard', true, 302);
-                exit;
             }
 
             if (!$access_ok) {

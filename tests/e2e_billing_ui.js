@@ -44,7 +44,7 @@ function startServer() {
 
 // ── Canned API ───────────────────────────────────────────────────────────────
 const user = { id: 1, full_name: 'QA Probe', email: 'probe@example.test', role: 'owner' };
-function dashboard({ count, billing, sub = null, trialDays = 10, status = 'active' }) {
+function dashboard({ count, billing, sub = null, trialDays = 10, status = 'active', wizard = true }) {
     return {
         status: 'success',
         data: {
@@ -53,7 +53,7 @@ function dashboard({ count, billing, sub = null, trialDays = 10, status = 'activ
             subscription_summary: sub,
             recent_invoices: [], recent_payments: [],
             stats: { property_count: count, total_paid: '0.00', payment_count: 0 },
-            portal_enabled: true, wizard_completed: true, trial_ends_at: '2026-12-14 00:00:00', trial_days_left: trialDays,
+            portal_enabled: true, wizard_completed: wizard, trial_ends_at: '2026-12-14 00:00:00', trial_days_left: trialDays,
             provisioning: { state: 'ready' }, first_visit: false, billing, csrf_token: 'x'.repeat(64),
         },
     };
@@ -196,6 +196,17 @@ async function text(page, sel) { return (await page.locator(sel).first().innerTe
         t = await text(s.page, 'body');
         check(!/Properties\s*1\b/.test(t), '6.7 an empty registry does not show 1 property');
         check(s.errors.length === 0, '6.8 no console or page errors', s.errors.join(' | '));
+        await s.ctx.close();
+
+        // 7. The setup wizard is optional (HOAPH-16): the HOA system opens even if it was never run
+        s = await scenario(browser, base, 'Dashboard: wizard never run', { dash: dashboard({ count: 12, billing: bill(12), wizard: false }), subResp: subscription({ count: 12 }) });
+        await s.page.goto(base + '/#dashboard');
+        await s.page.waitForSelector('.dash-stat-card', { timeout: 8000 });
+        t = await text(s.page, 'body');
+        check(t.includes('Open HOA System'), '7.1 "Open HOA System" is offered although the wizard was never run');
+        check(t.includes('Finish setup (optional)'), '7.2 the wizard is offered as optional, not required');
+        check(!t.includes('Complete Setup Wizard') && !t.includes('Finish the setup wizard to access'), '7.3 nothing says the wizard is needed to get in');
+        check(s.errors.length === 0, '7.4 no console or page errors', s.errors.join(' | '));
         await s.ctx.close();
     } finally {
         await browser.close();

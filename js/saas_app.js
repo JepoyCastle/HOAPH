@@ -1385,16 +1385,19 @@ const SaasApp = (() => {
         const hasActiveTrial = (Number.parseInt(dd.trial_days_left) || 0) > 0 || (Number.parseInt(dd.setup_grace_days_left) || 0) > 0;
         const canAccessHoa = hasActiveSub || hasActiveTrial;
         const quickActions = [];
-        if (status === 'active' && safeUrl && canAccessHoa && wizardDone) {
+        // The HOA system opens as soon as it is provisioned; the setup wizard is optional and can be finished
+        // (or revisited) at any time.
+        if (status === 'active' && safeUrl && canAccessHoa) {
             quickActions.push({
                 icon: 'bi-box-arrow-up-right', bg: 'bg-success bg-opacity-10 text-success',
                 label: 'Open HOA System', desc: 'Access your management portal',
                 href: safeUrl, external: true,
             });
-        } else if (status === 'active' && safeUrl && canAccessHoa && !wizardDone) {
+        }
+        if (status === 'active' && safeUrl && canAccessHoa && !wizardDone) {
             quickActions.push({
                 icon: 'bi-gear-wide-connected', bg: 'bg-info bg-opacity-10 text-info',
-                label: 'Complete Setup', desc: 'Finish the setup wizard to access your HOA system',
+                label: 'Finish setup (optional)', desc: 'Guided setup for your HOA details, dues and officers',
                 href: '#wizard',
             });
         }
@@ -1435,9 +1438,9 @@ const SaasApp = (() => {
             ? new Date(tenant.created_at).toLocaleDateString('en-PH', { year:'numeric', month:'long', day:'numeric' })
             : '—';
 
-        // ── Instance credentials (for active tenants with active subscription + completed wizard) ──
+        // ── Instance credentials (for active tenants whose access is open) ──
         let credentialsCard = '';
-        if (status === 'active' && safeUrl && canAccessHoa && wizardDone) {
+        if (status === 'active' && safeUrl && canAccessHoa) {
             const safeLogin = sanitizeHTML(tenant.admin_login || user.email);
             credentialsCard = `
             <div class="dash-card">
@@ -1477,17 +1480,15 @@ const SaasApp = (() => {
                             <p><i class="bi bi-building me-1"></i>${safeHoa} &mdash; <span class="text-capitalize">${safePlan}</span> plan ${subStatusPill}</p>
                         </div>
                         ${(() => {
-                            if (status === 'active' && safeUrl && canAccessHoa && wizardDone) {
-                                return `<a href="${safeUrl}" target="_blank" rel="noopener"
+                            if (status === 'active' && safeUrl && canAccessHoa) {
+                                const finish = wizardDone ? '' : `<a href="#wizard"
+                           class="btn btn-outline-light btn-lg fw-semibold ms-2">
+                            <i class="bi bi-gear-wide-connected me-2"></i>Finish setup (optional)
+                        </a>`;
+                                return `<div class="d-flex flex-wrap gap-2"><a href="${safeUrl}" target="_blank" rel="noopener"
                            class="btn btn-light btn-lg fw-semibold text-success">
                             <i class="bi bi-box-arrow-up-right me-2"></i>Open HOA System
-                        </a>`;
-                            }
-                            if (status === 'active' && safeUrl && canAccessHoa) {
-                                return `<a href="#wizard"
-                           class="btn btn-light btn-lg fw-semibold text-info">
-                            <i class="bi bi-gear-wide-connected me-2"></i>Complete Setup Wizard
-                        </a>`;
+                        </a>${finish}</div>`;
                             }
                             return '';
                         })()}
@@ -2656,6 +2657,9 @@ const SaasApp = (() => {
         // Check if subscription blocks deletion
         const sub = state.dashboardData?.subscription_summary;
         const hasActiveSub = sub && ['trialing', 'active', 'past_due'].includes(sub.status);
+        // The homeowner portal is part of the free trial (and its 15-day grace) too, not only of a paid plan.
+        const inTrialOrGrace = (Number.parseInt(state.dashboardData?.trial_days_left) || 0) > 0
+            || (Number.parseInt(state.dashboardData?.setup_grace_days_left) || 0) > 0;
 
         // Pre-compute portal card values
         const portalBadgeClass = portalEnabled ? 'bg-success' : 'bg-secondary';
@@ -2778,7 +2782,7 @@ const SaasApp = (() => {
                 </div>
 
                 <!-- Portal Toggle -->
-                ${isActive && hasActiveSub ? `
+                ${isActive && (hasActiveSub || inTrialOrGrace) ? `
                 <div class="dash-card mb-4">
                     <div class="dash-card-header">
                         <h6><i class="bi bi-globe me-2 text-success"></i>HOA Portal</h6>
@@ -2813,7 +2817,7 @@ const SaasApp = (() => {
                     </div>
                     <div class="dash-card-body text-center py-4">
                         <i class="bi bi-globe fs-1 text-muted d-block mb-2"></i>
-                        <p class="text-muted small mb-0">Portal management is available after subscribing to a plan. <a href="#billing" class="text-primary">View Plans</a></p>
+                        <p class="text-muted small mb-0">Portal management is available during your free trial and with a subscription. Your trial has ended, so please <a href="#billing" class="text-primary">subscribe</a> to keep the portal open.</p>
                     </div>
                 </div>`}
 

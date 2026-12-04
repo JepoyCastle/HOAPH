@@ -168,12 +168,17 @@ check($r['http'] === 403 && ($j['code'] ?? '') === 'account_suspended' && !isset
 $r = request($probe, $host, '/index.php', '');
 check($r['http'] === 403 && str_contains($r['out'], 'suspended') && !str_contains($r['out'], 'Go to billing'), '5.3 officer page: says suspended, no billing button');
 
-echo "\n── 6. The wizard comes first (unchanged)\n";
+echo "
+── 6. The setup wizard is optional: it never opens or closes the door (HOAPH-16)
+";
 setup($pdo, $slug, ahead(5), ['wizard' => 0]);
-$r = request($probe, $host, '/index.php', '');
-check($r['http'] === 302, '6.1 wizard not done: the page redirects to the wizard', (string) $r['http']);
-$r = request($probe, $host, '/php/api.php', 'application/json');
-check($r['http'] === 403 && str_contains($r['out'], 'setup wizard'), '6.2 wizard not done: the API says to finish the wizard');
+all_open('6.1 wizard never run, trial running', $probe, $host, true);
+setup($pdo, $slug, ago(10), ['wizard' => 0]);
+all_open('6.2 wizard never run, inside the grace', $probe, $host, true);
+setup($pdo, $slug, ago(16), ['wizard' => 0]);
+all_open('6.3 wizard never run, trial and grace over: locked all the same', $probe, $host, false);
+setup($pdo, $slug, ago(16), ['wizard' => 1]);
+all_open('6.4 wizard finished, trial and grace over: still locked', $probe, $host, false);
 
 echo "\n── 7. Caching: only access is cached, and only briefly\n";
 setup($pdo, $slug, ahead(5));
