@@ -317,7 +317,7 @@ App.renderSettings = async function (container, tabId = null) {
                                                             ${Array.from({length: 28}, (_, i) => {
                                                                 const d = i + 1;
                                                                 const sel = d === parseInt(this.settings.overdue_reminder_day || '1') ? 'selected' : '';
-                                                                const suffix = d === 1 ? 'st' : d === 2 ? 'nd' : d === 3 ? 'rd' : 'th';
+                                                                const suffix = (d % 100 >= 11 && d % 100 <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[d % 10] || 'th');
                                                                 return '<option value="' + d + '" ' + sel + '>' + d + suffix + '</option>';
                                                             }).join('')}
                                                         </select>
@@ -400,7 +400,7 @@ App.renderSettings = async function (container, tabId = null) {
                                                             ${Array.from({length: 28}, (_, i) => {
                                                                 const d = i + 1;
                                                                 const sel = d === parseInt(this.settings.recurring_invoice_day || '1') ? 'selected' : '';
-                                                                const suffix = d === 1 ? 'st' : d === 2 ? 'nd' : d === 3 ? 'rd' : 'th';
+                                                                const suffix = (d % 100 >= 11 && d % 100 <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[d % 10] || 'th');
                                                                 return '<option value="' + d + '" ' + sel + '>' + d + suffix + '</option>';
                                                             }).join('')}
                                                         </select>
