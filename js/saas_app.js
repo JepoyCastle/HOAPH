@@ -537,7 +537,7 @@ const SaasApp = (() => {
             setLoading(btn, false);
             const fieldInputs = { email: 'reg-email', accept_terms: 'reg-accept-terms', accept_privacy: 'reg-accept-privacy' };
             if (result?.status === 'success') {
-                renderRegisterSuccess(appEl(), sanitizeHTML(data.email), result);
+                renderRegisterSuccess(appEl(), sanitizeHTML(data.email), result, data.email);
             } else if (result?.field && fieldInputs[result.field]) {
                 showFieldError(fieldInputs[result.field], result.message);
             } else {
@@ -548,7 +548,7 @@ const SaasApp = (() => {
 
     // `result` is the register API response. Older responses carry no mail_sent
     // flag; treat those as "sent" so a stale cache never shows a false alarm.
-    function renderRegisterSuccess(container, safeEmail, result) {
+    function renderRegisterSuccess(container, safeEmail, result, rawEmail) {
         const mailSent = result?.mail_sent !== false;
         const sender   = sanitizeHTML(result?.sender || '');
         const hours    = Number(result?.expires_in_hours) || 24;
@@ -567,11 +567,65 @@ const SaasApp = (() => {
             `${status}
              <div class="alert alert-info mb-3">
                  <i class="bi bi-info-circle me-1"></i>
-                 Didn't receive it? Check your spam folder or Promotions tab, or
-                 <a href="#resend" class="alert-link">request a new link</a>.
+                 Didn't receive it? Check your spam folder or Promotions tab, then request a new link below.
              </div>
-             <a href="#login" class="btn btn-outline-primary w-100">Back to Login</a>`,
+             <button type="button" class="btn btn-outline-primary w-100 mb-2" id="reg-resend-btn" disabled>Send a new link</button>
+             <div id="reg-resend-status" class="small text-muted mb-3" role="status" aria-live="polite"></div>
+             <a href="#login" class="btn btn-outline-secondary w-100">Back to Login</a>`,
         );
+        bindResendButton(rawEmail || '', RESEND_COOLDOWN_SECONDS);
+    }
+
+    // The cooldown after the card appears, and after each resend, in seconds. The server
+    // enforces its own limit; this only keeps people from clicking into it.
+    const RESEND_COOLDOWN_SECONDS = 60;
+
+    // "Send a new link" button with a visible countdown (kept in sessionStorage so a
+    // re-render does not reset it) and an inline, screen-reader-announced result.
+    function bindResendButton(rawEmail, initialWaitSeconds) {
+        const btn    = document.getElementById('reg-resend-btn');
+        const status = document.getElementById('reg-resend-status');
+        if (!btn || !status) return;
+        const KEY = 'hoaph_resend_until';
+        let until = 0;
+        try { until = Number(sessionStorage.getItem(KEY)) || 0; } catch { until = 0; }
+        const setUntil = (ms) => {
+            until = ms;
+            try { sessionStorage.setItem(KEY, String(ms)); } catch { /* private mode: the countdown just is not remembered */ }
+        };
+        if (initialWaitSeconds > 0 && until < Date.now()) setUntil(Date.now() + initialWaitSeconds * 1000);
+
+        const tick = () => {
+            if (!document.body.contains(btn)) return;         // the card was replaced
+            const left = Math.ceil((until - Date.now()) / 1000);
+            if (left > 0) {
+                btn.disabled = true;
+                btn.textContent = 'Send a new link (' + left + ' s)';
+                setTimeout(tick, 1000);
+            } else {
+                btn.disabled = false;
+                btn.textContent = 'Send a new link';
+            }
+        };
+
+        btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            status.textContent = 'Sending…';
+            const res = await apiCall('resend_verification', { email: rawEmail }, 'POST', { silent429: true });
+            if (res?.status === 'success') {
+                status.textContent = 'A new link has been sent to ' + rawEmail + ' if it is waiting for verification. '
+                    + 'It can take a few minutes to arrive; check your spam folder too.';
+                setUntil(Date.now() + (Number(res.retry_after) || RESEND_COOLDOWN_SECONDS) * 1000);
+            } else if (res?.code === 'rate_limited') {
+                status.textContent = res.message || 'Please wait a moment before requesting another link.';
+                setUntil(Date.now() + (Number(res.retry_after) || RESEND_COOLDOWN_SECONDS) * 1000);
+            } else {
+                status.textContent = res?.message || 'We could not send the link. Please try again.';
+                setUntil(Date.now());
+            }
+            tick();
+        });
+        tick();
     }
 
     // ─── Login page ──────────────────────────────────────────────────────────
@@ -951,8 +1005,16 @@ const SaasApp = (() => {
             }
             const btn = document.getElementById('resend-submit');
             setLoading(btn, true);
-            await apiResend(email);
+            const res = await apiResend(email);
             setLoading(btn, false);
+            if (res?.code === 'rate_limited') {
+                showFormAlert(form, res.message || 'Please wait a moment before requesting another link.', 'warning');
+                return;
+            }
+            if (res?.status !== 'success') {
+                showFormAlert(form, res?.message || 'We could not send the link. Please try again.');
+                return;
+            }
             form.innerHTML = `
                 <div class="alert alert-success">
                     <i class="bi bi-check-circle me-1"></i>
@@ -2699,7 +2761,7 @@ const SaasApp = (() => {
 
     const API_BASE = 'php/api.php';
 
-    async function apiCall(action, payload = {}, method = 'POST') {
+    async function apiCall(action, payload = {}, method = 'POST', callOpts = {}) {
         try {
             let url = `${API_BASE}?action=${encodeURIComponent(action)}`;
             const opts = { method, credentials: /** @type {RequestCredentials} */ ('same-origin'), headers: {} };
@@ -2722,7 +2784,10 @@ const SaasApp = (() => {
                 Object.defineProperty(data, 'httpStatus', { value: resp.status, enumerable: false });
             }
             if (resp.status === 429) {
-                showToast(data?.message || 'Too many requests. Please wait a moment.', 'warning');
+                // Callers that show the wait inline (resend) pass silent429 to avoid a second, toast message.
+                if (!callOpts.silent429) {
+                    showToast(data?.message || 'Too many requests. Please wait a moment.', 'warning');
+                }
                 return data;
             }
             return data;
@@ -2735,7 +2800,7 @@ const SaasApp = (() => {
     // Auth APIs
     async function apiRegister(data)   { return apiCall('register', data, 'POST'); }
     async function apiLogin(data)      { return apiCall('login', data, 'POST'); }
-    async function apiResend(email)    { return apiCall('resend_verification', { email }, 'POST'); }
+    async function apiResend(email)    { return apiCall('resend_verification', { email }, 'POST', { silent429: true }); }
     async function apiLogout()         { return apiCall('logout', {}, 'POST'); }
     async function apiVerify(token)    { return apiCall('verify_email', { token }, 'GET'); }
     async function apiGetDashboard()   { return apiCall('get_dashboard', {}, 'GET'); }

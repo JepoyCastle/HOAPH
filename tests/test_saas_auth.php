@@ -204,10 +204,21 @@ CREATE TABLE saas_login_attempts (
 echo "  Tables created.\n\n";
 
 // Helper: reset tables between test groups
+$pdo->exec("
+CREATE TABLE saas_rate_events (
+    id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    action        VARCHAR(32)  NOT NULL,
+    subject_hash  CHAR(64)     NOT NULL,
+    created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_sre_lookup (action, subject_hash, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+");
+
 function reset_tables(PDO $pdo): void
 {
     $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
     $pdo->exec('TRUNCATE TABLE saas_login_attempts');
+    $pdo->exec('TRUNCATE TABLE saas_rate_events');
     $pdo->exec('TRUNCATE TABLE saas_email_verifications');
     $pdo->exec('TRUNCATE TABLE saas_users');
     $pdo->exec('TRUNCATE TABLE saas_tenants');
@@ -390,6 +401,16 @@ assert_true(str_contains((string) ($u['consent_user_agent'] ?? ''), 'TestBrowser
 
 // 1.15 The registration and wizard Terms versions cannot drift apart
 assert_eq(SAAS_TERMS_VERSION, SAAS_WIZARD_TERMS_VERSION, '1.15 Registration and wizard use the same Terms version');
+
+// 1.16 Per-network sign-up cap (20 an hour). Twenty events already recorded for this IP:
+reset_tables($pdo);
+$ip_hash = saas_rate_subject_hash('register_ip', '127.0.0.1');
+$ins = $pdo->prepare('INSERT INTO saas_rate_events (action, subject_hash) VALUES (?, ?)');
+for ($i = 0; $i < 20; $i++) { $ins->execute(['register_ip', $ip_hash]); }
+$r = handle_saas_register($pdo, ['hoa_name' => 'Cap HOA', 'full_name' => 'Cap User', 'email' => 'cap@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true]);
+assert_eq('rate_limited', $r['code'] ?? '', '1.16 The 21st sign-up from one network in an hour is refused');
+assert_eq(0, (int) $pdo->query('SELECT COUNT(*) FROM saas_users')->fetchColumn(), '1.16 ...and nothing is created');
+reset_tables($pdo);
 
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -650,7 +671,7 @@ assert_eq(0, $cnt, '5.3 No token created for verified user');
 $r = handle_saas_resend_verification($pdo, ['email' => 'not-valid']);
 assert_eq('error', $r['status'], '5.4 Invalid email returns error');
 
-// 5.5 Cooldown (2 min)
+// 5.5 Cooldown: a second request for the same address within 60 s is refused and says how long to wait
 reset_tables($pdo);
 $pdo->exec("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES ('Cool HOA', 'cool-hoa', 'trial', 'pending_verification')");
 $tid = (int)$pdo->lastInsertId();
@@ -659,16 +680,21 @@ $pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_has
     ->execute([$tid, $hash]);
 $uid = (int)$pdo->lastInsertId();
 
-// First resend creates a token with created_at = NOW()
-handle_saas_resend_verification($pdo, ['email' => 'cool@example.test']);
-$cnt1 = (int)$pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHERE user_id = $uid AND is_used = 0")->fetchColumn();
+saas_mail_outbox_clear();
+$r1 = handle_saas_resend_verification($pdo, ['email' => 'cool@example.test']);
+assert_eq('success', $r1['status'], '5.5 The first resend is accepted');
+assert_eq(SAAS_RESEND_COOLDOWN_SECONDS, $r1['retry_after'] ?? 0, '5.5 The answer tells the client how long to wait');
+$tokens_after_first = (int)$pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHERE user_id = $uid")->fetchColumn();
+assert_eq(1, count(saas_mail_outbox()), '5.5 One email was built');
 
-// Second resend within 2 min should be throttled (no new token)
-handle_saas_resend_verification($pdo, ['email' => 'cool@example.test']);
-$cnt2 = (int)$pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHERE user_id = $uid AND is_used = 0")->fetchColumn();
-assert_eq($cnt1, $cnt2, '5.5 Second resend within 2 min throttled — no new token');
+$r2 = handle_saas_resend_verification($pdo, ['email' => 'cool@example.test']);
+assert_eq('error', $r2['status'], '5.5 A second resend within 60 s is refused');
+assert_eq('rate_limited', $r2['code'] ?? '', '5.5 ...with code rate_limited');
+assert_true(($r2['retry_after'] ?? 0) >= 1 && ($r2['retry_after'] ?? 0) <= SAAS_RESEND_COOLDOWN_SECONDS, '5.5 ...and a retry_after between 1 and 60 (got ' . ($r2['retry_after'] ?? 'none') . ')');
+assert_eq($tokens_after_first, (int)$pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHERE user_id = $uid")->fetchColumn(), '5.5 ...and no new token was created');
+assert_eq(1, count(saas_mail_outbox()), '5.5 ...and no second email was built');
 
-// 5.6 Previous tokens expired on new resend (test with old timestamp)
+// 5.6 Previous tokens are retired when a new link is issued
 reset_tables($pdo);
 $pdo->exec("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES ('Exp HOA 2', 'exp-hoa-2', 'trial', 'pending_verification')");
 $tid = (int)$pdo->lastInsertId();
@@ -676,15 +702,78 @@ $hash = password_hash('TestPass123!', PASSWORD_BCRYPT);
 $pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_hash, role, is_email_verified) VALUES (?, 'Exp User 2', 'exp2@example.test', ?, 'owner', 0)")
     ->execute([$tid, $hash]);
 $uid = (int)$pdo->lastInsertId();
-
-// Insert an old token (3 min ago) so cooldown doesn't apply
-$old_time = date('Y-m-d H:i:s', strtotime('-3 minutes'));
-$pdo->prepare("INSERT INTO saas_email_verifications (user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?)")
-    ->execute([$uid, hash('sha256', 'old-token'), date('Y-m-d H:i:s', strtotime('+24 hours')), $old_time]);
-
+$pdo->prepare("INSERT INTO saas_email_verifications (user_id, token_hash, expires_at) VALUES (?, ?, ?)")
+    ->execute([$uid, hash('sha256', 'old-token'), date('Y-m-d H:i:s', strtotime('+24 hours'))]);
 handle_saas_resend_verification($pdo, ['email' => 'exp2@example.test']);
 $used_count = (int)$pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHERE user_id = $uid AND is_used = 1")->fetchColumn();
 assert_true($used_count >= 1, '5.6 Previous tokens marked as used on new resend');
+assert_eq(1, (int)$pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHERE user_id = $uid AND is_used = 0")->fetchColumn(), '5.6 Exactly one live token remains');
+
+// 5.7 Resend straight after registering works (the old silent 2-minute cooldown swallowed it)
+reset_tables($pdo);
+saas_mail_outbox_clear();
+handle_saas_register($pdo, ['hoa_name' => 'Fresh HOA', 'full_name' => 'Fresh User', 'email' => 'fresh@example.test', 'password' => 'TestPass123!', 'accept_terms' => true, 'accept_privacy' => true]);
+$r = handle_saas_resend_verification($pdo, ['email' => 'fresh@example.test']);
+$fresh_uid = (int)$pdo->query("SELECT id FROM saas_users WHERE email = 'fresh@example.test'")->fetchColumn();
+assert_eq('success', $r['status'], '5.7 Resend right after registering is accepted');
+assert_eq(2, count(saas_mail_outbox()), '5.7 A second email really goes out');
+assert_eq(2, (int)$pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHERE user_id = $fresh_uid")->fetchColumn(), '5.7 Two tokens exist');
+assert_eq(1, (int)$pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHERE user_id = $fresh_uid AND is_used = 0")->fetchColumn(), '5.7 ...and only the newest is live (the first link is retired)');
+
+// 5.8 No oracle: an unknown address is limited exactly like a known one
+reset_tables($pdo);
+$a = handle_saas_resend_verification($pdo, ['email' => 'ghost@example.test']);
+$b = handle_saas_resend_verification($pdo, ['email' => 'ghost@example.test']);
+assert_eq('success', $a['status'], '5.8 First request for an unknown address looks like any other');
+assert_eq('rate_limited', $b['code'] ?? '', '5.8 A second one is rate limited, same as for a real address');
+
+// 5.9 Events older than the window do not count
+reset_tables($pdo);
+$pdo->prepare("INSERT INTO saas_rate_events (action, subject_hash, created_at) VALUES ('resend_email', ?, DATE_SUB(NOW(), INTERVAL 61 SECOND))")
+    ->execute([saas_rate_subject_hash('resend_email', 'old@example.test')]);
+$r = handle_saas_resend_verification($pdo, ['email' => 'old@example.test']);
+assert_eq('success', $r['status'], '5.9 A request 61 s after the last one is allowed');
+
+// 5.10 Per-network cap: 10 an hour across different addresses
+reset_tables($pdo);
+$all_ok = true;
+for ($i = 1; $i <= 10; $i++) {
+    $x = handle_saas_resend_verification($pdo, ['email' => "net$i@example.test"]);
+    $all_ok = $all_ok && ($x['status'] ?? '') === 'success';
+}
+assert_true($all_ok, '5.10 Ten requests from one network are accepted');
+$x = handle_saas_resend_verification($pdo, ['email' => 'net11@example.test']);
+assert_eq('rate_limited', $x['code'] ?? '', '5.10 The 11th from the same network in an hour is refused');
+
+// 5.11 Daily cap per address AND network (5 a day) cannot be used to lock someone else out
+reset_tables($pdo);
+$ins = $pdo->prepare('INSERT INTO saas_rate_events (action, subject_hash) VALUES (?, ?)');
+for ($i = 0; $i < 5; $i++) { $ins->execute(['resend_email_day', saas_rate_subject_hash('resend_email_day', 'victim@example.test|127.0.0.1')]); }
+$x = handle_saas_resend_verification($pdo, ['email' => 'victim@example.test']);
+assert_eq('rate_limited', $x['code'] ?? '', '5.11 The 6th request in a day from the same network for one address is refused');
+assert_true(($x['retry_after'] ?? 0) > SAAS_RESEND_COOLDOWN_SECONDS, '5.11 ...with a wait longer than the minute cooldown');
+// The 60-second per-address cooldown and the per-network cap are separate buckets (the cooldown is
+// deliberately per address, across networks: it is what stops mail-bombing a victim). Clear those two
+// so this check isolates the DAILY bucket, which must be per address AND network:
+$pdo->exec("DELETE FROM saas_rate_events WHERE action IN ('resend_email', 'resend_ip')");
+$_SERVER['REMOTE_ADDR'] = '203.0.113.9';   // a different network, same address
+$x = handle_saas_resend_verification($pdo, ['email' => 'victim@example.test']);
+assert_eq('success', $x['status'], '5.11 The daily cap is per network: the same address from ANOTHER network is not locked out by someone else\'s requests');
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+
+// 5.12 The limiter fails open if its table is missing (a late migration must not block sign-ups)
+$pdo->exec('RENAME TABLE saas_rate_events TO saas_rate_events_hidden');
+$wait = @saas_rate_limit_hit($pdo, 'resend_email', 'anyone@example.test', 1, 60);
+$pdo->exec('RENAME TABLE saas_rate_events_hidden TO saas_rate_events');
+assert_eq(0, $wait, '5.12 With the table missing the limiter allows the request');
+
+// 5.13 Raw addresses are never stored
+reset_tables($pdo);
+handle_saas_resend_verification($pdo, ['email' => 'private@example.test']);
+$stored = $pdo->query('SELECT subject_hash FROM saas_rate_events')->fetchAll(PDO::FETCH_COLUMN);
+assert_true(count($stored) >= 3 && count(array_filter($stored, static fn ($h) => preg_match('/^[a-f0-9]{64}$/', (string) $h) === 1)) === count($stored), '5.13 Only 64-hex hashes are stored');
+assert_eq(0, (int)$pdo->query("SELECT COUNT(*) FROM saas_rate_events WHERE subject_hash LIKE '%@%' OR subject_hash LIKE '%127.0.0.1%'")->fetchColumn(), '5.13 No raw email or IP address appears in the table');
+assert_true(saas_rate_subject_hash('resend_email', 'A@x.test') === saas_rate_subject_hash('resend_email', 'a@x.test'), '5.13 Hashing is case-insensitive for addresses');
 
 
 // ══════════════════════════════════════════════════════════════════════════════

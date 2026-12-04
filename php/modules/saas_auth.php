@@ -114,6 +114,126 @@ function send_email_change_confirmation(string $to_email, string $to_name, strin
     );
 }
 
+/** Seconds a client must wait between "Request a new link" clicks for one address. */
+const SAAS_RESEND_COOLDOWN_SECONDS = 60;
+
+/**
+ * Secret used to hash rate-limit subjects (emails, IP addresses) before they are stored.
+ * The config key rate_limit_secret if set; otherwise a key derived from secrets already in
+ * the platform config, so nothing has to be added by hand. Never logged or returned.
+ */
+function saas_rate_limit_secret(): string
+{
+    static $secret = null;
+    if ($secret !== null) {
+        return $secret;
+    }
+    $path = '/etc/hoaph-saas/config.php';
+    $cfg  = is_file($path) ? require $path : [];
+    $cfg  = is_array($cfg) ? $cfg : [];
+    $own  = isset($cfg['rate_limit_secret']) && is_string($cfg['rate_limit_secret']) ? $cfg['rate_limit_secret'] : '';
+    $secret = strlen($own) >= 16
+        ? $own
+        : hash('sha256', 'hoaph-rate-limit|' . (string) ($cfg['db_pass'] ?? '') . '|' . (string) ($cfg['smtp_pass'] ?? $cfg['smtp_password'] ?? ''));
+    return $secret;
+}
+
+/** HMAC of a rate-limit subject; raw emails and IP addresses are never stored. */
+function saas_rate_subject_hash(string $action, string $subject): string
+{
+    return hash_hmac('sha256', $action . '|' . strtolower($subject), saas_rate_limit_secret());
+}
+
+/**
+ * Sliding-window request limiter.
+ *
+ * Counts the allowed requests for ($action, $subject) in the last $window_s seconds. Under
+ * the limit it records this request and returns 0. At the limit it records nothing and
+ * returns the seconds until a slot frees up. Windows are computed in SQL (NOW()), so PHP's
+ * Asia/Manila clock cannot skew them. Fails OPEN: if the table is missing or the query
+ * fails the request is allowed and the problem is logged, so a late migration never blocks
+ * sign-ups.
+ *
+ * @return int 0 = allowed; otherwise seconds to wait
+ */
+function saas_rate_limit_hit(PDO $pdo, string $action, string $subject, int $max, int $window_s): int
+{
+    try {
+        $hash = saas_rate_subject_hash($action, $subject);
+        $st = $pdo->prepare(
+            'SELECT COUNT(*) AS n, TIMESTAMPDIFF(SECOND, MIN(created_at), NOW()) AS age
+               FROM saas_rate_events
+              WHERE action = ? AND subject_hash = ? AND created_at > DATE_SUB(NOW(), INTERVAL ? SECOND)'
+        );
+        $st->execute([$action, $hash, $window_s]);
+        $row = $st->fetch();
+        if ($row && (int) $row['n'] >= $max) {
+            return max(1, $window_s - (int) $row['age']);
+        }
+        $pdo->prepare('INSERT INTO saas_rate_events (action, subject_hash) VALUES (?, ?)')->execute([$action, $hash]);
+        if (random_int(1, 100) === 1) {
+            $pdo->exec('DELETE FROM saas_rate_events WHERE created_at < DATE_SUB(NOW(), INTERVAL 2 DAY) LIMIT 1000');
+        }
+        return 0;
+    } catch (\Throwable $e) {
+        error_log('saas_rate_limit_hit failed open (' . $action . '): ' . $e->getMessage());
+        return 0;
+    }
+}
+
+/** "45 seconds", "12 minutes", "5 hours". */
+function saas_wait_text(int $seconds): string
+{
+    if ($seconds < 90) {
+        return $seconds . ' second' . ($seconds === 1 ? '' : 's');
+    }
+    if ($seconds < 5400) {
+        $m = (int) ceil($seconds / 60);
+        return $m . ' minute' . ($m === 1 ? '' : 's');
+    }
+    $h = (int) ceil($seconds / 3600);
+    return $h . ' hour' . ($h === 1 ? '' : 's');
+}
+
+/**
+ * The 429 answer for a refused request. Never says which limit was hit or whether the
+ * address exists.
+ *
+ * @return array{status:string,code:string,retry_after:int,message:string}
+ */
+function saas_rate_limited(int $retry_after, ?string $message = null): array
+{
+    http_response_code(429);
+    if (!headers_sent()) {
+        header('Retry-After: ' . $retry_after);
+    }
+    return [
+        'status'      => 'error',
+        'code'        => 'rate_limited',
+        'retry_after' => $retry_after,
+        'message'     => $message ?? ('Please wait ' . saas_wait_text($retry_after) . ' before requesting another link.'),
+    ];
+}
+
+/**
+ * Issue a fresh verification link for an existing account and email it. Earlier links
+ * stop working. The one place that mints a verification token for an existing user.
+ *
+ * @return bool false if the email could not be sent (the token exists either way)
+ */
+function saas_issue_verification(PDO $pdo, int $user_id, string $email, string $name, string $hoa_name = ''): bool
+{
+    $pdo->prepare('UPDATE saas_email_verifications SET is_used = 1 WHERE user_id = ? AND is_used = 0')
+        ->execute([$user_id]);
+
+    $token      = bin2hex(random_bytes(32));
+    $expires_ts = time() + SAAS_VERIFY_TTL_HOURS * 3600;
+    $pdo->prepare('INSERT INTO saas_email_verifications (user_id, token_hash, expires_at) VALUES (?, ?, ?)')
+        ->execute([$user_id, hash('sha256', $token), date('Y-m-d H:i:s', $expires_ts)]);
+
+    return send_verification_email($email, $name, $token, $hoa_name, $expires_ts);
+}
+
 /**
  * MySQL identifiers for a tenant.
  * Database names may be 64 characters. Account names may be 32.
@@ -702,6 +822,13 @@ function handle_saas_register(PDO $pdo, array $data): array
         'UTF-8'
     );
 
+    // Per-network cap on sign-ups. Applied to every request that got this far, identically,
+    // so it tells an attacker nothing about which addresses are registered.
+    $wait = saas_rate_limit_hit($pdo, 'register_ip', (string) ($_SERVER['REMOTE_ADDR'] ?? ''), 20, 3600);
+    if ($wait > 0) {
+        return saas_rate_limited($wait, 'Too many sign-ups from this network. Please try again in ' . saas_wait_text($wait) . '.');
+    }
+
     $slug          = ensure_unique_slug($pdo, generate_slug($hoa_name));
     $password_hash = password_hash($password, PASSWORD_BCRYPT);
     $token         = bin2hex(random_bytes(32));
@@ -1002,11 +1129,16 @@ function handle_saas_verify_email(PDO $pdo, array $data): array
 
 /**
  * Resend a verification email to an unverified address.
- * Always returns success to prevent user enumeration.
+ *
+ * Answers the same for unknown, verified and unverified addresses, so it cannot be used to
+ * find out which emails are registered. Abuse limits run BEFORE the lookup, identically
+ * for every address: 1 per minute per address, 5 a day per address and network, 10 an
+ * hour per network. The daily cap is keyed on address AND network so a stranger cannot
+ * lock a victim out of their own verification link.
  *
  * @param PDO   $pdo
  * @param array $data { email: string }
- * @return array{ status: string, message: string }
+ * @return array{ status: string, message: string, retry_after?: int, code?: string }
  */
 function handle_saas_resend_verification(PDO $pdo, array $data): array
 {
@@ -1017,6 +1149,14 @@ function handle_saas_resend_verification(PDO $pdo, array $data): array
         return ['status' => 'error', 'message' => 'Invalid email address.'];
     }
 
+    $ip   = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+    $wait = saas_rate_limit_hit($pdo, 'resend_ip', $ip, 10, 3600)
+        ?: saas_rate_limit_hit($pdo, 'resend_email', $email, 1, SAAS_RESEND_COOLDOWN_SECONDS)
+        ?: saas_rate_limit_hit($pdo, 'resend_email_day', $email . '|' . $ip, 5, 86400);
+    if ($wait > 0) {
+        return saas_rate_limited($wait);
+    }
+
     $stmt = $pdo->prepare(
         'SELECT u.id, u.full_name, u.is_email_verified, t.hoa_name
            FROM saas_users u LEFT JOIN saas_tenants t ON t.id = u.tenant_id
@@ -1025,34 +1165,19 @@ function handle_saas_resend_verification(PDO $pdo, array $data): array
     $stmt->execute([$email]);
     $user = $stmt->fetch();
 
-    // Prevent user enumeration — always return same message
-    $generic = ['status' => 'success', 'message' => 'If an unverified account exists for that email, a new link has been sent.'];
+    // Prevent user enumeration: always the same answer.
+    $generic = [
+        'status'      => 'success',
+        'message'     => 'If an unverified account exists for that email, a new link has been sent.',
+        'retry_after' => SAAS_RESEND_COOLDOWN_SECONDS,
+    ];
     if (!$user || (bool) $user['is_email_verified']) {
         return $generic;
     }
 
-    // 2-minute cooldown to prevent email flooding
-    $stmt = $pdo->prepare(
-        'SELECT created_at FROM saas_email_verifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 1'
-    );
-    $stmt->execute([$user['id']]);
-    $last_sent = $stmt->fetchColumn();
-    if ($last_sent && (time() - strtotime($last_sent)) < 120) {
-        return $generic; // silently throttle — don't reveal cooldown timing
+    if (!saas_issue_verification($pdo, (int) $user['id'], $email, (string) $user['full_name'], (string) ($user['hoa_name'] ?? ''))) {
+        error_log('SaaS resend: the verification email could not be sent to ' . saas_mail_mask_email($email));
     }
-
-    // Expire all previous tokens for this user
-    $pdo->prepare('UPDATE saas_email_verifications SET is_used = 1 WHERE user_id = ?')
-        ->execute([$user['id']]);
-
-    $token      = bin2hex(random_bytes(32));
-    $token_hash = hash('sha256', $token);      // store hash only
-    $expires_ts = time() + SAAS_VERIFY_TTL_HOURS * 3600;
-    $expires_at = date('Y-m-d H:i:s', $expires_ts);
-    $pdo->prepare('INSERT INTO saas_email_verifications (user_id, token_hash, expires_at) VALUES (?, ?, ?)')
-        ->execute([$user['id'], $token_hash, $expires_at]);
-
-    send_verification_email($email, $user['full_name'], $token, (string) ($user['hoa_name'] ?? ''), $expires_ts);
 
     return $generic;
 }
