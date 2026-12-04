@@ -78,3 +78,27 @@ The structural fix is a wildcard certificate (`*.hoaph.site` + `hoaph.site`) iss
 ## Rollback
 
 `systemctl disable --now hoaph-provision.timer`, then restore `php/`, `js/`, `index.html` and `.htaccess` from the deploy backup (`ROLLBACK.sh` in the backup folder). The new columns are additive; keep them, or run `migrations/rollback_046_saas_async_provisioning.sql`. Tenants waiting in `pending_provisioning` are then provisioned by the old inline path the next time they open the dashboard.
+
+## The schema seed is the demo HOA (HOAPH-15)
+
+`/opt/hoaph-saas/provisioning/schema.sql` (server only, 100+ tables) is regenerated from the demo database by
+`scripts/_regen_schema.sh`, so every new tenant database starts with the demo's own settings and catalog rows.
+Two layers keep that from leaking into a real HOA, both in `provision_tenant_run` (first schema import only):
+
+1. The identity block (company name, contact email, address, phone, TIN, logo, billing start) is set or blanked.
+2. `saas_neutralize_tenant_seed()` (`php/modules/saas_auth.php`) clears everything else that would be wrong: the
+   demo SMTP (host, user, password), the demo dues and membership rates (settings and catalog), the invoice counter,
+   the 1500-property cap, `setup_wizard_completed`, the Terms version and the stray `test` product. Every change is
+   guarded by "the value is still exactly the demo value", so a re-run, or anything an officer typed, is never touched.
+
+If the demo database gains a new demo-only value, add it to `saas_neutralize_tenant_seed()` and to
+`tests/test_onboarding_seed.php`; regenerating the dump does not remove it by itself. Tenants provisioned before this
+change still hold the old seed. `hoaph_smtp_is_placeholder()` (`app/php/modules/email.php`) makes the demo SMTP values
+count as "no own mail server", so those tenants fall back to the platform mailbox too.
+
+## The setup wizard is optional (HOAPH-16)
+
+`app/php/tenant_resolver.php` no longer looks at `saas_tenants.wizard_completed`: a provisioned tenant is open to its
+officer straight away (the first superadmin is created at provisioning) and the wizard is "Finish setup (optional)".
+Each saved step stamps `wizard_step_N_completed_at` in the HOA's `settings`; `get_wizard` resumes at the step after the
+furthest one saved. The trial lock still applies either way.
