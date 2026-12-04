@@ -109,7 +109,7 @@ App.renderSettings = async function (container, tabId = null) {
                                     </div>
                                     <div class="col-12">
                                         <label class="form-label">Property cap</label>
-                                        <p class="form-text mb-0">Community includes 500 properties at the flat price. Above that, the per-property add-on applies. 999,999 is the system maximum, not your bill.</p>
+                                        <p class="form-text mb-0">There is no limit on properties. You pay 5 pesos for each property in your registry, each month, after the free trial. See Billing at hoaph.site.</p>
                                     </div>
                                     <div class="col-md-6">
                                         <label class="form-label">HOA Address</label>

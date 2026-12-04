@@ -704,11 +704,8 @@ const SaasWizard = (() => {
                 const isLocked = !!m.required;
                 const isFaded = !effectiveChecked && !!m.requires && !parentChecked;
 
-                const planColors = { starter: 'primary', professional: 'success', enterprise: 'dark' };
-                const planLabels = { starter: 'Starter', professional: 'Professional', enterprise: 'Enterprise' };
-                const planBadge = m.plan && m.plan !== 'starter'
-                    ? ` <span class="badge bg-${planColors[m.plan]}-subtle text-${planColors[m.plan]} border border-${planColors[m.plan]}-subtle" style="font-size:0.6rem;vertical-align:middle;">${planLabels[m.plan]}</span>`
-                    : '';
+                // There are no plan tiers: every module is included in the one per-property price.
+                const planBadge = '';
 
                 let badge = '';
                 if (m.required) badge = ' <span class="badge bg-success-subtle text-success">Required</span>';
@@ -737,22 +734,18 @@ const SaasWizard = (() => {
         return `
         <div class="alert alert-info alert-dismissible fade show small" role="alert">
             <i class="bi bi-lightbulb me-1"></i> Enable only the modules you need now. You can turn others on anytime later.
-            <span class="d-block mt-1"><i class="bi bi-gift me-1"></i> Features marked <span class="badge bg-success-subtle text-success border border-success-subtle" style="font-size:0.6rem">Professional</span> or <span class="badge bg-dark-subtle text-dark border border-dark-subtle" style="font-size:0.6rem">Enterprise</span> are available free during your trial. After trial, they require the corresponding plan.</span>
+            <span class="d-block mt-1"><i class="bi bi-gift me-1"></i> Every module is included in the one price: ₱5 per property per month after your 14-day free trial.</span>
             <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
         </div>
         <h5 class="fw-bold mb-0"><i class="bi bi-grid-3x3 me-2 text-success"></i>System Modules</h5>
-        <p class="form-text">Property cap: Community includes 500 properties at the flat price. Above that, the per-property add-on applies. 999,999 is the system maximum, not your bill.</p>
+        <p class="form-text">There is no limit on properties. After your free trial you pay ₱5 for each property in your registry, each month.</p>
         ${groupsHtml}
         <hr class="my-3">
         <h5 class="fw-bold mb-3"><i class="bi bi-toggles me-2 text-success"></i>Feature Flags</h5>
         <div class="row g-2">
             ${features.map(f => {
                 const checked = s[f.key] !== undefined ? s[f.key] === '1' : f.default;
-                const fPlanColors = { starter: 'primary', professional: 'success', enterprise: 'dark' };
-                const fPlanLabels = { starter: 'Starter', professional: 'Professional', enterprise: 'Enterprise' };
-                const fPlanBadge = f.plan && f.plan !== 'starter'
-                    ? ` <span class="badge bg-${fPlanColors[f.plan]}-subtle text-${fPlanColors[f.plan]} border border-${fPlanColors[f.plan]}-subtle" style="font-size:0.6rem;vertical-align:middle;">${fPlanLabels[f.plan]}</span>`
-                    : '';
+                const fPlanBadge = '';
                 return `
                 <div class="col-md-6">
                     <div class="card h-100 ${checked ? 'border-success' : ''}">
@@ -1233,7 +1226,7 @@ const SaasWizard = (() => {
                 <div class="form-check">
                     <input class="form-check-input" type="checkbox" id="wiz-accept-terms" ${wiz.acceptTerms ? 'checked' : ''}>
                     <label class="form-check-label small" for="wiz-accept-terms">
-                        I have read and agree to the <a href="/terms.html" target="_blank">Terms of Service</a> (version ${esc(wiz.termsVersion || '2026.04')}).
+                        I have read and agree to the <a href="/terms.html" target="_blank">Terms of Service</a> (version ${esc(wiz.termsVersion || '2026.12')}).
                     </label>
                 </div>
             </div>

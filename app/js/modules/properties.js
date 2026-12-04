@@ -944,7 +944,7 @@ App.renderPropertiesPage = async function (container) {
                                 <div class="flex-grow-1">
                                     <strong>${pct >= 100 ? 'Property limit reached!' : 'Approaching property limit'}</strong>
                                     &mdash; ${limitCurrent} of ${limitMax} properties used (${limitRemaining} remaining).
-                                    ${pct >= 100 ? ' Upgrade your plan to add more properties.' : ''}
+                                    ${pct >= 100 ? ' Please contact support to raise the limit.' : ''}
                                     <div class="progress mt-1" style="height:4px">
                                         <div class="progress-bar ${barColor}" style="width:${Math.min(pct, 100)}%"></div>
                                     </div>

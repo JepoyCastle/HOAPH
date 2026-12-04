@@ -91,7 +91,7 @@ const SAAS_WIZARD_OFFICER_ROLE_MAP = [
 ];
 
 /** Current Terms-of-Service version the wizard requires acceptance of. */
-const SAAS_WIZARD_TERMS_VERSION = '2026.04';
+const SAAS_WIZARD_TERMS_VERSION = '2026.12';
 
 /** Validation rules for specific keys. */
 const SAAS_WIZARD_VALIDATION = [

@@ -415,7 +415,7 @@ const SaasApp = (() => {
 
     function renderRegisterPage(container) {
         const body = `
-            <p class="text-muted mb-4">Create your HOA management account — it's free to start.</p>
+            <p class="text-muted mb-4">Start your 14-day free trial. No credit card required.</p>
             <form id="register-form" novalidate>
                 <div class="mb-3">
                     <label for="reg-hoa-name" class="form-label fw-semibold">

@@ -16,8 +16,8 @@ require_once __DIR__ . '/saas_provision_queue.php';
  * the "Effective Date" on terms.html / privacy.html and SAAS_WIZARD_TERMS_VERSION in
  * saas_wizard.php (which the wizard records at launch). Change them all together.
  */
-const SAAS_TERMS_VERSION   = '2026.04';
-const SAAS_PRIVACY_VERSION = '2026.04';
+const SAAS_TERMS_VERSION   = '2026.12';
+const SAAS_PRIVACY_VERSION = '2026.12';
 
 require_once dirname(__DIR__) . '/reserved_slugs.php';
 

@@ -2171,7 +2171,7 @@ const ROADMAP_DATA = [
     {
         id: 61, cat: 'Administration & AI', icon: 'clock-history', status: 'done', effort: '-',
         name: '14-Day Free Trial System',
-        desc: 'Every new tenant gets a 14-day free trial automatically on registration, regardless of subscription. Subscribing adds +15 days. Trial status shown on dashboard with countdown. HOA access blocked when trial expires and no active subscription.',
+        desc: 'Every new tenant gets a 14-day free trial automatically on registration, regardless of subscription, then a 15-day grace period to subscribe. Trial status shown on dashboard with countdown. HOA access pauses when the grace period ends and there is no active subscription.',
         capabilities: ['14-day trial auto-created on tenant provisioning', '+15 day extension on first payment', 'Trial days countdown on dashboard stat card', 'Trial/expired status pills and alert banners', 'Tenant resolver gate: wizard + (trial OR subscription)', 'Subscription cache with wizard_done flag'],
         impactedModules: ['SaaS Auth', 'SaaS Billing', 'SaaS Dashboard', 'Tenant Resolver'],
         dep: ''

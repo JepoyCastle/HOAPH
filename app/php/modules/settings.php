@@ -453,7 +453,7 @@ function handle_import_data(PDO $pdo, array $data, int $user_id, string $role, b
                     'status'  => 'error',
                     'message' => "Property limit reached. Your plan allows {$maxProp} properties "
                         . "(currently {$currentCount}). This import would add {$newInserts} new properties "
-                        . "but only {$remaining} slots remain. Please upgrade your plan or reduce the import file.",
+                        . "but only {$remaining} slots remain. Please contact support or reduce the import file.",
                 ];
             }
         }

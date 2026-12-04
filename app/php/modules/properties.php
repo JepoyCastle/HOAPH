@@ -577,7 +577,7 @@ function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, 
             return [
                 'status' => 'error',
                 'message' => "Property limit reached ({$limit['max']})."
-                    . ' Upgrade your plan to add more.',
+                    . ' Please contact support to raise the limit.',
             ];
         }
 
