@@ -214,7 +214,17 @@ const SaasWizard = (() => {
                 <div class="card-body p-4" id="wizard-step-content"></div>
             </div>
 
-            <!-- Navigation -->
+            <!-- Navigation: stays at the bottom of the screen, so Save & Continue is never below the fold -->
+            <style>
+                #wizard-nav { position: sticky; bottom: 0; z-index: 5; background: #fff; padding: 0.75rem 0.9rem;
+                              border-top: 1px solid #e2e8f0; border-radius: 0 0 .5rem .5rem; margin-left: -4px; margin-right: -4px; }
+                @media (max-width: 575.98px) {
+                    #wizard-stepper .wizard-step-line { display: none; }
+                    #wizard-stepper { gap: 0.25rem !important; }
+                    #wizard-stepper .wizard-step-dot { width: 28px !important; height: 28px !important; font-size: 0.7rem !important; }
+                    #wizard-nav .btn { padding-left: .75rem; padding-right: .75rem; }
+                }
+            </style>
             <div class="d-flex justify-content-between align-items-center mt-3" id="wizard-nav">
                 <div>
                     ${wiz.currentStep > 1
@@ -1323,44 +1333,82 @@ const SaasWizard = (() => {
     }
 
     // -- Validate Step Data -------------------------------------------------
+    // Returns the message for the first problem on this step, or null. The id of the field it is about is left in
+    // wiz.errorField so the caller can mark that exact field (see markFieldError).
     function validateStep(step, data) {
+        wiz.errorField = null;
+        const bad = (field, message) => { wiz.errorField = field; return message; };
         switch (step) {
             case 1:
-                if (!data.company_name) return 'Please enter your HOA / Subdivision name.';
-                if (!data.hoa_contact_email) return 'Please enter a contact email address.';
+                if (!data.company_name) return bad('wiz-company-name', 'Please enter your HOA / Subdivision name.');
+                if (!data.hoa_contact_email) return bad('wiz-contact-email', 'Please enter a contact email address.');
                 if (data.hoa_contact_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.hoa_contact_email))
-                    return 'Please enter a valid email address.';
+                    return bad('wiz-contact-email', 'Please enter a valid email address.');
                 break;
             case 3:
-                if (parseFloat(data.penalty_rate) < 0 || parseFloat(data.late_fee_percentage) < 0) {
-                    return 'Penalty and late-fee rates cannot be negative.';
-                }
+                if (parseFloat(data.penalty_rate) < 0) return bad('wiz-penalty-rate', 'Penalty and late-fee rates cannot be negative.');
+                if (parseFloat(data.late_fee_percentage) < 0) return bad('wiz-late-pct', 'Penalty and late-fee rates cannot be negative.');
                 break;
             case 2:
-                if (!data.hoa_billing_start_month || !data.hoa_billing_start_year ||
+                if (!data.hoa_billing_start_month) return bad('wiz-hoa-start-month', 'Please set a valid HOA billing start month and year.');
+                if (!data.hoa_billing_start_year ||
                     parseInt(data.hoa_billing_start_year) < 2000 || parseInt(data.hoa_billing_start_year) > 2100)
-                    return 'Please set a valid HOA billing start month and year.';
+                    return bad('wiz-hoa-start-year', 'Please set a valid HOA billing start month and year.');
                 if (!data.delinquency_unpaid_months_threshold || parseInt(data.delinquency_unpaid_months_threshold) < 1)
-                    return 'Delinquency threshold must be at least 1 month.';
+                    return bad('wiz-delinq-threshold', 'Delinquency threshold must be at least 1 month.');
                 if (data.dues_billing_mode === 'per_sqm' && (!data.pesos_per_sqm || parseFloat(data.pesos_per_sqm) <= 0))
-                    return 'Please enter a valid rate per square meter.';
+                    return bad('wiz-per-sqm', 'Please enter a valid rate per square meter.');
                 if (data.dues_billing_mode === 'flat_rate' && (!data.flat_rate_amount || parseFloat(data.flat_rate_amount) <= 0))
-                    return 'Please enter a valid flat rate amount.';
+                    return bad('wiz-flat-rate', 'Please enter a valid flat rate amount.');
                 break;
             case 5: {
                 const host = data.smtp_host || wiz.settings.smtp_host || '';
                 const user = data.smtp_user || wiz.settings.smtp_user || '';
-                if (host && !user) return 'Please enter the SMTP username/email.';
+                if (host && !user) return bad('wiz-smtp-user', 'Please enter the SMTP username/email.');
                 break;
             }
             case 10:
                 if (!wiz.acceptTerms || !document.getElementById('wiz-accept-terms')?.checked)
-                    return 'Please accept the Terms of Service to continue.';
+                    return bad('wiz-accept-terms', 'Please accept the Terms of Service to continue.');
                 if (!wiz.acceptDpa   || !document.getElementById('wiz-accept-dpa')?.checked)
-                    return 'Please accept the Data Privacy Notice to continue.';
+                    return bad('wiz-accept-dpa', 'Please accept the Data Privacy Notice to continue.');
                 break;
         }
         return null;
+    }
+
+    // Mark one field as the problem: red border, the message right under it, the cursor in it, and scrolled
+    // into view. The message clears as soon as the person edits the field. A top-of-page alert alone left
+    // them hunting for what was wrong.
+    function markFieldError(fieldId, message) {
+        const input = fieldId ? document.getElementById(fieldId) : null;
+        if (!input) return;
+        input.classList.add('is-invalid');
+        const group = input.closest('.input-group');
+        const holder = input.type === 'checkbox' ? (input.closest('.form-check') || input.parentElement) : null;
+        let fb;
+        if (holder) {
+            fb = holder.querySelector(':scope > .invalid-feedback');
+            if (!fb) { fb = document.createElement('div'); fb.className = 'invalid-feedback d-block'; holder.appendChild(fb); }
+        } else {
+            const anchor = group || input;
+            fb = anchor.nextElementSibling;
+            if (!fb?.classList?.contains('invalid-feedback')) {
+                fb = document.createElement('div');
+                fb.className = 'invalid-feedback' + (group ? ' d-block' : '');
+                anchor.after(fb);
+            }
+        }
+        fb.setAttribute('role', 'alert');
+        fb.textContent = message;
+        const clear = () => {
+            input.classList.remove('is-invalid');
+            fb.remove();
+            document.getElementById('wiz-inline-alert')?.remove();
+        };
+        input.addEventListener(input.type === 'checkbox' ? 'change' : 'input', clear, { once: true });
+        input.focus({ preventScroll: true });
+        input.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
 
     // -- Event Binding ------------------------------------------------------
@@ -1566,7 +1614,7 @@ const SaasWizard = (() => {
         if (wiz.saving) return;
         const data = collectStepData(wiz.currentStep);
         const error = validateStep(wiz.currentStep, data);
-            if (error) { showInlineError(error); toast(error, 'warning'); return; }
+            if (error) { showInlineError(error); markFieldError(wiz.errorField, error); toast(error, 'warning'); return; }
 
         // Steps 7 (officers) and 8 (properties) write via dedicated endpoints
         // already; doNext() just advances the wizard. Step 1-6 still POST
@@ -1643,6 +1691,8 @@ const SaasWizard = (() => {
         wiz.acceptDpa   = !!document.getElementById('wiz-accept-dpa')?.checked;
         if (!wiz.acceptTerms || !wiz.acceptDpa) {
             showInlineError('Please accept the Terms of Service and the Data Privacy Notice before launching.');
+            markFieldError(document.getElementById('wiz-accept-terms')?.checked ? 'wiz-accept-dpa' : 'wiz-accept-terms',
+                document.getElementById('wiz-accept-terms')?.checked ? 'Please accept the Data Privacy Notice to continue.' : 'Please accept the Terms of Service to continue.');
             toast('Please accept the Terms of Service AND the Data Privacy Notice to continue.', 'warning');
             return;
         }
