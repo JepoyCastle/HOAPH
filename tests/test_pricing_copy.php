@@ -58,6 +58,7 @@ foreach ($surfaces as $file) {
 $wizard = read('js/saas_wizard.js');
 check(!preg_match("/planLabels\s*=|fPlanLabels\s*=|label.*'Starter'/", $wizard), '1.2 the wizard has no Starter/Professional/Enterprise badges');
 check(!str_contains($wizard, 'Professional</span>') && !str_contains($wizard, 'Enterprise</span>'), '1.3 the wizard no longer marks modules with plan tiers');
+check(!preg_match('/invitation(s) sent|will receive an invite|will be invited|automatically invited/', $wizard), '1.4 the wizard does not claim invitation emails are sent (launch creates accounts; people set their own password)');
 
 echo "\n── 2. The new price is on the pages that sell\n";
 $index   = read('index.html');

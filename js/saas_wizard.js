@@ -759,8 +759,8 @@ const SaasWizard = (() => {
             <i class="bi bi-people-fill me-1"></i>
             List your HOA's elected board officers. They appear in DHSUD reports
             and on Statements of Account. <strong>When you click Launch</strong>,
-            officers with email addresses are automatically invited as system users
-            with the appropriate role.
+            officers with email addresses get a system account with the appropriate role.
+            No email is sent: each person opens your HOA system and chooses &ldquo;Forgot password&rdquo; to set their own.
             <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
         </div>
 
@@ -809,7 +809,7 @@ const SaasWizard = (() => {
             <div class="col-md-7">
                 <label class="form-label fw-semibold">Email</label>
                 <input type="email" class="form-control" id="wiz-of-email" maxlength="255" value="${esc(editingOfficer.email || '')}" placeholder="officer@example.com">
-                <div class="form-text">If provided, this officer will receive a system invite at launch.</div>
+                <div class="form-text">If provided, this officer gets a system account at launch (they set a password with &ldquo;Forgot password&rdquo;).</div>
             </div>
             <div class="col-md-5">
                 <label class="form-label fw-semibold">Phone</label>
@@ -848,9 +848,10 @@ const SaasWizard = (() => {
         <div class="alert alert-info alert-dismissible fade show small" role="alert">
             <i class="bi bi-person-badge me-1"></i>
             Invite people who help <em>operate</em> your HOA but aren't board officers &mdash;
-            property managers, bookkeepers, ops staff, etc. Each invitee gets a system
-            user account with the role you choose. Officers (previous step) are invited
-            automatically; this step is only for non-officer staff.
+            property managers, bookkeepers, ops staff, etc. Each person gets a system
+            user account with the role you choose, and sets their own password with &ldquo;Forgot password&rdquo;
+            (no email is sent for you). Officers (previous step) get accounts automatically; this step is only
+            for non-officer staff.
             <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
         </div>
 
@@ -1171,7 +1172,7 @@ const SaasWizard = (() => {
                         <h6 class="fw-semibold text-success"><i class="bi bi-people-fill me-1"></i>Officers</h6>
                         <p class="small mb-0">
                             <span class="badge bg-success">${officerCount}</span> officer${officerCount === 1 ? '' : 's'}
-                            ${officersWithEmail > 0 ? `<span class="text-muted ms-2">(${officersWithEmail} will receive an invite)</span>` : ''}
+                            ${officersWithEmail > 0 ? `<span class="text-muted ms-2">(${officersWithEmail} will get an account)</span>` : ''}
                         </p>
                     </div>
                 </div>
@@ -1180,7 +1181,7 @@ const SaasWizard = (() => {
                 <div class="card h-100 border-0 bg-light">
                     <div class="card-body">
                         <h6 class="fw-semibold text-success"><i class="bi bi-person-badge me-1"></i>Team</h6>
-                        <p class="small mb-0"><span class="badge bg-success">${wiz.team.length}</span> team member${wiz.team.length === 1 ? '' : 's'} will be invited</p>
+                        <p class="small mb-0"><span class="badge bg-success">${wiz.team.length}</span> team member${wiz.team.length === 1 ? '' : 's'} will get an account</p>
                     </div>
                 </div>
             </div>
@@ -1756,7 +1757,7 @@ const SaasWizard = (() => {
             <h3 class="fw-bold text-success mb-2">Your HOA is live!</h3>
             <p class="text-muted mb-3">${esc(res.message || 'Setup complete.')}</p>
             ${res.summary?.officers_invited ? `<p class="small text-muted mb-2">
-                <i class="bi bi-envelope-check me-1"></i>${res.summary.officers_invited} officer invitation(s) sent.
+                <i class="bi bi-person-check me-1"></i>${res.summary.officers_invited} officer account(s) created. No emails were sent: each person sets a password with &ldquo;Forgot password&rdquo; on the login page.
             </p>` : ''}
             ${typeof res.summary?.property_count === 'number' && res.summary.property_count >= 0 ? `<p class="small text-muted mb-3">
                 <i class="bi bi-houses me-1"></i>${res.summary.property_count} propert${res.summary.property_count === 1 ? 'y' : 'ies'} registered.
