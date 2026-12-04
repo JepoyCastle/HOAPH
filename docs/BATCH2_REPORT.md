@@ -19,11 +19,11 @@ A read-only audit of every Batch 2 item against the current code and live data f
 | **N11** "21th/22th/23th" in the tenant settings day pickers | `83f7b9e` | tenant app `sw.js` 20261205a |
 | **N14 / N15** removed wizard controls that do nothing (3 feature flags; 2 late-fee fields the system never reads) | `22ba76e` | |
 
-Live assets: `saas_app.js?v=20261205c`, `saas_wizard.js?v=20261205d`, tenant `sw.js` `hoaph-sw-v4-20261205a`. Local and live files match (0 differ).
+Live assets: `saas_app.js?v=20261205c`, `saas_wizard.js?v=20261205d`, tenant `sw.js` `hoaph-sw-v4-20261205b` (bumped for the sample-data card). Local and live files match (0 differ).
 
 ## 3. Not done, and why
 
-- **#16 sample data** ("obviously fake, wipeable"): it needs a reliable way to remove it from every module without touching real records. A decision for you, see section 6.
+- ~~**#16 sample data**~~ **Built afterwards on your say-so (commit `b5b80e6`, see `docs/SAMPLE_DATA.md`)**: a registry records every row the loader creates, so removal deletes exactly those rows plus what hangs off sample properties/homeowners and nothing else. Sample properties are never billed and do not tick the checklist. Live-tested through the deployed code on the empty Riverside QA tenant (one load/remove cycle, every table back to its row count; two audit-trail rows remain because the chain is never edited).
 - **N2** (login screen stays up): not reproducible from the code (the app shell replaces it synchronously); I changed nothing. If you see it, tell me the steps.
 - **N13** (broken logo): the app already hides the demo logo and shows an initials mark. I did not invent a default logo image.
 - **Logged-in live checks**: the wizard at 400px, the optional-wizard dashboard and the officer's first login on production need a login, which needs your `.env` (QA-SIGNUP). They are covered by real-browser tests with a mocked API (44 + 34 checks).
@@ -42,6 +42,6 @@ Incident: an SSH reset aborted two deploys midway; both left `.__new` staging fi
 
 ## 6. Decisions and inputs for you
 
-1. **Sample data**: build it (a clearly marked "Sample HOA" set with a one-click wipe), or skip it? I recommend skipping until a real HOA has been through onboarding.
+1. ~~**Sample data**~~ Decided: build it. Done, see section 3.
 2. A **default logo image**, or keep the initials mark?
 3. Same blockers as Batch 1: repo Private, `.env` for QA-SIGNUP, email provider, the placeholders, and a legal read of the Terms and Privacy changes.
