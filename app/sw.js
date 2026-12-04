@@ -11,7 +11,7 @@
  * in control (see App._registerServiceWorker).
  */
 
-const VERSION       = 'hoaph-sw-v4-20261205a';
+const VERSION       = 'hoaph-sw-v4-20261205b';
 const STATIC_CACHE  = 'hoaph-static-' + VERSION;
 const RUNTIME_CACHE = 'hoaph-runtime-' + VERSION;
 

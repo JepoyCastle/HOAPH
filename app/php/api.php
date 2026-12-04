@@ -738,6 +738,10 @@ try {
         // Dashboard additions
         'get_onboarding_progress'                 => 'dashboard',
         'dismiss_onboarding'                      => 'dashboard',
+        // Sample data (HOAPH-16): look around with fake records, remove them in one click
+        'get_sample_data_status'                  => 'settings',
+        'load_sample_data'                        => 'settings_edit',
+        'remove_sample_data'                      => 'settings_edit',
         'get_dashboard_widgets'                   => 'dashboard',
         // Properties additions
         'get_property_history'                    => 'property',
@@ -1397,6 +1401,9 @@ function get_module_routes(): array {
         // ── Dashboard additions ───────────────────────────────────────
         'get_onboarding_progress'     => ['dashboard.php', 'handle_get_onboarding_progress'],
         'dismiss_onboarding'          => ['dashboard.php', 'handle_dismiss_onboarding'],
+        'get_sample_data_status'      => ['sample_data.php', 'handle_get_sample_data_status'],
+        'load_sample_data'            => ['sample_data.php', 'handle_load_sample_data'],
+        'remove_sample_data'          => ['sample_data.php', 'handle_remove_sample_data'],
         'get_dashboard_widgets'       => ['dashboard.php', 'handle_get_dashboard_widgets'],
 
         // ── Properties additions ──────────────────────────────────────

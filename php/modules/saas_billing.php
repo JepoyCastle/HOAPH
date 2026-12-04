@@ -248,7 +248,14 @@ function saas_billing_count_hoa_properties(PDO $pdo, array $tenant): ?int {
         return null;
     }
     try {
-        $n = $pdo->query("SELECT COUNT(*) FROM {$db}.properties WHERE status IS NULL OR status <> 'deleted'")->fetchColumn();
+        // Optional sample data (app/php/modules/sample_data.php) is never billed. The registry table only exists
+        // once an officer has loaded it; if it exists, its properties are left out of the count.
+        $reg = $pdo->prepare("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'sample_data_rows'");
+        $reg->execute([$db]);
+        $skip_sample = (int) $reg->fetchColumn() > 0
+            ? " AND NOT EXISTS (SELECT 1 FROM {$db}.sample_data_rows sr WHERE sr.table_name = 'properties' AND sr.row_id = p.id)"
+            : '';
+        $n = $pdo->query("SELECT COUNT(*) FROM {$db}.properties p WHERE (p.status IS NULL OR p.status <> 'deleted'){$skip_sample}")->fetchColumn();
         return $n === false ? null : (int) $n;
     } catch (\Throwable $e) {
         error_log('saas_billing_count_hoa_properties(' . $db . ') failed: ' . $e->getMessage());

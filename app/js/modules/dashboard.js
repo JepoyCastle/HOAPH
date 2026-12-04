@@ -33,7 +33,7 @@ App.renderDashboard = async function(container) {
                     <div id="dashboard-ai-panel"></div>
 
                     <!-- Getting Started Checklist -->
-                    ${canManage ? '<div id="onboarding-checklist"></div>' : ''}
+                    ${canManage ? '<div id="onboarding-checklist"></div><div id="sample-data-card"></div>' : ''}
 
                     ${isFinancial ? `
                     <!-- Unified Analytics Card -->
@@ -133,7 +133,8 @@ App.renderDashboard = async function(container) {
                     this.api('get_data', { type: 'announcements', limit: 5 }, 'GET'),
                     this.updateDashboardData(),
                     this.loadDashboardWidgets(document.getElementById('dashboard-widgets-container')),
-                    canManage ? this.loadOnboardingChecklist() : Promise.resolve()
+                    canManage ? this.loadOnboardingChecklist() : Promise.resolve(),
+                    canManage ? this.loadSampleDataCard() : Promise.resolve()
                 ]);
                 // Integration status card (superadmin only, best-effort)
                 if (role === 'superadmin') this.loadDashboardIntegrationStatus();
@@ -616,6 +617,108 @@ App.loadOnboardingChecklist = async function() {
                         container.innerHTML = '';
                     });
                 } catch(e) { console.warn('Onboarding checklist:', e); }
+            };
+
+// Optional sample HOA (HOAPH-16): an obviously fake dataset to look around in, removable in one click.
+// Shown only to managers, only while the HOA is empty (offer to load) or while sample data is loaded (offer to remove).
+App.loadSampleDataCard = async function() {
+                const container = document.getElementById('sample-data-card');
+                if (!container) return;
+                try {
+                    const res = await this.api('get_sample_data_status', {}, 'GET', false);
+                    if (!res || res.status !== 'success' || !res.data) { container.innerHTML = ''; return; }
+                    const st = res.data;
+
+                    if (st.loaded) {
+                        container.innerHTML = `
+                            <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 py-2" role="status">
+                                <div class="small">
+                                    <i class="bi bi-flask me-1"></i><strong>Sample data is on.</strong>
+                                    The homeowners, payments and other records marked <strong>SAMPLE</strong> are fake, so you can look around.
+                                    They are not billed. Remove them when you are ready to enter your own.
+                                </div>
+                                <button type="button" class="btn btn-sm btn-warning" id="remove-sample-data-btn"><i class="bi bi-trash3 me-1"></i>Remove sample data</button>
+                            </div>`;
+                        document.getElementById('remove-sample-data-btn')?.addEventListener('click', () => this.confirmRemoveSampleData(st));
+                        return;
+                    }
+
+                    // Not loaded: offer it only to an empty HOA whose officer has not dismissed the checklist.
+                    let dismissed = false;
+                    try {
+                        const ob = await this.api('get_onboarding_progress', {}, 'GET', false);
+                        dismissed = !!(ob && ob.data && ob.data.dismissed);
+                    } catch (e) { console.debug('Sample data card: onboarding status unavailable', e); }
+                    if (!st.can_load || dismissed) { container.innerHTML = ''; return; }
+
+                    container.innerHTML = `
+                        <div class="card shadow-sm border-0 mb-3" style="border-left:4px solid var(--bs-warning)!important;">
+                            <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                                <div class="small">
+                                    <i class="bi bi-flask text-warning me-1"></i><strong>Want to look around first?</strong>
+                                    Load a small fake HOA (10 homeowners, dues, payments, an announcement) to see how the system works.
+                                    Everything is labelled <strong>SAMPLE</strong>, is not billed, and comes off in one click.
+                                </div>
+                                <button type="button" class="btn btn-sm btn-outline-warning" id="load-sample-data-btn"><i class="bi bi-box-arrow-in-down me-1"></i>Load sample data</button>
+                            </div>
+                        </div>`;
+                    document.getElementById('load-sample-data-btn')?.addEventListener('click', async (ev) => {
+                        const btn = ev.currentTarget;
+                        btn.disabled = true;
+                        const r = await this.api('load_sample_data', {}, 'POST', false);
+                        if (r && r.status === 'success') {
+                            this.showNotification(r.message || 'Sample data loaded.', 'success');
+                            this.renderDashboard(document.getElementById('main-content'));
+                        } else {
+                            // api() resolves to null on an error status and keeps the server's message here.
+                            btn.disabled = false;
+                            this.showNotification(this._lastApiError || 'Could not load the sample data.', 'danger');
+                        }
+                    });
+                } catch (e) { console.warn('Sample data card:', e); }
+            };
+
+App.confirmRemoveSampleData = function(st) {
+                const rows = (st.summary || []).map(s => `<tr><td>${this.sanitizeHTML(s.label)}</td><td class="text-end">${s.sample}</td><td class="text-end">${s.attached || ''}</td></tr>`).join('');
+                const attached = st.attached_total || 0;
+                const blockers = (st.blockers || []).map(b => `<div class="alert alert-danger py-2 small mb-2">${this.sanitizeHTML(b)}</div>`).join('');
+                this.renderModal({
+                    id: 'remove-sample-data-modal',
+                    title: '<i class="bi bi-trash3 text-warning me-2"></i>Remove sample data',
+                    body: `
+                        ${blockers}
+                        <p class="small">This deletes the fake records below. <strong>Nothing else</strong> in your HOA is touched.</p>
+                        <table class="table table-sm small mb-2">
+                            <thead><tr><th>Record type</th><th class="text-end">Sample</th><th class="text-end">Added by you</th></tr></thead>
+                            <tbody>${rows || '<tr><td colspan="3" class="text-muted">Nothing left to remove.</td></tr>'}</tbody>
+                        </table>
+                        ${attached > 0 ? `
+                        <div class="form-check small">
+                            <input class="form-check-input" type="checkbox" id="remove-sample-attached">
+                            <label class="form-check-label" for="remove-sample-attached">
+                                Also remove the <strong>${attached}</strong> record(s) I added to sample properties or homeowners while exploring (for example payments I recorded).
+                            </label>
+                        </div>` : ''}`,
+                    footer: `<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                             <button type="button" class="btn btn-warning" id="confirm-remove-sample-btn" ${blockers ? 'disabled' : ''}><i class="bi bi-trash3 me-1"></i>Remove sample data</button>`,
+                    size: 'md'
+                });
+                document.getElementById('confirm-remove-sample-btn')?.addEventListener('click', async (ev) => {
+                    const ack = !!document.getElementById('remove-sample-attached')?.checked;
+                    if (attached > 0 && !ack) {
+                        this.showNotification('Tick the box to confirm the records you added will be removed too.', 'warning');
+                        return;
+                    }
+                    ev.currentTarget.disabled = true;
+                    const r = await this.api('remove_sample_data', { confirm: true, confirm_attached: ack }, 'POST', false);
+                    bootstrap.Modal.getInstance(document.getElementById('remove-sample-data-modal'))?.hide();
+                    if (r && r.status === 'success') {
+                        this.showNotification(r.message || 'Sample data removed.', 'success');
+                        this.renderDashboard(document.getElementById('main-content'));
+                    } else {
+                        this.showNotification(this._lastApiError || 'Could not remove the sample data.', 'danger');
+                    }
+                });
             };
 
 // Compact integration-status card on the dashboard (superadmin only).

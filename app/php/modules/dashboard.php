@@ -855,9 +855,16 @@ function handle_get_onboarding_progress(PDO $pdo, array $data, int $user_id, str
     $dues_stmt->execute();
     $catalog_dues = (float)($dues_stmt->fetchColumn() ?: 0);
     $billing_done  = $catalog_dues > 0;
-    $has_owners    = (int)$pdo->query("SELECT COUNT(*) FROM owners WHERE id > 1")->fetchColumn() > 0;
-    $has_properties = (int)$pdo->query("SELECT COUNT(*) FROM properties WHERE owner_id IS NOT NULL AND owner_id > 1")->fetchColumn() > 0;
-    $has_payments  = (int)$pdo->query("SELECT COUNT(*) FROM payments")->fetchColumn() > 0;
+    // Sample data (HOAPH-16) must not tick these off: only the officer's own records count.
+    require_once __DIR__ . '/sample_data.php';
+    $no_sample_owners = sample_data_exclusion_sql($pdo, 'owners', 'o');
+    $no_sample_props  = sample_data_exclusion_sql($pdo, 'properties', 'p');
+    $no_sample_pays   = sample_data_exclusion_sql($pdo, 'payments', 'pay');
+    $owner_count_sql  = "SELECT COUNT(*) FROM owners o WHERE o.id > 1{$no_sample_owners}";
+    $prop_count_sql   = "SELECT COUNT(*) FROM properties p WHERE p.owner_id IS NOT NULL AND p.owner_id > 1{$no_sample_props}";
+    $has_owners    = (int)$pdo->query($owner_count_sql)->fetchColumn() > 0;
+    $has_properties = (int)$pdo->query($prop_count_sql)->fetchColumn() > 0;
+    $has_payments  = (int)$pdo->query("SELECT COUNT(*) FROM payments pay WHERE 1=1{$no_sample_pays}")->fetchColumn() > 0;
     $email_done    = (bool)get_setting($pdo, 'smtp_host')
         && !(function_exists('hoaph_smtp_is_placeholder') && hoaph_smtp_is_placeholder([
             'smtp_host' => (string) get_setting($pdo, 'smtp_host'),
@@ -867,8 +874,8 @@ function handle_get_onboarding_progress(PDO $pdo, array $data, int $user_id, str
     $logo_url      = get_setting($pdo, 'logo_url') ?: get_setting($pdo, 'logo_path');
     $logo_done     = !empty($logo_url);
 
-    $prop_count  = (int)$pdo->query("SELECT COUNT(*) FROM properties WHERE owner_id IS NOT NULL AND owner_id > 1")->fetchColumn();
-    $owner_count = (int)$pdo->query("SELECT COUNT(*) FROM owners WHERE id > 1")->fetchColumn();
+    $prop_count  = (int)$pdo->query($prop_count_sql)->fetchColumn();
+    $owner_count = (int)$pdo->query($owner_count_sql)->fetchColumn();
     $dues_display = $catalog_dues > 0 ? number_format($catalog_dues, 2) : '0';
 
     // Team may already be populated by the SaaS-level onboarding wizard
