@@ -43,6 +43,7 @@ putenv('HOAPH_SKIP_TENANT_CERT=1');
 // Mail never leaves the machine in tests: the "log" transport builds and validates
 // the full message but sends nothing (php/modules/saas_mail.php).
 putenv('HOAPH_MAIL_TRANSPORT=log');
+putenv('HOAPH_NO_REGISTER_DELAY=1');   // skip the anti-timing pause in saas_handle_duplicate_signup
 
 // verify_email hands provisioning to a background worker. Tests must never start one
 // (it would create a real database and a MySQL user).
@@ -1159,6 +1160,13 @@ assert_eq(3, count(saas_mail_outbox()), '10.4 ...and a third');
 $age();
 $reg(['hoa_name' => 'X5']);
 assert_eq(3, count(saas_mail_outbox()), '10.4 ...but never a fourth in one day');
+// A refused duplicate must not answer faster than one that sends mail (a timing hint at who is registered)
+putenv('HOAPH_NO_REGISTER_DELAY=0');
+$t0 = microtime(true);
+$reg(['hoa_name' => 'X6']);
+$took = microtime(true) - $t0;
+putenv('HOAPH_NO_REGISTER_DELAY=1');
+assert_true($took >= 1.1, '10.4 A throttled duplicate still pauses about as long as a sign-up that sends mail (' . round($took, 2) . ' s)');
 
 // 10.5 An account that never verified: the SAME account gets a fresh link; nothing is overwritten
 reset_tables($pdo);

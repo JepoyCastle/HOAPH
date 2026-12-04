@@ -879,14 +879,36 @@ function saas_find_existing_account(PDO $pdo, string $email, string $norm): ?arr
  */
 function saas_handle_duplicate_signup(PDO $pdo, array $existing, string $norm): void
 {
-    if ((int) $existing['is_platform_admin'] === 1) {
+    if (!saas_send_duplicate_signup_mail($pdo, $existing, $norm)) {
+        // Nothing was sent (throttled, or a platform admin). A new account spends 1-2 seconds
+        // on SMTP; answering instantly here would tell a patient observer which one it was.
+        saas_register_pad_delay();
+    }
+}
+
+/** Sleep a random 1.2-2.2 s, about what a sign-up that sends its email takes. */
+function saas_register_pad_delay(): void
+{
+    if (getenv('HOAPH_NO_REGISTER_DELAY') === '1') {
         return;
+    }
+    usleep(random_int(1200000, 2200000));
+}
+
+/**
+ * @param array<string,mixed> $existing
+ * @return bool true if an email was handed to the mailer
+ */
+function saas_send_duplicate_signup_mail(PDO $pdo, array $existing, string $norm): bool
+{
+    if ((int) $existing['is_platform_admin'] === 1) {
+        return false;
     }
     if (saas_rate_limit_hit($pdo, 'dup_signup_15m', $norm, 1, 900) > 0) {
-        return;
+        return false;
     }
     if (saas_rate_limit_hit($pdo, 'dup_signup_day', $norm, 3, 86400) > 0) {
-        return;
+        return false;
     }
 
     $to   = (string) $existing['email'];
@@ -894,7 +916,7 @@ function saas_handle_duplicate_signup(PDO $pdo, array $existing, string $norm): 
 
     if ((int) $existing['is_email_verified'] === 0) {
         saas_issue_verification($pdo, (int) $existing['id'], $to, $name, (string) ($existing['hoa_name'] ?? ''));
-        return;
+        return true;
     }
 
     $conf = saas_mail_config();
@@ -904,6 +926,7 @@ function saas_handle_duplicate_signup(PDO $pdo, array $existing, string $norm): 
         saas_mail_tpl_duplicate_signup($name, $conf['app_url'] . '/#login', $conf['app_url'] . '/#forgot-password', $conf),
         ['conf' => $conf]
     );
+    return true;
 }
 
 /**
