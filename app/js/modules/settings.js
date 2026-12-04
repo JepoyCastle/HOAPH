@@ -107,6 +107,10 @@ App.renderSettings = async function (container, tabId = null) {
                                         </div>
                                         <small class="text-muted">Set during onboarding. No arrears are generated before this date.</small>
                                     </div>
+                                    <div class="col-12">
+                                        <label class="form-label">Property cap</label>
+                                        <p class="form-text mb-0">Community includes 500 properties at the flat price. Above that, the per-property add-on applies. 999,999 is the system maximum, not your bill.</p>
+                                    </div>
                                     <div class="col-md-6">
                                         <label class="form-label">HOA Address</label>
                                         <input type="text" class="form-control" name="hoa_address" value="${this.settings.hoa_address || ''}" placeholder="Brgy. ..., City, Province">
@@ -524,12 +528,12 @@ App.renderSettings = async function (container, tabId = null) {
                                                             <span class="input-group-text">days</span>
                                                         </div>
                                                         <p class="text-muted small mt-1 mb-0">Days after billing month end before penalty applies.</p>
-                                                        <label class="form-label fw-bold mt-2 mb-1"><i class="bi bi-shield me-1"></i>Max Cap <span class="text-muted fw-normal small">(0 = no cap)</span></label>
+                                                        <label class="form-label fw-bold mt-2 mb-1"><i class="bi bi-shield me-1"></i>Penalty ceiling</label>
                                                         <div class="input-group input-group-sm">
                                                             <input type="number" id="penalty_cap_pct" class="form-control" value="${this.settings.penalty_cap_pct ?? '0'}" min="0" max="100" step="1">
                                                             <span class="input-group-text">% of dues</span>
                                                         </div>
-                                                        <p class="text-muted small mt-1 mb-0">Maximum cumulative penalty as % of total dues owed.</p>
+                                                        <p class="text-muted small mt-1 mb-0">Stop the penalty once it reaches this percent of the original charge. 0 means no ceiling.</p>
                                                         <label class="form-label fw-bold mt-2 mb-1"><i class="bi bi-calendar-event me-1"></i>Trigger Day</label>
                                                         <div class="input-group input-group-sm">
                                                             <input type="number" id="penalty_trigger_day" class="form-control" value="${this.settings.penalty_trigger_day ?? '1'}" min="1" max="28">

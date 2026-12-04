@@ -36,6 +36,22 @@ function handle_get_lookup_values(PDO $pdo, array $data, int $user_id, string $r
         $grouped[$r['category']][] = $r;
     }
 
+    if (($cat === '' || $cat === 'property_status') && empty($grouped['property_status'])) {
+        $grouped['property_status'] = [
+            ['id' => 0, 'category' => 'property_status', 'lookup_key' => 'Vacant', 'label' => 'Vacant', 'sort_order' => 1, 'badge_color' => 'secondary', 'icon' => null, 'is_default' => 1, 'metadata' => null],
+            ['id' => 0, 'category' => 'property_status', 'lookup_key' => 'Occupied', 'label' => 'Occupied', 'sort_order' => 2, 'badge_color' => 'success', 'icon' => null, 'is_default' => 0, 'metadata' => null],
+            ['id' => 0, 'category' => 'property_status', 'lookup_key' => 'For Sale', 'label' => 'For Sale', 'sort_order' => 3, 'badge_color' => 'warning', 'icon' => null, 'is_default' => 0, 'metadata' => null],
+        ];
+    }
+    if (($cat === '' || $cat === 'payment_method') && empty($grouped['payment_method'])) {
+        $grouped['payment_method'] = [
+            ['id' => 0, 'category' => 'payment_method', 'lookup_key' => 'Cash', 'label' => 'Cash', 'sort_order' => 1, 'badge_color' => 'secondary', 'icon' => null, 'is_default' => 1, 'metadata' => null],
+            ['id' => 0, 'category' => 'payment_method', 'lookup_key' => 'GCash', 'label' => 'GCash', 'sort_order' => 2, 'badge_color' => 'primary', 'icon' => null, 'is_default' => 0, 'metadata' => null],
+            ['id' => 0, 'category' => 'payment_method', 'lookup_key' => 'Bank Transfer', 'label' => 'Bank Transfer', 'sort_order' => 3, 'badge_color' => 'info', 'icon' => null, 'is_default' => 0, 'metadata' => null],
+            ['id' => 0, 'category' => 'payment_method', 'lookup_key' => 'Check', 'label' => 'Check', 'sort_order' => 4, 'badge_color' => 'dark', 'icon' => null, 'is_default' => 0, 'metadata' => null],
+        ];
+    }
+
     return ['status' => 'success', 'data' => $grouped];
 }
 

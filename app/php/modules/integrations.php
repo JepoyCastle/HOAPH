@@ -100,19 +100,20 @@ function integration_decrypt(string $blob): ?string
 /**
  * Ensure the integration_credentials table exists (migration 042 — no runtime DDL).
  */
-function ensure_integration_credentials_table(PDO $pdo): void
+function ensure_integration_credentials_table(PDO $pdo): bool
 {
     static $ok = null;
     if ($ok === true) {
-        return;
+        return true;
     }
     try {
         $pdo->query('SELECT 1 FROM integration_credentials LIMIT 1');
         $ok = true;
     } catch (\PDOException $e) {
         $ok = false;
-        error_log('ensure_integration_credentials_table: missing — apply migrations/042_runtime_ddl_tables.sql');
+        error_log('ensure_integration_credentials_table: missing, apply migrations/042_runtime_ddl_tables.sql');
     }
+    return $ok === true;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -182,11 +183,18 @@ function integration_store_value(PDO $pdo, string $provider, string $key, string
  */
 function integration_read_value(PDO $pdo, string $provider, string $key, string $env): ?string
 {
+    try {
     $stmt = $pdo->prepare(
         "SELECT value_encrypted, is_encrypted FROM integration_credentials
          WHERE provider = ? AND key_name = ? AND environment = ? LIMIT 1"
     );
     $stmt->execute([$provider, $key, $env]);
+    } catch (\PDOException $e) {
+        if (str_contains($e->getMessage(), 'integration_credentials')) {
+            return null;
+        }
+        throw $e;
+    }
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$row || $row['value_encrypted'] === null) {
         return null;
@@ -204,11 +212,18 @@ function integration_read_value(PDO $pdo, string $provider, string $key, string 
  */
 function integration_value_meta(PDO $pdo, string $provider, string $key, string $env): array
 {
+    try {
     $stmt = $pdo->prepare(
         "SELECT value_encrypted, last4, updated_at FROM integration_credentials
          WHERE provider = ? AND key_name = ? AND environment = ? LIMIT 1"
     );
     $stmt->execute([$provider, $key, $env]);
+    } catch (\PDOException $e) {
+        if (str_contains($e->getMessage(), 'integration_credentials')) {
+            return ['is_set' => false, 'last4' => null, 'updated_at' => null];
+        }
+        throw $e;
+    }
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$row || $row['value_encrypted'] === null || $row['value_encrypted'] === '') {
         return ['is_set' => false, 'last4' => null, 'updated_at' => null];
@@ -336,7 +351,9 @@ function handle_save_integration(PDO $pdo, array $data, int $user_id, string $ro
     if ($err = require_superadmin($role)) {
         return $err;
     }
-    ensure_integration_credentials_table($pdo);
+    if (!ensure_integration_credentials_table($pdo)) {
+        return ['status' => 'error', 'message' => 'Integrations storage is not available yet.'];
+    }
 
     $provider = (string)($data['provider'] ?? '');
     $registry = integration_registry();
@@ -405,7 +422,9 @@ function handle_test_integration(PDO $pdo, array $data, int $user_id, string $ro
     if ($err = require_superadmin($role)) {
         return $err;
     }
-    ensure_integration_credentials_table($pdo);
+    if (!ensure_integration_credentials_table($pdo)) {
+        return ['status' => 'error', 'message' => 'Integrations storage is not available yet.'];
+    }
 
     // Rate limit: max 5 tests / 15 min (mirrors handle_test_wizard_smtp).
     $rl = $pdo->prepare(

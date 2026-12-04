@@ -1,0 +1,3 @@
+# www-data may add a tenant hostname to the hoaph.site certificate.
+# The script rejects anything that is not a single DNS label.
+www-data ALL=(root) NOPASSWD: /opt/hoaph-saas/bin/ensure-tenant-cert

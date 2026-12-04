@@ -207,11 +207,17 @@ App.showPropertyOverviewModal = async function (propId) {
 						const payRows = payments.map(pay => {
 							const rType = pay.receipt_type || (pay.payment_type?.includes('bond') ? 'AR' : 'OR');
 							const rBadge = rType === 'AR' ? 'bg-info' : 'bg-success';
-							return `<tr><td>${pay.payment_date}</td><td>${this.formatStatus(pay.payment_type)}</td><td><span class="badge ${rBadge} me-1" style="font-size:0.6rem">${rType}</span>${pay.or_number || '\u2014'}</td><td class="text-end">${this.formatCurrency(pay.amount)}</td></tr>`;
+							return `<tr><td>${pay.payment_date}</td><td>${this.formatStatus(pay.payment_type)}</td><td><button type="button" class="btn btn-link btn-sm p-0 prop-receipt-btn" data-payment-id="${pay.id || ''}" data-bond="${rType === 'AR' ? '1' : '0'}"><span class="badge ${rBadge} me-1" style="font-size:0.6rem">${rType}</span>${pay.or_number || '\u2014'}</button></td><td class="text-end">${this.formatCurrency(pay.amount)}</td></tr>`;
 						}).join('');
 						paymentsPane.innerHTML = payments.length
 							? `<div class="table-responsive" style="max-height:250px;overflow-y:auto"><table class="table table-sm table-hover mb-0"><thead><tr><th scope="col">Date</th><th scope="col">Type</th><th scope="col">Receipt #</th><th scope="col" class="text-end">Amount</th></tr></thead><tbody>${payRows}</tbody></table></div>`
 							: '<div class="text-center text-muted py-3">No payments found.</div>';
+						paymentsPane.querySelectorAll('.prop-receipt-btn').forEach((btn) => {
+							btn.addEventListener('click', () => {
+								if (!btn.dataset.paymentId) return;
+								this.showPaymentReceiptModal(btn.dataset.paymentId, btn.dataset.bond === '1', false);
+							});
+						});
 					}
 
 					// Render arrears ledger
@@ -549,6 +555,7 @@ App.showPropertyImportModal = function () {
 
 App.renderPropertiesPage = async function (container) {
                 if (!this.hasAccess('properties')) return this.renderAccessDenied(container);
+                container.innerHTML = '<div class="pt-3 pb-2"><h3 class="mb-1">Properties</h3><p class="text-muted mb-0">Loading…</p></div>';
                 
                 // Initialize enhanced properties state
                 if (!this.propertiesState.groupBy) {
@@ -561,7 +568,10 @@ App.renderPropertiesPage = async function (container) {
                     this.api('get_properties', apiParams, 'GET'),
                     this.api('get_payment_behavior', {}, 'GET')
                 ]);
-                if (!data) return;
+                if (!data) {
+                    container.innerHTML = '<div class="alert alert-danger m-3" role="alert">get_properties: ' + this.sanitizeHTML(this._lastApiError || 'The properties list did not load.') + '</div>';
+                    return;
+                }
 
                 const behaviorMap = (behaviorResult && behaviorResult.data) ? behaviorResult.data : {};
 
@@ -1086,7 +1096,7 @@ App.renderPropertyDetailsPage = async function (container, id) {
                  const paymentRows = payments.map(p => {
                      const rType = p.receipt_type || (p.payment_type?.includes('bond') ? 'AR' : 'OR');
                      const rBadge = rType === 'AR' ? 'bg-info' : 'bg-success';
-                     return `<tr><td>${p.payment_date}</td><td>${this.formatStatus(p.payment_type)}</td><td><span class="badge ${rBadge} me-1" style="font-size:0.6rem">${rType}</span>${p.or_number || 'N/A'}</td><td class="text-end">${this.formatCurrency(p.amount)}</td></tr>`;
+                     return `<tr><td>${p.payment_date}</td><td>${this.formatStatus(p.payment_type)}</td><td><button type="button" class="btn btn-link btn-sm p-0 prop-receipt-btn" data-payment-id="${p.id || ''}" data-bond="${rType === 'AR' ? '1' : '0'}"><span class="badge ${rBadge} me-1" style="font-size:0.6rem">${rType}</span>${p.or_number || 'N/A'}</button></td><td class="text-end">${this.formatCurrency(p.amount)}</td></tr>`;
                  }).join('') || '<tr><td colspan="4" class="text-center text-muted">No payments found.</td></tr>'; 
                  
                  const arrearRows = [...arrears]
@@ -1342,6 +1352,13 @@ App.renderPropertyDetailsPage = async function (container, id) {
                         <!-- Services Tab -->
                         <div class="tab-pane fade" id="propTab-services" role="tabpanel"><div id="propTab-services-content"><div class="text-center py-4"><div class="spinner-border spinner-border-sm text-primary"></div> Loading...</div></div></div>
                     </div>`;
+
+                container.querySelectorAll('.prop-receipt-btn').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        if (!btn.dataset.paymentId) return;
+                        this.showPaymentReceiptModal(btn.dataset.paymentId, btn.dataset.bond === '1', false);
+                    });
+                });
 
                 // Load enhanced tab content
                 const tabLoaded = { fines: false, collections: false, tenants: false, activity: false, services: false };
@@ -1703,7 +1720,7 @@ App.showAddPropertyModal = async function () {
                 const settings = settingsData?.settings || this.settings || {};
                 const billingMode = settings.dues_billing_mode || 'per_sqm';
                 const isFlat = billingMode === 'flat_rate';
-                const statusOptions = this.buildLookupOptionsHTML('property_status', 'Active');
+                const statusOptions = this.buildLookupOptionsHTML('property_status', 'Vacant');
 
                 const ownerOptions = owners.map(o =>
                     `<option value="${o.id}">${this.sanitizeHTML(o.last_name)}, ${this.sanitizeHTML(o.first_name)}</option>`

@@ -25,13 +25,12 @@ declare(strict_types=1);
 
 function handle_get_tenant_health(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
-    if (!$granted) {
-        throw new Exception('Permission denied.');
+    // Tenant role superadmin is the HOA owner, not a platform operator.
+    if (empty($_SESSION['is_platform_admin'])) {
+        return ['status' => 'error', 'message' => 'Tenant health is limited to platform administrators.'];
     }
-    // Defense in depth — this view exposes operational metadata; restrict to
-    // privileged roles even if the permission map is misconfigured.
-    if (!in_array($role, ['superadmin', 'admin'], true)) {
-        return ['status' => 'error', 'message' => 'Forbidden.'];
+    if (!$granted) {
+        return ['status' => 'error', 'message' => 'Permission denied.'];
     }
 
     $report = [

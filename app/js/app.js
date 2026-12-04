@@ -334,9 +334,9 @@
                         await new Promise(r => setTimeout(r, 800 * (_retryCount + 1))); // 800ms, 1600ms
                         return this.api(action, payload, method, showLoader, _retryCount + 1);
                     }
-                    console.error('API Error:', error); 
+                    console.error('API Error [' + action + ']:', error);
                     this._lastApiError = error.message;
-                    this.showErrorModal(error.message);
+                    this.showInlinePageAlert(action, error.message);
                     return null; 
                 } 
                 finally { if(showLoader) this.hideLoader(); }
@@ -437,8 +437,19 @@
                 return templates[role] || ['dashboard', 'profile']; 
             },
             
+            _isPlatformOperator() {
+                const flag = this.user?.is_platform_admin;
+                return flag === true || flag === 1 || flag === '1';
+            },
+
+            _isPlatformOnlyPage(page) {
+                return ['tenant_health', 'impersonation', 'impersonate_homeowner'].includes(page);
+            },
+
             hasRoleAccess(page) {
-                // Sidebar visibility: role template + custom_permissions
+                // Sidebar visibility: role template + custom_permissions.
+                // Tenant role "superadmin" is the HOA owner, not a platform operator.
+                if (this._isPlatformOnlyPage(page)) return this._isPlatformOperator();
                 const role = this.user?.role;
                 if (role === 'superadmin') return true;
                 // Check custom_permissions first (explicit grants from admin UI)
@@ -453,6 +464,7 @@
             },
 
             hasAccess(page) { 
+                if (this._isPlatformOnlyPage(page)) return this._isPlatformOperator();
                 // Permissions are based on the user's stored permissions merged with role template
                 let perms = this.user?.custom_permissions;
                 if (perms && typeof perms === 'string') {
@@ -507,7 +519,7 @@
                         <i class="bi bi-toggle-off" style="font-size:4rem;color:var(--warning, #ffc107);opacity:0.7"></i>
                         <h3 class="mt-3 mb-2">Module Disabled</h3>
                         <p class="text-muted mb-4"><strong>${this.sanitizeHTML(label)}</strong> has been disabled by your administrator.</p>
-                        <button class="btn btn-primary" onclick="window.location.hash='#dashboard'">
+                        <button class="btn btn-primary" onclick="window.location.hash='#/dashboard'">
                             <i class="bi bi-house-door me-1"></i> Go to Dashboard
                         </button>
                     </div>`;
@@ -575,37 +587,117 @@
                         <i class="bi bi-shield-lock" style="font-size:4rem;color:var(--danger, #dc3545);opacity:0.7"></i>
                         <h3 class="mt-3 mb-2">Access Denied</h3>
                         <p class="text-muted mb-4">You do not have permission to view this page. Contact your administrator if you believe this is an error.</p>
-                        <button class="btn btn-primary" onclick="window.location.hash='#dashboard'">
+                        <button class="btn btn-primary" onclick="window.location.hash='#/dashboard'">
                             <i class="bi bi-house-door me-1"></i> Go to Dashboard
                         </button>
                     </div>`;
             },
 
             _deferredLibsPromise: null,
-            ensureDeferredLibs() {
-                if (this._deferredLibsPromise) return this._deferredLibsPromise;
-                const loadOne = (spec) => new Promise((resolve) => {
-                    if (spec.global && typeof window[spec.global] !== 'undefined') {
-                        resolve();
-                        return;
+            _scriptPromises: null,
+            _routeGen: 0,
+            _waitForModuleManifest() {
+                const mods = Array.isArray(window.HOAPH_DEFER_MODULES) ? window.HOAPH_DEFER_MODULES : [];
+                if (mods.length || this._deferManifestWaited) return Promise.resolve(mods);
+                this._deferManifestWaited = true;
+                return new Promise((resolve) => {
+                    const retry = () => resolve(Array.isArray(window.HOAPH_DEFER_MODULES) ? window.HOAPH_DEFER_MODULES : []);
+                    if (document.readyState === 'loading') {
+                        document.addEventListener('DOMContentLoaded', retry, { once: true });
+                    } else {
+                        setTimeout(retry, 0);
                     }
+                });
+            },
+            _specForRoute(path) {
+                const aliases = {
+                    property: 'properties',
+                    'property-arrears': 'properties',
+                    pos: 'payments',
+                    rentals: 'inventory',
+                    facilities: 'facility_calendar',
+                    audit_log: 'audit_trail',
+                    maintenance: 'maintenance_dashboard',
+                    bank_reconciliation: 'bank_imports',
+                    chart_of_accounts: 'accounting',
+                    journal_entries: 'accounting',
+                    fund_transfers: 'accounting',
+                    transaction_history: 'accounting',
+                    financial_reports: 'accounting',
+                    budget_variance: 'accounting',
+                    reconciliation: 'accounting',
+                    audit_reports: 'accounting',
+                };
+                const key = aliases[path] || path;
+                const mods = Array.isArray(window.HOAPH_DEFER_MODULES) ? window.HOAPH_DEFER_MODULES : [];
+                const needle = '/' + key + '.js';
+                return mods.find((spec) => String(spec && spec.src || '').includes(needle)) || null;
+            },
+            _loadScriptSpec(spec, timeoutMs) {
+                if (!spec || !spec.src) return Promise.resolve(false);
+                if (spec.global && typeof window[spec.global] !== 'undefined') return Promise.resolve(true);
+                if (!this._scriptPromises) this._scriptPromises = {};
+                if (this._scriptPromises[spec.src]) return this._scriptPromises[spec.src];
+                this._scriptPromises[spec.src] = new Promise((resolve) => {
+                    let settled = false;
+                    const finish = (ok) => { if (settled) return; settled = true; resolve(ok); };
                     const el = document.createElement('script');
                     el.src = spec.src;
                     if (spec.referrerpolicy) el.referrerPolicy = spec.referrerpolicy;
-                    el.onload = () => resolve();
-                    el.onerror = () => resolve();
+                    el.onload = () => finish(true);
+                    el.onerror = () => { console.warn('[hoaph] script failed:', spec.src); finish(false); };
                     document.body.appendChild(el);
+                    setTimeout(() => finish(false), timeoutMs || 15000);
                 });
-                const cdn = window.HOAPH_DEFER_LIBS || [];
-                const mods = window.HOAPH_DEFER_MODULES || [];
+                return this._scriptPromises[spec.src];
+            },
+            async _ensureScript(spec) {
+                let ok = await this._loadScriptSpec(spec, 15000);
+                if (!ok && spec && spec.src) {
+                    delete this._scriptPromises[spec.src];
+                    ok = await this._loadScriptSpec(spec, 15000);
+                }
+                return ok;
+            },
+            ensureDeferredLibs() {
+                if (this._deferredLibsPromise) return this._deferredLibsPromise;
                 this._deferredLibsPromise = (async () => {
-                    for (const spec of cdn) await loadOne(spec);
-                    for (const spec of mods) await loadOne(spec);
+                    const mods = await this._waitForModuleManifest();
+                    const cdn = Array.isArray(window.HOAPH_DEFER_LIBS) ? window.HOAPH_DEFER_LIBS : [];
+                    Promise.all(cdn.map((spec) => this._loadScriptSpec(spec, 20000))).catch(() => {});
+                    const queue = mods.slice();
+                    const workers = Array.from({ length: 4 }, async () => {
+                        while (queue.length) {
+                            const spec = queue.shift();
+                            await this._loadScriptSpec(spec, 15000);
+                        }
+                    });
+                    await Promise.all(workers);
                 })();
                 return this._deferredLibsPromise;
             },
+            async ensureRouteModule(path) {
+                await this._waitForModuleManifest();
+                const spec = this._specForRoute(path);
+                const ready = spec ? this._ensureScript(spec) : Promise.resolve(true);
+                this.ensureDeferredLibs();
+                return ready;
+            },
+
+            _renderRouteFailure(container, modulePath, message) {
+                const host = container || document.getElementById('main-content') || document.getElementById('app-container');
+                if (!host) return;
+                const label = String(modulePath || 'page').replace(/_/g, ' ');
+                host.innerHTML = `
+                    <div class="alert alert-danger m-4" role="alert">
+                        <h4 class="alert-heading mb-2">This page didn't load</h4>
+                        <p class="mb-1"><strong>${this.sanitizeHTML(label)}</strong></p>
+                        <p class="mb-0">${this.sanitizeHTML(message || 'Unexpected error')}</p>
+                    </div>`;
+            },
 
             async router() {
+                this._cancelPageGuide();
                 if (!this.user) { this.user = JSON.parse(sessionStorage.getItem('user')); }
                 const appContainer = document.getElementById('app-container');
 	
@@ -636,7 +728,6 @@
                                 this.user = sessionResp.user;
                                 this.initSessionTimeout();
                                 this._autoLoginInProgress = false;
-                                await this.ensureDeferredLibs();
                                 return this.router();
                             }
                         } catch(e) { /* fall through */ }
@@ -678,16 +769,29 @@
                     return this.renderLogin(); 
                 }
 
-                await this.ensureDeferredLibs();
+                const gen = ++this._routeGen;
+                const earlyHash = window.location.hash.replace(/^#\/?/, '');
+                let [path, id] = earlyHash.split('/');
+                if (!path) {
+                    path = 'dashboard';
+                    if (window.location.hash !== '#/dashboard') {
+                        history.replaceState(null, '', '#/dashboard');
+                    }
+                }
+                this._paintBootSkeleton(path === 'dashboard' ? 'Loading your dashboard…' : 'Loading…');
+                await this.ensureRouteModule(path);
+                if (gen !== this._routeGen) return;
                 appContainer.className = 'logged-in';
                 // Only fetch settings if not yet loaded (avoids re-fetch on every route change)
                 if (!this.settings || !Object.keys(this.settings).length) {
                     const settingsData = await this.api('get_settings', {}, 'GET');
                     if (settingsData) this.settings = settingsData.settings;
                 }
+                if (gen !== this._routeGen) return;
 
                 // Load lookup values cache (used by all modules for dynamic dropdowns)
                 if (!this._lookupsLoaded) await this.loadLookups();
+                if (gen !== this._routeGen) return;
                 
                 // Auto-generate monthly arrears if needed (runs on 16th or after)
                 if (!this._arrearsChecked) {
@@ -698,9 +802,11 @@
                 appContainer.innerHTML = this.renderLayout();
                 this.applySidebarState();
                 
-                const hash = window.location.hash.replace('#/', '');
-                const [path, id] = hash.split('/');
-                const mainContent = document.querySelector('main');
+                const mainContent = document.getElementById('main-content');
+                if (!mainContent) {
+                    this._renderRouteFailure(appContainer, path || 'page', 'The page container is missing, so this route could not be drawn.');
+                    return;
+                }
 
                 // Retired routes should redirect before any plan/module gating or page render.
                 const retiredRoutes = new Set(['lookup_manager', 'property_services']);
@@ -739,6 +845,14 @@
                     return;
                 }
 
+                if (this._isPlatformOnlyPage(path) && !this._isPlatformOperator()) {
+                    this.renderAccessDenied(mainContent);
+                    this.updateActiveNav();
+                    this.updateBreadcrumb(path, id);
+                    return;
+                }
+
+                try {
                 switch(path) {
                     case 'dashboard': await this.renderDashboard(mainContent); break;
                     case 'reports': await this.renderReportsPage(mainContent); break;
@@ -806,6 +920,17 @@
                     case 'workflow_builder': await this.renderWorkflowBuilderPage(mainContent); break;
                     default: window.location.hash = '/dashboard';
                 }
+                } catch (err) {
+                    if (gen !== this._routeGen) return;
+                    console.error('Route failed:', path, err);
+                    this.hideLoader();
+                    const missing = err && /is not a function/.test(String(err.message || ''));
+                    const detail = missing
+                        ? 'The module script did not load. Reload the page. If this stays empty, the app scripts were blocked.'
+                        : ((err && err.message) ? err.message : 'Unexpected error');
+                    this._renderRouteFailure(mainContent, path, detail);
+                }
+                if (gen !== this._routeGen) return;
                 this.updateActiveNav();
                 this.updateBreadcrumb(path, id);
                 this.startNotificationPolling();
@@ -958,7 +1083,7 @@
                             <i class="bi bi-list"></i>
                         </button>
                         <a class="navbar-brand d-flex align-items-center" href="#/dashboard">
-                            ${this.settings.logo ? `<img src="${this.settings.logo}" alt="Logo" class="logo me-2">` : ''}
+                            ${this._brandMarkHtml(this.settings.company_name || this.settings.website_title || '')}
                             <span class="brand-text">${this.settings.company_name || 'HOA System'}</span>
                         </a>
                         <div class="ms-auto d-flex align-items-center gap-1">
@@ -1054,10 +1179,10 @@
             
             renderLogin() {
                 const hoaName   = this.settings.website_title || this.settings.company_name || 'HOA PH';
-                const logoUrl   = this.settings.logo || '';
+                const logoUrl   = this._usableLogo(this.settings.logo);
                 const logoHtml  = logoUrl
-                    ? `<img src="${logoUrl}" alt="${this.sanitizeHTML(hoaName)} logo" style="max-height:72px;width:auto;object-fit:contain;filter:brightness(0) invert(1);margin-bottom:1.25rem;" onerror="this.style.display='none'">`
-                    : `<div style="margin-bottom:0.75rem;"><i class="bi bi-houses" style="font-size:2.5rem;" aria-hidden="true"></i></div>`;
+                    ? `<img src="${this.sanitizeHTML(logoUrl)}" alt="" style="max-height:72px;width:auto;object-fit:contain;filter:brightness(0) invert(1);margin-bottom:1.25rem;" onerror="this.style.display='none'">`
+                    : `<div style="margin-bottom:0.75rem;">${this._brandMarkHtml(hoaName)}</div>`;
 
                 document.getElementById('app-container').innerHTML = `
                 <div class="login-fullscreen">
@@ -1723,6 +1848,51 @@
             // =================================================================
             // settings.js extracted — see app/js/modules/settings.js
 
+            _usableLogo(url) {
+                if (!url) return '';
+                const path = String(url).split('?')[0].toLowerCase();
+                if (path.endsWith('/uploads/logo.png') || path.endsWith('uploads/logo.png')) return '';
+                if (path.includes('demo.hoaph.site/uploads/logo.png')) return '';
+                return String(url);
+            },
+
+            _brandMarkHtml(name) {
+                const logo = this._usableLogo(this.settings && this.settings.logo);
+                if (logo) {
+                    return `<img src="${this.sanitizeHTML(logo)}" alt="" class="logo me-2">`;
+                }
+                const parts = String(name || '').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/).filter(Boolean);
+                let initials = 'HP';
+                if (parts.length >= 2) initials = (parts[0][0] + parts[1][0]).toUpperCase();
+                else if (parts.length === 1) initials = parts[0].slice(0, 2).toUpperCase();
+                return `<span class="header-avatar-initials me-2" title="HOA PH" style="width:32px;height:32px;">${this.sanitizeHTML(initials)}</span>`;
+            },
+
+            _paintBootSkeleton(message) {
+                const host = document.getElementById('app-container');
+                if (!host || document.getElementById('main-content') || document.getElementById('boot-skeleton')) return;
+                host.className = 'logged-in';
+                host.innerHTML = `<div id="boot-skeleton" style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;font-family:system-ui,sans-serif;"><div style="text-align:center;color:#334155;"><div class="spinner-border text-success mb-3" role="status"></div><p style="margin:0;">${this.sanitizeHTML(message || 'Loading…')}</p></div></div>`;
+            },
+
+            showInlinePageAlert(action, message) {
+                const text = (action ? String(action) + ': ' : '') + (message || 'Request failed.');
+                const host = document.getElementById('main-content') || document.getElementById('boot-skeleton') || document.getElementById('app-container');
+                if (!host) {
+                    this.showErrorModal(text);
+                    return;
+                }
+                let el = document.getElementById('page-inline-alert');
+                if (!el) {
+                    el = document.createElement('div');
+                    el.id = 'page-inline-alert';
+                    el.className = 'alert alert-danger m-3';
+                    el.setAttribute('role', 'alert');
+                    host.prepend(el);
+                }
+                el.textContent = text;
+            },
+
             showNotification(message, type = 'info') {
                 const alertDiv = document.createElement('div');
                 alertDiv.className = `alert alert-${type} alert-dismissible fade show position-fixed top-0 end-0 m-3`;
@@ -1821,7 +1991,7 @@
                 const isExpired = !isForced && user.password_expired;
                 const reason = isForced 
                     ? 'Your administrator requires you to change your password before continuing.' 
-                    : `Your password has not been changed for ${user.password_age_days || 60}+ days. Please update it for security.`;
+                    : `Your password has not been changed for ${Number.isFinite(Number(user.password_age_days)) ? Number(user.password_age_days) : 60} days. Please update it for security.`;
 
                 // Remove any existing modal to prevent duplicate event listeners
                 const existing = document.getElementById('force-pw-modal');
@@ -2815,7 +2985,7 @@
                 if (!hexColor || !hexColor.startsWith('#')) return true; const hex = hexColor.replace('#', ''); const r = parseInt(hex.substring(0, 2), 16); const g = parseInt(hex.substring(2, 4), 16); const b = parseInt(hex.substring(4, 6), 16); const yiq = ((r * 299) + (g * 587) + (b * 114)) / 1000; return yiq >= 128;
             },
             
-            logout() { if (typeof this._portalUsersCleanup === 'function') { this._portalUsersCleanup(); this._portalUsersCleanup = null; } this.closeAllModals(); this.api('logout', {}, 'POST', false); sessionStorage.removeItem('user'); localStorage.removeItem('officer_remember_token'); this.user = null; this._autoLoginAttempted = true; this._autoLoginInProgress = false; clearTimeout(this.sessionTimeout); document.getElementById('app-container').innerHTML = ''; document.getElementById('modal-container').innerHTML = ''; document.querySelectorAll('.modal-backdrop').forEach(el => el.remove()); document.body.classList.remove('modal-open'); document.body.style.removeProperty('overflow'); document.body.style.removeProperty('padding-right'); this.router(); },
+            logout() { this._cancelPageGuide(); if (typeof this._portalUsersCleanup === 'function') { this._portalUsersCleanup(); this._portalUsersCleanup = null; } this.closeAllModals(); this.api('logout', {}, 'POST', false); sessionStorage.removeItem('user'); localStorage.removeItem('officer_remember_token'); this.user = null; this._autoLoginAttempted = true; this._autoLoginInProgress = false; clearTimeout(this.sessionTimeout); document.getElementById('app-container').innerHTML = ''; document.getElementById('modal-container').innerHTML = ''; document.querySelectorAll('.modal-backdrop').forEach(el => el.remove()); document.body.classList.remove('modal-open'); document.body.style.removeProperty('overflow'); document.body.style.removeProperty('padding-right'); this.router(); },
             closeAllModals() { document.querySelectorAll('.modal.show').forEach(el => { try { bootstrap.Modal.getInstance(el)?.hide(); } catch(e) {} }); document.querySelectorAll('.modal-backdrop').forEach(el => el.remove()); document.body.classList.remove('modal-open'); document.body.style.removeProperty('overflow'); document.body.style.removeProperty('padding-right'); },
 
             // @ts-ignore
@@ -4607,7 +4777,21 @@
                 if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
                     return; // SW requires secure context
                 }
-                navigator.serviceWorker.register('sw.js', { scope: '/' })
+                // Reload once when a newer worker replaces one that was already
+                // controlling this page. The first install does not reload, so a
+                // clean visit is not bounced while the login form is open.
+                if (!this._swControllerWatch) {
+                    this._swControllerWatch = true;
+                    const hadController = !!navigator.serviceWorker.controller;
+                    let reloaded = false;
+                    navigator.serviceWorker.addEventListener('controllerchange', () => {
+                        if (!hadController || reloaded) return;
+                        reloaded = true;
+                        window.location.reload();
+                    });
+                }
+                navigator.serviceWorker.register('sw.js?v=20261126e', { scope: '/', updateViaCache: 'none' })
+                    .then((reg) => reg.update())
                     .catch(err => console.warn('[pwa] sw register failed:', err));
             },
 
@@ -5127,6 +5311,12 @@
                 this._guideTip = null;
             },
 
+            _cancelPageGuide() {
+                clearTimeout(this._pageGuideTimer);
+                this._pageGuideTimer = null;
+                this.hideGuideTip();
+            },
+
             showGuideTip(target, opts = {}) {
                 const el = (typeof target === 'string') ? document.querySelector(target) : target;
                 if (!el || !el.getBoundingClientRect) return null;
@@ -5194,6 +5384,11 @@
             },
 
             startPageGuide(page, { force = false } = {}) {
+                if (page === 'login') {
+                    if (this.user) return;
+                } else if (!this.user) {
+                    return;
+                }
                 const steps = (this._pageGuides || {})[page];
                 if (!steps?.length) return;
                 const key = this._guideStorageKey(page);
@@ -5228,7 +5423,8 @@
             },
 
             maybeStartPageGuide(page) {
-                setTimeout(() => this.startPageGuide(page), 450);
+                clearTimeout(this._pageGuideTimer);
+                this._pageGuideTimer = setTimeout(() => this.startPageGuide(page), 450);
             },
 
             // settings.js extracted — see app/js/modules/settings.js

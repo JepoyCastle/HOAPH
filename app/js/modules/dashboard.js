@@ -15,8 +15,8 @@ App.renderDashboard = async function(container) {
                     <div class="d-flex justify-content-between align-items-center pt-3 pb-2 mb-3">
                         <div>
                             <h3 class="mb-0">Dashboard</h3>
-                            <small class="text-muted">Welcome back, ${this.sanitizeHTML(this.user.first_name)}
-                                <button type="button" class="guide-help-btn" data-guide-title="Dashboard" data-guide="This home screen follows the month picker on the right. Cards, overdue list, and charts all use that month." aria-label="Dashboard help">?</button>
+                            <small class="text-muted">${Number(this.user.login_count) > 0 ? 'Welcome back' : 'Welcome'}, ${this.sanitizeHTML(this.user.first_name)}
+                                <button type="button" class="guide-help-btn" data-guide-title="Dashboard" data-guide="This home screen follows the month picker on the right. Cards, overdue list, and charts all use that month." aria-label="Dashboard help"><i class="bi bi-question-circle"></i></button>
                             </small>
                         </div>
                         <div class="d-flex gap-1 align-items-center">
@@ -84,7 +84,7 @@ App.renderDashboard = async function(container) {
                         <div class="col-lg-4">
                             <div class="card shadow-sm border-0 h-100">
                                 <div class="card-header py-2"><strong><i class="bi bi-gear me-1"></i>Billing Automation</strong></div>
-                                <div class="card-body p-3" id="billing-cron-status"><div class="text-center text-muted py-3"><div class="spinner-border spinner-border-sm"></div></div></div>
+                                <div class="card-body p-3" id="billing-cron-status"><div class="text-center text-muted py-3"><div class="spinner-border spinner-border-sm"></div> Loading…</div></div>
                             </div>
                         </div>
                     </div>` : ''}
@@ -101,7 +101,7 @@ App.renderDashboard = async function(container) {
                                 </div>
                                 <div class="table-responsive" style="max-height:320px;overflow-y:auto;">
                                     <table class="table table-sm table-hover mb-0">
-                                        <tbody id="recent-payments-tbody"></tbody>
+                                        <tbody id="recent-payments-tbody"><tr><td class="text-center text-muted py-4">Loading…</td></tr></tbody>
                                     </table>
                                 </div>
                             </div>
@@ -109,7 +109,7 @@ App.renderDashboard = async function(container) {
                         <div class="col-lg-3">
                             <div class="card shadow-sm border-0 h-100">
                                 <div class="card-header py-2"><strong><i class="bi bi-speedometer2 me-1"></i>Collection Rate</strong></div>
-                                <div class="card-body text-center" id="collection-rate-container"></div>
+                                <div class="card-body text-center text-muted" id="collection-rate-container">Loading…</div>
                             </div>
                         </div>
                         ` : ''}

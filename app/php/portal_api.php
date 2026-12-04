@@ -1533,12 +1533,11 @@ default:
                         . "<strong>&#9888; Important Payment Reminder</strong><br><br>"
                         . "Please make all payments <strong>only</strong> through the official HOA channels:<br>"
                         . "<ul style='margin:8px 0 8px 20px;'>"
-                        . "<li><strong>HOA Office</strong> &mdash; Tue &amp; Thurs 2PM&ndash;6PM, Sat 8AM&ndash;12NN</li>"
-                        . "<li><strong>HOA GCash:</strong> 0912-345 6789 (Maria Santos &mdash; Treasurer)</li>"
+                        . "<li><strong>Your HOA office</strong> and the official accounts your association publishes</li>"
                         . "</ul>"
                         . "<strong style='color:#b91c1c;'>Do NOT give payments to anyone who is not an authorized HOA officer or who approaches you outside of official HOA channels.</strong> "
                         . "The HOA will never send anyone to collect payments at your doorstep.<br><br>"
-                        . "For inquiries, contact us at <strong>0912-345 6789</strong> or visit the HOA Office."
+                        . "For inquiries, contact your homeowners association through its published office channels."
                         . "</div>"
                         . "Thank you.<br><br>Best regards,<br><strong>" . htmlspecialchars($hoaName) . "</strong>";
 

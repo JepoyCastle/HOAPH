@@ -458,16 +458,14 @@ function handle_remove_avatar(PDO $pdo, array $data, int $user_id, string $role,
 // ─────────────────────────────────────────────────────────────────────────────
 function handle_force_change_password(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
 {
-    $s = $pdo->prepare("SELECT must_change_password, password_changed_at FROM users WHERE id = ?");
+    $s = $pdo->prepare("SELECT must_change_password, password_changed_at, created_at FROM users WHERE id = ?");
     $s->execute([$user_id]);
     $user = $s->fetch(PDO::FETCH_ASSOC);
     if (!$user) {
         return ['status' => 'error', 'message' => 'User not found.'];
     }
     $must_change = (bool)$user['must_change_password'];
-    $password_age_days = $user['password_changed_at']
-        ? (int)((time() - strtotime($user['password_changed_at'])) / 86400)
-        : 999;
+    $password_age_days = officer_password_age_days($user['password_changed_at'] ?? null, $user['created_at'] ?? null);
     if (!$must_change && $password_age_days <= 60) {
         return ['status' => 'error', 'message' => 'Password change not required.'];
     }

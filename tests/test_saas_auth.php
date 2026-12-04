@@ -37,6 +37,9 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+// Provisioning talks to Let's Encrypt on the VPS. Tests must not.
+putenv('HOAPH_SKIP_TENANT_CERT=1');
+
 // Fake REMOTE_ADDR for rate-limiting tests
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 
@@ -696,6 +699,25 @@ $pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_has
 $r = handle_saas_login($pdo, ['email' => 'cancel@test.com', 'password' => 'TestPass123!']);
 assert_eq('error', $r['status'], '8.6 Cancelled tenant cannot login');
 
+
+// ══════════════════════════════════════════════════════════════════════════════
+// TEST GROUP 9: Tenant database identifiers
+// ══════════════════════════════════════════════════════════════════════════════
+echo "\n═══ TEST GROUP 9: Database identifiers ═══\n";
+
+$short = saas_tenant_db_identifiers('ecoverde-sierra', 4);
+assert_eq('hoaph_ecoverde_sierra', $short['db_name'], '9.1 Short slug keeps the database name');
+assert_eq('hoaph_ecoverde_sierra_u', $short['db_user'], '9.1 Short slug keeps the historical MySQL user');
+assert_true(strlen($short['db_user']) <= 32, '9.1 Short MySQL user is within 32 characters');
+
+$long = saas_tenant_db_identifiers('tribal-software-philippines', 15);
+assert_eq('hoaph_tribal_software_philippines', $long['db_name'], '9.2 Long slug keeps a readable database name');
+assert_eq('hoaph_tribal_software_philipp_15', $long['db_user'], '9.2 Long slug folds in the tenant id');
+assert_true(strlen($long['db_user']) <= 32, '9.2 Long MySQL user is within 32 characters');
+
+$other = saas_tenant_db_identifiers('tribal-software-philippines', 16);
+assert_true($other['db_user'] !== $long['db_user'], '9.3 Two long slugs with different ids do not share a user');
+assert_true(strlen($other['db_user']) <= 32, '9.3 Second long MySQL user is within 32 characters');
 
 // ══════════════════════════════════════════════════════════════════════════════
 // TEARDOWN

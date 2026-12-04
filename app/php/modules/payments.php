@@ -378,6 +378,7 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
                     $paymentMethod, $referenceNum, $paymentDate, $user_id, $user_id,
                 ]);
                 $memPaymentId = (int)$pdo->lastInsertId();
+                $paymentIdForReceipt = $memPaymentId;
 
                 if ($amountForMembership >= (float)$membershipDetails['amount']) {
                     $pdo->prepare(

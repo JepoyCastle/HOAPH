@@ -277,6 +277,33 @@ function validate_saas_wizard_setting(string $key, mixed $value): ?string
 /**
  * Sanitize a wizard setting value for storage.
  */
+function saas_wizard_seed_defaults(): array
+{
+    return [
+        'company_name'       => 'Greenfield Heights Homeowners Association, Inc.',
+        'hoa_address'        => 'Greenfield Heights Subdivision, Brgy. San Lucas, Lipa City, Batangas',
+        'hoa_contact_phone'  => '(043) 555-1234',
+        'hoa_phone'          => '(043) 555-1234',
+        'tin_id'             => '000-000-000-000',
+        'hoa_contact_email'  => 'greenfieldhoa@example.com',
+        'logo'               => 'uploads/logo.png',
+        'logo_url'           => 'https://demo.hoaph.site/uploads/logo.png',
+    ];
+}
+
+function saas_wizard_without_seed_defaults(array $settings): array
+{
+    foreach (saas_wizard_seed_defaults() as $key => $dummy) {
+        if (isset($settings[$key]) && trim((string) $settings[$key]) === $dummy) {
+            $settings[$key] = '';
+        }
+    }
+    if (($settings['hoa_billing_start_month'] ?? '') === '1' && ($settings['hoa_billing_start_year'] ?? '') === '2024') {
+        unset($settings['hoa_billing_start_month'], $settings['hoa_billing_start_year']);
+    }
+    return $settings;
+}
+
 function sanitize_saas_wizard_value(string $key, mixed $value): string
 {
     $value = (string) $value;
@@ -328,6 +355,26 @@ function handle_saas_get_wizard(PDO $pdo, int $tenant_id): array
     foreach (SAAS_WIZARD_ALLOWED_KEYS as $key) {
         if (isset($rows[$key])) {
             $wizard_settings[$key] = $rows[$key];
+        }
+    }
+
+    $wizard_settings = saas_wizard_without_seed_defaults($wizard_settings);
+    $reg = $pdo->prepare(
+        "SELECT t.hoa_name, u.email
+         FROM saas_tenants t
+         JOIN saas_users u ON u.tenant_id = t.id AND u.role = 'owner'
+         WHERE t.id = ?
+         ORDER BY u.id ASC
+         LIMIT 1"
+    );
+    $reg->execute([$tenant_id]);
+    $regRow = $reg->fetch(PDO::FETCH_ASSOC);
+    if ($regRow) {
+        if (($wizard_settings['company_name'] ?? '') === '') {
+            $wizard_settings['company_name'] = (string) $regRow['hoa_name'];
+        }
+        if (($wizard_settings['hoa_contact_email'] ?? '') === '') {
+            $wizard_settings['hoa_contact_email'] = (string) $regRow['email'];
         }
     }
 
@@ -849,8 +896,11 @@ function handle_saas_save_wizard_properties(PDO $pdo, int $tenant_id, array $dat
     // counters. The previous 'active' value matched no lookup entry, so imported
     // lots rendered with an unrecognized status and never counted as vacant.
     $stmt = $t_pdo->prepare(
-        "INSERT INTO properties (block, lot, model, lot_area, status, created_at)
-         VALUES (?, ?, ?, ?, 'Vacant', NOW())"
+        "INSERT INTO properties (block, lot, model, lot_area, status, owner_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, NOW())"
+    );
+    $owner_stmt = $t_pdo->prepare(
+        "INSERT INTO owners (first_name, last_name, email) VALUES (?, ?, NULL)"
     );
 
     $t_pdo->beginTransaction();
@@ -904,18 +954,37 @@ function handle_saas_save_wizard_properties(PDO $pdo, int $tenant_id, array $dat
             }
             if (mb_strlen($model) > 100) $model = mb_substr($model, 0, 100);
 
-            $area_clean = '0.00';
-            if ($area !== '') {
-                if (!is_numeric($area)) {
-                    $errors[] = "Row " . ($idx + 1) . ": lot_area must be numeric.";
-                    $skipped++;
-                    continue;
+            if ($area === '' || !is_numeric($area) || (float) $area <= 0) {
+                $errors[] = "Row " . ($idx + 1) . ": lot area must be greater than zero.";
+                $skipped++;
+                continue;
+            }
+            $area_clean = number_format((float) $area, 2, '.', '');
+
+            $owner_name = trim((string) ($row['owner_name'] ?? ''));
+            $owner_id = null;
+            $status = 'Vacant';
+            if ($owner_name !== '') {
+                $owner_name = preg_replace(
+                    '/[\x00-\x1F\x7F\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}]/u',
+                    '',
+                    $owner_name
+                ) ?? '';
+                if ($owner_name !== '' && in_array($owner_name[0] ?? '', ['=', '+', '-', '@'], true)) {
+                    $owner_name = "'" . $owner_name;
                 }
-                $area_clean = number_format((float)$area, 2, '.', '');
+                $name_parts = preg_split('/\s+/', $owner_name, 2) ?: [];
+                $first = mb_substr((string) ($name_parts[0] ?? $owner_name), 0, 50);
+                $last = mb_substr((string) ($name_parts[1] ?? $first), 0, 50);
+                if ($first !== '') {
+                    $owner_stmt->execute([$first, $last]);
+                    $owner_id = (int) $t_pdo->lastInsertId();
+                    $status = 'Occupied';
+                }
             }
 
             // Tenant `properties.model` is NOT NULL (TEXT); fall back to ''.
-            $stmt->execute([(int)$block, (int)$lot, $model, $area_clean]);
+            $stmt->execute([(int)$block, (int)$lot, $model, $area_clean, $status, $owner_id]);
             if ($stmt->rowCount() === 1) {
                 $inserted++;
             } else {

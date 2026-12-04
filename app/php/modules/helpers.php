@@ -491,3 +491,23 @@ function hoa_sanitize_rich_html(string $html): string
     ) ?? $html;
     return $html;
 }
+
+/**
+ * Days since the password was set. A null password_changed_at means the
+ * password was set when the account was created (created_at), not "999 days".
+ * Unknown timestamps do not nag a brand-new account.
+ */
+function officer_password_age_days(mixed $changedAt, mixed $createdAt = null): int
+{
+    $stamp = (is_string($changedAt) && $changedAt !== '') ? $changedAt
+        : ((is_string($createdAt) && $createdAt !== '') ? $createdAt : '');
+    if ($stamp === '') {
+        return 0;
+    }
+    $ts = strtotime($stamp);
+    if ($ts === false) {
+        return 0;
+    }
+    $days = (int) floor((time() - $ts) / 86400);
+    return $days > 0 ? $days : 0;
+}

@@ -386,9 +386,8 @@ function generate_delinquent_letter_pdf(PDO $pdo, array $data, array $settings):
     $pdf->Ln(2);
     $contact_html = '
     <p style="line-height: 1.3; font-size: 8.5pt; text-align: center;">
-        <strong>Payment Options:</strong> Pay at the La Belle HOA Office (right side of Clubhouse)
-        or thru <strong>HOA GCash # 0930-438 9014</strong> (JA***E RO****N V.).<br/>
-        For GCash payments, please send your confirmation screenshot to HOA Viber.<br/>
+        <strong>Payment Options:</strong> Pay only through the official channels published by your homeowners association.<br/>
+        Do not give cash or transfers to anyone who is not an authorized officer.<br/>
         <strong>Email:</strong> ' . $hoaEmail . '
     </p>';
     $pdf->writeHTML($contact_html, true, false, true, false, '');
@@ -661,9 +660,9 @@ function _render_soa_page(TCPDF $pdf, array $soa_data, array $settings, ?array $
 
     // Resolve template text — use provided template, or fall back to hardcoded defaults
     $pn1 = $template['payment_note_line1']
-        ?? 'Note: Pay at La Belle HOA Office (Tue & Thurs 2pm-6pm, Sat 8am-12nn)';
+        ?? 'Pay only through your HOA official payment channels.';
     $pn2 = $template['payment_note_line2']
-        ?? 'Or thru HOA GCASH # 0930-438 9014 (Jaimie Roseden V. - Treasurer)';
+        ?? 'Do not pay anyone who is not an authorized officer.';
 
     $default_reminders = [
         'This statement includes payments made until [payment_cutoff_date].',

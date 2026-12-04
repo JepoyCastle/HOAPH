@@ -1,27 +1,22 @@
 /**
- * sw.js — La Belle HOA Service Worker
+ * sw.js — HOA PH tenant app service worker
  *
- * Strategies:
- *   - Static assets (JS, CSS, HTML, PNG, ICO): stale-while-revalidate
- *   - API GET (/app/php/api.php?...): network-first, cache fallback
- *   - API mutating (POST/PUT/DELETE/PATCH): never cached; offline → 503
- *     (the main thread App.api() handles its own IndexedDB queue)
+ * HTML, app.js, and module scripts are network-first so a deploy is picked up
+ * on the next load instead of being stuck behind a stale shell.
+ * Other static assets stay stale-while-revalidate. API GET is network-first.
+ * Mutating API calls are never cached.
+ *
+ * install: skipWaiting. activate: drop old caches, clients.claim.
+ * The page reloads once when a new worker replaces one that was already
+ * in control (see App._registerServiceWorker).
  */
 
-const VERSION       = 'hoaph-sw-v1-20260723a';
+const VERSION       = 'hoaph-sw-v4-20261126e';
 const STATIC_CACHE  = 'hoaph-static-' + VERSION;
 const RUNTIME_CACHE = 'hoaph-runtime-' + VERSION;
-const STATIC_ASSETS = [
-    '/',
-    '/manifest.json',
-];
 
 self.addEventListener('install', (event) => {
-    event.waitUntil(
-        caches.open(STATIC_CACHE)
-            .then((cache) => cache.addAll(STATIC_ASSETS).catch(() => null))
-            .then(() => self.skipWaiting())
-    );
+    event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', (event) => {
@@ -41,24 +36,43 @@ function isApiRequest(url) {
     return url.pathname.endsWith('/php/api.php');
 }
 
+function isFreshShell(req, url) {
+    if (req.mode === 'navigate') return true;
+    const path = url.pathname;
+    if (path === '/' || path.endsWith('/index.php') || path.endsWith('/index.html')) return true;
+    if (/\/js\/app\.js$/i.test(path)) return true;
+    return false;
+}
+
+function networkFirst(req, cacheName) {
+    return fetch(req).then((res) => {
+        if (res && res.ok && cacheName) {
+            const clone = res.clone();
+            caches.open(cacheName).then((c) => c.put(req, clone)).catch(() => {});
+        }
+        return res;
+    }).catch(() => caches.match(req).then((cached) =>
+        cached || new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain' } })
+    ));
+}
+
 self.addEventListener('fetch', (event) => {
     const req = event.request;
     if (req.method !== 'GET') {
-        return; // Mutating requests pass through. App.api() handles the queue.
+        return;
     }
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
 
-    // SSE bypass — never intercept long-lived streams
+    if (url.pathname.endsWith('/sw.js')) return;
     if (url.pathname.endsWith('/sse.php')) return;
 
     if (isApiRequest(url)) {
-        // Network-first for API GET; on failure serve last good response.
         event.respondWith(
             fetch(req).then((res) => {
                 if (res && res.ok && res.headers.get('content-type')?.includes('json')) {
                     const clone = res.clone();
-                    caches.open(RUNTIME_CACHE).then((c) => c.put(req, clone));
+                    caches.open(RUNTIME_CACHE).then((c) => c.put(req, clone)).catch(() => {});
                 }
                 return res;
             }).catch(() => caches.match(req).then((cached) =>
@@ -72,14 +86,18 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    if (isStaticAsset(url) || STATIC_ASSETS.includes(url.pathname)) {
-        // Stale-while-revalidate for static assets.
+    if (isFreshShell(req, url) || /\/js\/(?:modules\/)?[^/]+\.js$/i.test(url.pathname)) {
+        event.respondWith(networkFirst(req, STATIC_CACHE));
+        return;
+    }
+
+    if (isStaticAsset(url)) {
         event.respondWith(
             caches.match(req).then((cached) => {
                 const networked = fetch(req).then((res) => {
                     if (res && res.ok) {
                         const clone = res.clone();
-                        caches.open(STATIC_CACHE).then((c) => c.put(req, clone));
+                        caches.open(STATIC_CACHE).then((c) => c.put(req, clone)).catch(() => {});
                     }
                     return res;
                 }).catch(() => cached);

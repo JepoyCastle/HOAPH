@@ -1,0 +1,87 @@
+#!/bin/bash
+# Add one tenant hostname to the hoaph.site certificate.
+# The live cert is an explicit name list (not *.hoaph.site). A new HOA
+# hostname must be added before its URL is published, or Chrome reports
+# NET::ERR_CERT_COMMON_NAME_INVALID.
+#
+# Usage: ensure-tenant-cert <slug>
+# Keeps every name already on the certificate. Renewal stays on the
+# existing webroot authenticator, so unattended renew continues to work.
+set -euo pipefail
+
+if [[ $# -ne 1 ]]; then
+  echo "usage: ensure-tenant-cert <slug>" >&2
+  exit 2
+fi
+
+slug="$1"
+if ! [[ "$slug" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+  echo "invalid slug" >&2
+  exit 2
+fi
+
+# Keep in sync with php/reserved_slugs.php
+case "$slug" in
+  www|admin|demo|mail|email|smtp|api|app|ftp|ns|ns1|ns2|cdn|static|assets|status|portal|guard|guardportal|dev|beta|wildcard|catchall)
+    echo "reserved slug" >&2
+    exit 2
+    ;;
+esac
+
+host="${slug}.hoaph.site"
+cert="/etc/letsencrypt/live/hoaph.site/fullchain.pem"
+webroot="/var/www/acme"
+log="/var/log/hoaph-tenant-cert.log"
+
+if [[ ! -f "$cert" ]]; then
+  echo "certificate not found" >&2
+  exit 1
+fi
+
+exec 9>/var/lock/hoaph-tenant-cert.lock
+flock -w 180 9
+
+current_sans() {
+  openssl x509 -in "$cert" -noout -ext subjectAltName \
+    | grep -oE 'DNS:[A-Za-z0-9.*-]+' \
+    | sed 's/^DNS://'
+}
+
+if current_sans | grep -qx "$host"; then
+  exit 0
+fi
+
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+
+{
+  current_sans
+  echo "$host"
+  echo "hoaph.site"
+  echo "www.hoaph.site"
+  echo "admin.hoaph.site"
+} | sed '/^$/d' | sort -u > "$tmp"
+
+count="$(wc -l < "$tmp")"
+if [[ "$count" -gt 100 ]]; then
+  echo "certificate already holds ${count} names; Let's Encrypt allows 100" >&2
+  exit 1
+fi
+
+args=()
+while IFS= read -r name; do
+  args+=(-d "$name")
+done < "$tmp"
+
+echo "$(date -Is) expanding certificate for ${host}" >> "$log"
+certbot certonly \
+  --webroot -w "$webroot" \
+  --cert-name hoaph.site \
+  --expand \
+  --non-interactive \
+  --agree-tos \
+  --deploy-hook "systemctl reload apache2" \
+  "${args[@]}" >> "$log" 2>&1
+
+systemctl reload apache2
+echo "$(date -Is) certificate now includes ${host}" >> "$log"

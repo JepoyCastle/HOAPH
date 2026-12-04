@@ -269,7 +269,12 @@ foreach ($selectedScope in $selectedScopes) {
             Invoke-Remote -Command @'
 ARCHIVE=/var/www/hoaph/_legacy_archives/hoaph-demo_after_shared_cutover_20260419223241
 if [ ! -f /var/www/hoaph-app/php/PHPMailer/PHPMailer.php ]; then
-  cp -a "$ARCHIVE/PHPMailer" /var/www/hoaph-app/php/PHPMailer
+  if [ -d "$ARCHIVE/PHPMailer" ]; then
+    cp -a "$ARCHIVE/PHPMailer" /var/www/hoaph-app/php/PHPMailer
+  else
+    latest=$(ls -d /root/deploy-backups/*/var/www/hoaph-app/php/PHPMailer 2>/dev/null | tail -n 1)
+    if [ -n "$latest" ]; then cp -a "$latest" /var/www/hoaph-app/php/PHPMailer; fi
+  fi
 fi
 if [ ! -f /var/www/hoaph-app/php/tcpdf/tcpdf.php ]; then
   if [ -d /var/www/hoaph/tcpdf ]; then cp -a /var/www/hoaph/tcpdf /var/www/hoaph-app/php/tcpdf; else cp -a "$ARCHIVE/tcpdf" /var/www/hoaph-app/php/tcpdf; fi

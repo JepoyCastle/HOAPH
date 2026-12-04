@@ -65,6 +65,7 @@ App.showNewPaymentModal = async function () {
 
                 modalEl.addEventListener('hidden.bs.modal', () => {
                     modalEl.remove();
+                    if (document.querySelector('.modal.show')) return;
                     document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
                     document.body.classList.remove('modal-open');
                     document.body.style.overflow = '';
@@ -174,43 +175,69 @@ App.showPaymentSummaryModal = async function (payload) {
 				const needsAR = !!payload.bond_type;
 
 				let breakdownHtml = '';
-				if (payload.pay_membership) {
-					 const membershipCheckbox = document.getElementById('pay-membership-checkbox');
-					 if(membershipCheckbox) breakdownHtml += `<tr><td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>Membership Fee</td><td class="text-end">${this.formatCurrency(membershipCheckbox.dataset.cost)}</td></tr>`;
-				}
-				if (payload.pay_dues) {
-					const membershipCost = payload.pay_membership ? parseFloat(document.getElementById('pay-membership-checkbox').dataset.cost) : 0;
-					// @ts-ignore
-					const stickerCost = payload.car_sticker_type ? parseFloat(document.querySelector(`input[name="car_sticker_type"][value="${payload.car_sticker_type}"]`)?.dataset.cost || 0) : 0;
-					// @ts-ignore
-					const duesTotal = parseFloat(payload.payment_amount) - membershipCost - stickerCost - (payload.bond_type ? parseFloat(document.querySelector(`input[name="bond_type"][value="${payload.bond_type}"]`)?.dataset.cost || 0) : 0);
-					breakdownHtml += `<tr><td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>Association Dues</td><td class="text-end">${this.formatCurrency(duesTotal)}</td></tr>`;
-				}
+				const allocationNotes = [];
+				let remainingTender = Math.max(0, parseFloat(payload.payment_amount) || 0);
+				const money = (n) => Math.round((Number(n) || 0) * 100) / 100;
+				const takeFullOrSkip = (cost, label) => {
+					const full = money(cost);
+					if (full <= 0) return;
+					if (remainingTender + 0.009 >= full) {
+						remainingTender = money(remainingTender - full);
+						return full;
+					}
+					allocationNotes.push(`${label} (${this.formatCurrency(full)}) is not included. This amount does not cover it.`);
+					return 0;
+				};
 				if (payload.bond_type) {
-					 const bondRadio = document.querySelector(`input[name="bond_type"][value="${payload.bond_type}"]`);
-					 if(bondRadio) {
+					const bondRadio = document.querySelector(`input[name="bond_type"][value="${payload.bond_type}"]`);
+					if (bondRadio) {
 						const bondLabelEl = bondRadio.closest('label') || bondRadio.closest('.form-check');
-						const bondLabel = bondLabelEl ? (bondLabelEl.querySelector('strong')?.textContent || bondLabelEl.textContent) : payload.bond_type;
-						// @ts-ignore
-						breakdownHtml += `<tr><td><span class="badge bg-info me-1" style="font-size:0.65rem">AR</span>${this.sanitizeHTML(bondLabel.trim())}</td><td class="text-end">${this.formatCurrency(bondRadio.dataset.cost)}</td></tr>`;
-					 }
-				 }
+						const bondLabel = (bondLabelEl ? (bondLabelEl.querySelector('strong')?.textContent || bondLabelEl.textContent) : payload.bond_type).trim();
+						const applied = takeFullOrSkip(bondRadio.dataset.cost, bondLabel);
+						if (applied > 0) {
+							breakdownHtml += `<tr><td><span class="badge bg-info me-1" style="font-size:0.65rem">AR</span>${this.sanitizeHTML(bondLabel)}</td><td class="text-end">${this.formatCurrency(applied)}</td></tr>`;
+						}
+					}
+				}
 				if (payload.car_sticker_type) {
 					const stickerRadio = document.querySelector(`input[name="car_sticker_type"][value="${payload.car_sticker_type}"]`);
 					if (stickerRadio) {
 						const stickerLabelEl = stickerRadio.closest('label')?.querySelector('strong');
 						const stickerLabel = stickerLabelEl ? stickerLabelEl.textContent + ' Sticker' : (payload.car_sticker_type === '4wheel' ? '4-Wheel Vehicle Sticker' : '2/3-Wheel Vehicle Sticker');
-						// @ts-ignore
-						breakdownHtml += `<tr><td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>${this.sanitizeHTML(stickerLabel)}</td><td class="text-end">${this.formatCurrency(stickerRadio.dataset.cost)}</td></tr>`;
+						const applied = takeFullOrSkip(stickerRadio.dataset.cost, stickerLabel);
+						if (applied > 0) {
+							breakdownHtml += `<tr><td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>${this.sanitizeHTML(stickerLabel)}</td><td class="text-end">${this.formatCurrency(applied)}</td></tr>`;
+						}
+					}
+				}
+				if (payload.pay_membership) {
+					const membershipCheckbox = document.getElementById('pay-membership-checkbox');
+					if (membershipCheckbox) {
+						const full = money(membershipCheckbox.dataset.cost);
+						const applied = Math.min(remainingTender, full);
+						remainingTender = money(remainingTender - applied);
+						if (applied > 0) {
+							breakdownHtml += `<tr><td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>Membership Fee</td><td class="text-end">${this.formatCurrency(applied)}</td></tr>`;
+						}
+						if (full - applied > 0.009) {
+							allocationNotes.push(`This amount covers ${this.formatCurrency(applied)} of the ${this.formatCurrency(full)} membership fee. Increase the amount to pay membership in full before association dues are included.`);
+						}
 					}
 				}
 				if (payload.service_product_id) {
 					const svcBtn = document.querySelector(`.pos-service-btn[data-product-id="${payload.service_product_id}"]`);
 					if (svcBtn) {
-						// @ts-ignore
-						breakdownHtml += `<tr><td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>${this.sanitizeHTML(svcBtn.dataset.productName)}</td><td class="text-end">${this.formatCurrency(svcBtn.dataset.productPrice)}</td></tr>`;
+						const applied = takeFullOrSkip(svcBtn.dataset.productPrice, svcBtn.dataset.productName || 'Service');
+						if (applied > 0) {
+							breakdownHtml += `<tr><td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>${this.sanitizeHTML(svcBtn.dataset.productName)}</td><td class="text-end">${this.formatCurrency(applied)}</td></tr>`;
+						}
 					}
 				}
+				if (payload.pay_dues && remainingTender > 0) {
+					breakdownHtml += `<tr><td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>Association Dues</td><td class="text-end">${this.formatCurrency(remainingTender)}</td></tr>`;
+					remainingTender = 0;
+				}
+				const allocationNote = allocationNotes.join(' ');
 
 				// Receipt number inputs
 				let receiptInputsHTML = '';
@@ -273,6 +300,7 @@ App.showPaymentSummaryModal = async function (payload) {
 										</thead>
 										<tbody style="font-size:0.9rem">${breakdownHtml}</tbody>
 									</table>
+									${allocationNote ? `<div class="alert alert-warning py-2 px-3 mt-2 mb-0" style="font-size:0.85rem">${this.sanitizeHTML(allocationNote)}</div>` : ''}
 								</div>
 
 								<!-- Total \u2014 large green display -->
@@ -410,38 +438,41 @@ App.showPaymentSummaryModal = async function (payload) {
 					}
 					
 					if (result && result.status === 'success') {
-						modal.hide();
-
-						// Close the new-payment-modal if it exists (POS was opened as modal)
-						const npModal = document.getElementById('new-payment-modal');
-						if (npModal) { const bsNp = bootstrap.Modal.getInstance(npModal); if (bsNp) bsNp.hide(); else npModal.remove(); }
-
-						// Car sticker payment → show registration modal instead of receipt
-						if (payload.service_product_id) {
-							this.showNotification('Service payment processed!', 'success');
-							if (result.payment_id) {
-								setTimeout(() => this.showPaymentReceiptModal(result.payment_id, false, true), 600);
+						const paymentId = result.payment_id || null;
+						const openReceipt = () => {
+							if (payload.service_product_id) {
+								if (paymentId) this.showPaymentReceiptModal(paymentId, false, true);
+								else { App.notify.success('Service payment processed'); this.router(); }
+							} else if (payload.car_sticker_type) {
+								this.showNotification('Car sticker payment recorded!', 'success');
+								setTimeout(() => this.showCarStickerRegistrationModal(payload.property_id, payload.car_sticker_type), 0);
+							} else if (result.bond_payment_id && result.dues_payment_id) {
+								this.showPaymentReceiptModal(result.bond_payment_id, true, true);
+							} else if (paymentId) {
+								const isBond = payload.bond_type ? true : false;
+								this.showPaymentReceiptModal(paymentId, isBond, true);
 							} else {
+								App.notify.success(result.message || 'Payment processed successfully');
 								this.router();
 							}
-						} else if (payload.car_sticker_type) {
-							this.showNotification('Car sticker payment recorded!', 'success');
-							// Single 'community' plan unlocks the stickers module (migration 021).
-							setTimeout(() => this.showCarStickerRegistrationModal(payload.property_id, payload.car_sticker_type), 500);
-						} else if (result.bond_payment_id && result.dues_payment_id) {
-							// Both bond AND dues were paid \u2014 show bond receipt first, then dues
-							setTimeout(() => {
-								this.showPaymentReceiptModal(result.bond_payment_id, true, true);
-								// Show dues receipt after a delay so user can view bond receipt first
-								setTimeout(() => this.showPaymentReceiptModal(result.dues_payment_id, false, false), 1000);
-							}, 600);
-						} else if (result.payment_id) {
-							const isBond = payload.bond_type ? true : false;
-							setTimeout(() => this.showPaymentReceiptModal(result.payment_id, isBond, true), 600);
-						} else {
-							App.notify.success(result.message || 'Payment processed successfully');
-							this.router();
+						};
+						const npModal = document.getElementById('new-payment-modal');
+						const summaryEl = document.getElementById('payment-summary-modal');
+						let pending = (npModal ? 1 : 0) + (summaryEl ? 1 : 0);
+						const afterClose = () => {
+							pending -= 1;
+							if (pending > 0) return;
+							setTimeout(openReceipt, 50);
+						};
+						if (npModal) npModal.addEventListener('hidden.bs.modal', afterClose, { once: true });
+						if (summaryEl) summaryEl.addEventListener('hidden.bs.modal', afterClose, { once: true });
+						if (npModal) {
+							const bsNp = bootstrap.Modal.getInstance(npModal);
+							if (bsNp) bsNp.hide();
+							else { npModal.remove(); afterClose(); }
 						}
+						modal.hide();
+						if (pending === 0) openReceipt();
 					} else {
 						// Re-enable button so cashier can correct and retry
 						const confirmBtn = document.getElementById('confirm-payment-btn');
@@ -488,14 +519,6 @@ App.showPaymentSummaryModal = async function (payload) {
 			};
 
 App.showPaymentReceiptModal = async function (paymentId, isBond = false, showSuccessMessage = false) {
-				// -- Receipt printing is currently disabled (no carbon-copy printer available) --
-				// Set receiptPrintingEnabled: true at the top of this file to re-enable.
-				if (!this.receiptPrintingEnabled) {
-					await this.router();
-					if (showSuccessMessage) this.showNotification('Payment recorded successfully!', 'success');
-					return;
-				}
-
 				const modalId = 'payment-receipt-modal';
 				const action = isBond ? 'get_bond_receipt' : 'get_payment_receipt';
 				const title = isBond ? '<span class="badge bg-info me-2">AR</span>Acknowledgement Receipt' : '<span class="badge bg-success me-2">OR</span>Official Receipt';
@@ -520,23 +543,20 @@ App.showPaymentReceiptModal = async function (paymentId, isBond = false, showSuc
 						</div>
 					</div>`;
 				
-				// Ensure modal container exists
-				let modalContainer = document.getElementById('modal-container');
-				if (!modalContainer) {
-					modalContainer = document.createElement('div');
-					modalContainer.id = 'modal-container';
-					document.body.appendChild(modalContainer);
-				}
-				modalContainer.innerHTML = modalHTML;
-				
+				document.getElementById(modalId)?.remove();
+				const holder = document.createElement('div');
+				holder.innerHTML = modalHTML;
+				document.body.appendChild(holder.firstElementChild);
+
 				const modalEl = document.getElementById(modalId);
 				const modal = new bootstrap.Modal(modalEl);
 
 				modalEl.addEventListener('hidden.bs.modal', () => {
+					modalEl.remove();
 					if (showSuccessMessage) {
 						App.notify.success('Payment processed successfully');
+						this.router();
 					}
-					this.router();
 				}, { once: true });
 
 				modal.show();
@@ -1115,7 +1135,10 @@ App.showPaymentOverviewModal = function (payId) {
 								</table>
 							</div>
 							<div class="modal-footer border-0 justify-content-between">
-								${p.property_id ? `<button class="btn btn-outline-info btn-sm" id="pov-view-prop-btn"><i class="bi bi-house-door me-1"></i>View Property</button>` : '<div></div>'}
+								<div class="d-flex gap-1">
+									<button class="btn btn-outline-primary btn-sm" id="pov-receipt-btn" type="button"><i class="bi bi-printer me-1"></i>View / Print receipt</button>
+									${p.property_id ? `<button class="btn btn-outline-info btn-sm" id="pov-view-prop-btn" type="button"><i class="bi bi-house-door me-1"></i>View Property</button>` : ''}
+								</div>
 								<div>
 									${canEdit ? `<button class="btn btn-primary btn-sm me-1" id="pov-edit-btn"><i class="bi bi-pencil me-1"></i>Edit</button>` : ''}
 									${canDelete ? `<button class="btn btn-outline-danger btn-sm" id="pov-delete-btn"><i class="bi bi-trash me-1"></i>Delete</button>` : ''}
@@ -1126,6 +1149,10 @@ App.showPaymentOverviewModal = function (payId) {
 				</div>`;
 				document.body.appendChild(modal.firstElementChild);
 				const bsModal = new bootstrap.Modal(document.getElementById('payment-overview-modal'));
+				document.getElementById('pov-receipt-btn')?.addEventListener('click', () => {
+					const isBond = rType === 'AR' || String(p.payment_type || '').toLowerCase().includes('bond');
+					this.showPaymentReceiptModal(p.id, isBond, false);
+				});
 				document.getElementById('pov-view-prop-btn')?.addEventListener('click', () => { bsModal.hide(); window.location.hash = `#/property/${p.property_id}`; });
 				document.getElementById('pov-edit-btn')?.addEventListener('click', () => { bsModal.hide(); this.handleEditAction('payments', p.id); });
 				document.getElementById('pov-delete-btn')?.addEventListener('click', () => { bsModal.hide(); this.handleDeleteItem('payments', p.id, `${rType}# ${p.or_number || p.id}`); });

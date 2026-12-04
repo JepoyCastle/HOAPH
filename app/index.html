@@ -89,12 +89,13 @@
 
     <!-- Bootstrap Bundle (required for Bootstrap components) -->
     <script src="resources/js/bootstrap.bundle.min.js"></script>
-    
-    <!-- Application JavaScript (must come last) -->
-    <!-- ?v= token is rewritten by index.php from filemtime(js/app.js) -->
-    <script src="js/app.js?v=__APP_JS_VER__"></script>
-    <script src="js/modules/notify.js?v=__ASSET_VER__"></script>
-    <script src="js/modules/standing_pill.js?v=__ASSET_VER__"></script>
+
+    <!--
+      Module manifest MUST run before app.js. App.init() calls the router
+      immediately, and a logged-in reload reaches ensureDeferredLibs() before
+      the next script tag. If this list is still missing, the router caches an
+      empty load and never requests dashboard.js (blank main, no page XHR).
+    -->
     <script>
         window.HOAPH_DEFER_LIBS = [
             { src: 'js/vendor/purify.min.js', global: 'DOMPurify' },
@@ -161,6 +162,10 @@
             { src: 'js/modules/settings.js?v=__ASSET_VER__' }
         ];
     </script>
+    <!-- ?v= token is rewritten by index.php from filemtime(js/app.js) -->
+    <script src="js/app.js?v=__APP_JS_VER__"></script>
+    <script src="js/modules/notify.js?v=__ASSET_VER__"></script>
+    <script src="js/modules/standing_pill.js?v=__ASSET_VER__"></script>
 </body>
 </html>
 

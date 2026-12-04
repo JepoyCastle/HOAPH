@@ -88,7 +88,7 @@ function handle_login(PDO $pdo, array $data): void {
 
     $stmt = $pdo->prepare(
         "SELECT id, username, first_name, last_name, email, role, password, avatar,
-                custom_permissions, must_change_password, password_changed_at,
+                custom_permissions, must_change_password, password_changed_at, created_at,
                 otp_enabled, otp_code, otp_expires_at,
                 failed_login_attempts, locked_until, login_count, last_login_at, status
          FROM users WHERE username = ?"
@@ -181,7 +181,7 @@ function handle_verify_otp(PDO $pdo, array $data): void {
 
     $stmt = $pdo->prepare(
         "SELECT id, username, first_name, last_name, email, role, password, avatar,
-                custom_permissions, must_change_password, password_changed_at,
+                custom_permissions, must_change_password, password_changed_at, created_at,
                 otp_enabled, otp_code, otp_expires_at,
                 failed_login_attempts, locked_until, login_count, last_login_at, status
          FROM users WHERE username = ?"
@@ -247,7 +247,7 @@ function handle_check_officer_session(PDO $pdo): void {
 
     $stmt = $pdo->prepare(
         "SELECT id, username, first_name, last_name, email, role, avatar,
-                custom_permissions, must_change_password, password_changed_at, status
+                custom_permissions, must_change_password, password_changed_at, created_at, login_count, status
          FROM users WHERE id = ? AND status = 'active' LIMIT 1"
     );
     $stmt->execute([$_SESSION['user_id']]);
@@ -261,9 +261,7 @@ function handle_check_officer_session(PDO $pdo): void {
 
     $parsed_perms    = $user['custom_permissions'] ? json_decode($user['custom_permissions'], true) : null;
     $settings        = get_all_settings($pdo);
-    $password_age    = $user['password_changed_at']
-        ? (int)((time() - strtotime($user['password_changed_at'])) / 86400)
-        : 999;
+    $password_age    = officer_password_age_days($user['password_changed_at'] ?? null, $user['created_at'] ?? null);
 
     if (empty($_SESSION['csrf_token'])) {
         $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -283,6 +281,7 @@ function handle_check_officer_session(PDO $pdo): void {
             'must_change_password'    => (int)$user['must_change_password'],
             'password_expired'        => $password_age >= 60,
             'password_age_days'       => $password_age,
+            'login_count'             => (int) ($user['login_count'] ?? 0),
             'session_timeout_minutes' => $settings['session_timeout_minutes'] ?? 30,
             'csrf_token'              => $_SESSION['csrf_token'],
         ],
@@ -310,7 +309,7 @@ function handle_restore_officer_remember(PDO $pdo, array $data): void {
     $stmt = $pdo->prepare("
         SELECT urt.id AS token_id, urt.expires_at,
                u.id, u.username, u.first_name, u.last_name, u.email, u.role, u.avatar,
-               u.custom_permissions, u.must_change_password, u.password_changed_at, u.status
+               u.custom_permissions, u.must_change_password, u.password_changed_at, u.created_at, u.login_count, u.status
         FROM user_remember_tokens urt
         JOIN users u ON u.id = urt.user_id
         WHERE urt.token_hash = ? AND urt.expires_at > NOW() AND u.status = 'active'
@@ -364,9 +363,7 @@ function handle_restore_officer_remember(PDO $pdo, array $data): void {
     }
 
     $settings        = get_all_settings($pdo);
-    $password_age    = $row['password_changed_at']
-        ? (int)((time() - strtotime($row['password_changed_at'])) / 86400)
-        : 999;
+    $password_age    = officer_password_age_days($row['password_changed_at'] ?? null, $row['created_at'] ?? null);
 
     echo json_encode([
         'status'         => 'success',
@@ -382,6 +379,7 @@ function handle_restore_officer_remember(PDO $pdo, array $data): void {
             'must_change_password'    => (int)$row['must_change_password'],
             'password_expired'        => $password_age >= 60,
             'password_age_days'       => $password_age,
+            'login_count'             => (int) ($row['login_count'] ?? 0),
             'session_timeout_minutes' => $settings['session_timeout_minutes'] ?? 30,
             'csrf_token'              => $_SESSION['csrf_token'],
         ],
@@ -620,8 +618,7 @@ function complete_login(PDO $pdo, array $user, bool $remember_me): void {
     $settings = get_all_settings($pdo);
 
     // Password age
-    $password_age = $user['password_changed_at']
-        ? (int)((time() - strtotime($user['password_changed_at'])) / 86400) : 999;
+    $password_age = officer_password_age_days($user['password_changed_at'] ?? null, $user['created_at'] ?? null);
 
     // Build user payload
     $user_payload = [
@@ -636,6 +633,7 @@ function complete_login(PDO $pdo, array $user, bool $remember_me): void {
         'must_change_password'    => (int)$user['must_change_password'],
         'password_expired'        => $password_age >= 60,
         'password_age_days'       => $password_age,
+        'login_count'             => (int) ($user['login_count'] ?? 0),
         'session_timeout_minutes' => $settings['session_timeout_minutes'] ?? 30,
         'csrf_token'              => $_SESSION['csrf_token'],
     ];

@@ -39,8 +39,25 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
         return ['status' => 'error', 'message' => 'User not found.'];
     }
 
-    // Refresh CSRF token on each dashboard load
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    // Email verification already consumed its one-time token. A failed
+    // provision stays pending until the next dashboard load finishes it.
+    if (($row['tenant_status'] ?? '') === 'pending_provisioning') {
+        try {
+            provision_tenant($pdo, (int) $row['tenant_id'], (int) $row['id']);
+            $stmt->execute([$user_id, $tenant_id]);
+            $fresh = $stmt->fetch();
+            if ($fresh) {
+                $row = $fresh;
+            }
+        } catch (\Throwable $e) {
+            error_log('SaaS provisioning retry failed for tenant ' . $tenant_id . ': ' . $e->getMessage());
+        }
+    }
+
+    // CSRF is refreshed at the end of this function. api.php closes the
+    // session before GET handlers, so a write here would stay in memory
+    // and never reach the session file. The browser would then send a
+    // token save_wizard and launch_hoa reject.
 
     // ── Subscription summary ───────────────────────────────────────
     $sub_summary = null;
@@ -208,7 +225,28 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
             'wizard_completed' => $wizard_completed,
             'trial_ends_at' => $trial_ends_at,
             'trial_days_left' => $trial_days_left,
-            'csrf_token' => $_SESSION['csrf_token'],
+            'csrf_token' => saas_dashboard_refresh_csrf_token(),
         ],
     ];
+}
+
+/**
+ * Persist a new CSRF token and return it.
+ *
+ * GET requests close the session before the handler runs, so assigning
+ * $_SESSION['csrf_token'] earlier in this function never hits disk. Reopen
+ * the session, store the token, and close it again before returning so the
+ * next POST (wizard save, launch, logout) sees the same value the client got.
+ */
+function saas_dashboard_refresh_csrf_token(): string
+{
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        session_start();
+    }
+    $token = bin2hex(random_bytes(32));
+    $_SESSION['csrf_token'] = $token;
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
+    return $token;
 }

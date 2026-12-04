@@ -84,6 +84,12 @@ const HOAInsights = {
         const collections = parseFloat(data.total_collections || 0);
         const expenses = parseFloat(data.total_expenses || 0);
         const net = collections - expenses;
+        const nothingBilled = collections <= 0 && delinqAmt <= 0 && expenses <= 0;
+
+        if (nothingBilled) {
+            items.push({ icon: 'bi-signpost-split', color: 'primary', text: '<strong>Nothing has been billed yet.</strong> Add properties, set the monthly dues, and record the first payment. A collection rate appears after the first billing period, not before.' });
+            return this.panel('ai-dashboard', 'Insights', items);
+        }
 
         // Collection rate assessment
         if (cr >= 85)

@@ -69,8 +69,9 @@ const SaasWizard = (() => {
         { value: 'admin',     label: 'Admin',     desc: 'Full access (except billing/destructive ops)' },
         { value: 'manager',   label: 'Manager',   desc: 'Operational - properties, residents, tickets' },
         { value: 'treasurer', label: 'Treasurer', desc: 'Billing, payments, financial reports' },
-        { value: 'auditor',   label: 'Auditor',   desc: 'Read-only across all modules' },
+        { value: 'auditor',   label: 'Auditor',   desc: 'Read-only across all modules. Least access, so this is the default.' },
     ];
+    const TEAM_ROLE_DEFAULT = 'auditor';
 
     // Officer position options — must mirror SAAS_WIZARD_OFFICER_POSITIONS in PHP.
     const OFFICER_POSITIONS = [
@@ -92,6 +93,19 @@ const SaasWizard = (() => {
     };
 
     // --- Helpers ---
+    function ordinal(n) {
+        const v = Math.abs(parseInt(n, 10));
+        if (!Number.isFinite(v)) return String(n);
+        const teen = v % 100;
+        if (teen >= 11 && teen <= 13) return v + 'th';
+        switch (v % 10) {
+            case 1: return v + 'st';
+            case 2: return v + 'nd';
+            case 3: return v + 'rd';
+            default: return v + 'th';
+        }
+    }
+
     function esc(str) {
         if (str == null) return '';
         return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#x27;');
@@ -117,6 +131,20 @@ const SaasWizard = (() => {
     }
 
     function toast(msg, type) { if (_showToastFn) _showToastFn(msg, type); }
+
+    function showInlineError(msg) {
+        const host = document.getElementById('wizard-step-content') || document.querySelector('.setup-wizard');
+        if (!host) { toast(msg, 'danger'); return; }
+        let el = document.getElementById('wiz-inline-alert');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'wiz-inline-alert';
+            el.className = 'alert alert-danger';
+            el.setAttribute('role', 'alert');
+            host.prepend(el);
+        }
+        el.textContent = msg;
+    }
 
     // -- Main Render --------------------------------------------------------
     async function render(container) {
@@ -378,7 +406,7 @@ const SaasWizard = (() => {
                 <label class="form-label fw-semibold">Billing Cutoff Day</label>
                 <select class="form-select" id="wiz-cutoff-day">
                     ${Array.from({length: 28}, (_, i) => i + 1).map(d =>
-                        `<option value="${d}" ${parseInt(cutoff) === d ? 'selected' : ''}>${d}${d === 1 ? 'st' : d === 2 ? 'nd' : d === 3 ? 'rd' : 'th'} of the month</option>`
+                        `<option value="${d}" ${parseInt(cutoff) === d ? 'selected' : ''}>${ordinal(d)} of the month</option>`
                     ).join('')}
                 </select>
             </div>
@@ -452,12 +480,12 @@ const SaasWizard = (() => {
                     <input type="number" class="form-control" id="wiz-grace-days" value="${esc(grace)}" min="0" max="365">
                 </div>
                 <div class="col-md-6">
-                    <label class="form-label fw-semibold">Penalty Cap (%)</label>
+                    <label class="form-label fw-semibold">Penalty ceiling</label>
                     <div class="input-group">
                         <input type="number" class="form-control" id="wiz-penalty-cap" value="${esc(cap)}" min="0" max="100" step="0.01">
                         <span class="input-group-text">%</span>
                     </div>
-                    <div class="form-text">Maximum penalty as % of original amount. 0 = no cap.</div>
+                    <div class="form-text">Stop the penalty once it reaches this percent of the original charge. 0 means no ceiling.</div>
                 </div>
             </div>
 
@@ -478,8 +506,9 @@ const SaasWizard = (() => {
                     </div>
                 </div>
                 <div class="col-md-6">
-                    <label class="form-label fw-semibold">Late Fee Cap (days)</label>
+                    <label class="form-label fw-semibold">Late-fee days</label>
                     <input type="number" class="form-control" id="wiz-late-cap" value="${esc(lateCap)}" min="0" max="365">
+                    <div class="form-text">Stop adding late fees after this many days. 0 means they keep accruing.</div>
                 </div>
             </div>
         </div>`;
@@ -512,7 +541,7 @@ const SaasWizard = (() => {
                     <label class="form-label fw-semibold">Send Reminder On</label>
                     <select class="form-select" id="wiz-reminder-day">
                         ${Array.from({length: 28}, (_, i) => i + 1).map(d =>
-                            `<option value="${d}" ${parseInt(day) === d ? 'selected' : ''}>${d}${d === 1 ? 'st' : d === 2 ? 'nd' : d === 3 ? 'rd' : 'th'} of each month</option>`
+                            `<option value="${d}" ${parseInt(day) === d ? 'selected' : ''}>${ordinal(d)} of each month</option>`
                         ).join('')}
                     </select>
                 </div>
@@ -626,27 +655,27 @@ const SaasWizard = (() => {
         const modules = [
             { key: 'module_properties_enabled', icon: 'bi-houses', label: 'Properties & Owners', desc: 'Manage lots, blocks, owners', default: true, required: true, group: 'Core', plan: 'starter' },
             { key: 'module_payments_enabled',       icon: 'bi-credit-card',            label: 'Payments',       desc: 'Record and manage HOA payments',     default: true, group: 'Financials', plan: 'starter' },
-            { key: 'module_payment_proofs_enabled', icon: 'bi-camera',                 label: 'Payment Proofs', desc: 'Upload proof-of-payment images',     default: true, group: 'Financials', requires: 'module_payments_enabled', requiresLabel: 'Payments', plan: 'professional' },
-            { key: 'module_expenses_enabled',       icon: 'bi-wallet2',                label: 'Expenses',       desc: 'Track HOA expenses',                 default: true, group: 'Financials', plan: 'professional' },
-            { key: 'module_budget_enabled',         icon: 'bi-clipboard-data',         label: 'Budget',         desc: 'Plan and track budgets',             default: true, group: 'Financials', plan: 'professional' },
+            { key: 'module_payment_proofs_enabled', icon: 'bi-camera',                 label: 'Payment Proofs', desc: 'Upload proof-of-payment images',     default: false, group: 'Financials', requires: 'module_payments_enabled', requiresLabel: 'Payments', plan: 'professional' },
+            { key: 'module_expenses_enabled',       icon: 'bi-wallet2',                label: 'Expenses',       desc: 'Track HOA expenses',                 default: false, group: 'Financials', plan: 'professional' },
+            { key: 'module_budget_enabled',         icon: 'bi-clipboard-data',         label: 'Budget',         desc: 'Plan and track budgets',             default: false, group: 'Financials', plan: 'professional' },
             { key: 'module_refunds_enabled',        icon: 'bi-arrow-counterclockwise', label: 'Bond Refunds',   desc: 'Process construction bond refunds',  default: false, group: 'Financials', requires: 'module_payments_enabled', requiresLabel: 'Payments', plan: 'enterprise' },
             { key: 'module_invoices_enabled',       icon: 'bi-receipt',                label: 'Invoices',       desc: 'Create and send invoices',           default: true, group: 'Financials', requires: 'module_payments_enabled', requiresLabel: 'Payments', plan: 'starter' },
-            { key: 'module_chart_of_accounts_enabled',  icon: 'bi-journal-text',         label: 'Chart of Accounts',  desc: 'Double-entry accounting',          default: true, group: 'Accounting', plan: 'enterprise' },
-            { key: 'module_journal_entries_enabled',     icon: 'bi-pencil-square',        label: 'Journal Entries',    desc: 'Manual accounting entries',        default: true, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts', plan: 'enterprise' },
-            { key: 'module_fund_transfers_enabled',      icon: 'bi-arrow-left-right',     label: 'Fund Transfers',     desc: 'Transfer funds between accounts',  default: true, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts', plan: 'enterprise' },
-            { key: 'module_transaction_history_enabled', icon: 'bi-list-columns-reverse', label: 'General Ledger',     desc: 'View all transactions',            default: true, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts', plan: 'enterprise' },
-            { key: 'module_financial_reports_enabled',   icon: 'bi-bar-chart-line',       label: 'Financial Reports',  desc: 'Balance sheet, P&L, cash flow',    default: true, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts', plan: 'enterprise' },
+            { key: 'module_chart_of_accounts_enabled',  icon: 'bi-journal-text',         label: 'Chart of Accounts',  desc: 'Double-entry accounting',          default: false, group: 'Accounting', plan: 'enterprise' },
+            { key: 'module_journal_entries_enabled',     icon: 'bi-pencil-square',        label: 'Journal Entries',    desc: 'Manual accounting entries',        default: false, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts', plan: 'enterprise' },
+            { key: 'module_fund_transfers_enabled',      icon: 'bi-arrow-left-right',     label: 'Fund Transfers',     desc: 'Transfer funds between accounts',  default: false, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts', plan: 'enterprise' },
+            { key: 'module_transaction_history_enabled', icon: 'bi-list-columns-reverse', label: 'General Ledger',     desc: 'View all transactions',            default: false, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts', plan: 'enterprise' },
+            { key: 'module_financial_reports_enabled',   icon: 'bi-bar-chart-line',       label: 'Financial Reports',  desc: 'Balance sheet, P&L, cash flow',    default: false, group: 'Accounting', requires: 'module_chart_of_accounts_enabled', requiresLabel: 'Chart of Accounts', plan: 'enterprise' },
             { key: 'module_announcements_enabled',         icon: 'bi-megaphone',           label: 'Announcements',        desc: 'Post community announcements',      default: true, group: 'Community', plan: 'starter' },
-            { key: 'module_events_enabled',                icon: 'bi-calendar-event',      label: 'Events',               desc: 'Community events calendar',         default: true, group: 'Community', plan: 'starter' },
-            { key: 'module_violations_enabled',            icon: 'bi-exclamation-octagon', label: 'Violations & Fines',   desc: 'Track rule violations',             default: true, group: 'Community', plan: 'professional' },
-            { key: 'module_stickers_enabled',              icon: 'bi-car-front',           label: 'Car Stickers',         desc: 'Vehicle registration management',   default: true, group: 'Community', plan: 'professional' },
-            { key: 'module_concerns_enabled',              icon: 'bi-chat-dots',           label: 'Concerns / Tickets',   desc: 'Resident complaints tracking',      default: true, group: 'Community', plan: 'professional' },
-            { key: 'module_communications_enabled',        icon: 'bi-envelope-paper',      label: 'Communications',       desc: 'Email templates, bulk messaging',   default: true, group: 'Community', plan: 'starter' },
+            { key: 'module_events_enabled',                icon: 'bi-calendar-event',      label: 'Events',               desc: 'Community events calendar',         default: false, group: 'Community', plan: 'starter' },
+            { key: 'module_violations_enabled',            icon: 'bi-exclamation-octagon', label: 'Violations & Fines',   desc: 'Track rule violations',             default: false, group: 'Community', plan: 'professional' },
+            { key: 'module_stickers_enabled',              icon: 'bi-car-front',           label: 'Car Stickers',         desc: 'Vehicle registration management',   default: false, group: 'Community', plan: 'professional' },
+            { key: 'module_concerns_enabled',              icon: 'bi-chat-dots',           label: 'Concerns / Tickets',   desc: 'Resident complaints tracking',      default: false, group: 'Community', plan: 'professional' },
+            { key: 'module_communications_enabled',        icon: 'bi-envelope-paper',      label: 'Communications',       desc: 'Email templates, bulk messaging',   default: false, group: 'Community', plan: 'starter' },
             { key: 'module_construction_permits_enabled',  icon: 'bi-tools',               label: 'Construction Permits', desc: 'Construction bond approvals',       default: false, group: 'Community', plan: 'enterprise' },
             { key: 'module_inventory_enabled',   icon: 'bi-box-seam',       label: 'Inventory',            desc: 'Track HOA equipment and supplies',  default: false, group: 'Assets & Facilities', plan: 'enterprise' },
             { key: 'module_rentals_enabled',     icon: 'bi-tag',            label: 'Equipment Rentals',    desc: 'Rent equipment to homeowners',      default: false, group: 'Assets & Facilities', requires: 'module_inventory_enabled', requiresLabel: 'Inventory', plan: 'enterprise' },
-            { key: 'module_bookings_enabled',    icon: 'bi-calendar-check', label: 'Facility Booking',     desc: 'Reserve clubhouses, pools, courts', default: true,  group: 'Assets & Facilities', plan: 'enterprise' },
-            { key: 'module_maintenance_enabled', icon: 'bi-wrench',         label: 'Maintenance Requests', desc: 'Track maintenance work orders',     default: true,  group: 'Assets & Facilities', plan: 'enterprise' },
+            { key: 'module_bookings_enabled',    icon: 'bi-calendar-check', label: 'Facility Booking',     desc: 'Reserve clubhouses, pools, courts', default: false, group: 'Assets & Facilities', plan: 'enterprise' },
+            { key: 'module_maintenance_enabled', icon: 'bi-wrench',         label: 'Maintenance Requests', desc: 'Track maintenance work orders',     default: false, group: 'Assets & Facilities', plan: 'enterprise' },
         ];
 
         const features = [
@@ -707,6 +736,7 @@ const SaasWizard = (() => {
             <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
         </div>
         <h5 class="fw-bold mb-0"><i class="bi bi-grid-3x3 me-2 text-success"></i>System Modules</h5>
+        <p class="form-text">Property cap: Community includes 500 properties at the flat price. Above that, the per-property add-on applies. 999,999 is the system maximum, not your bill.</p>
         ${groupsHtml}
         <hr class="my-3">
         <h5 class="fw-bold mb-3"><i class="bi bi-toggles me-2 text-success"></i>Feature Flags</h5>
@@ -837,7 +867,7 @@ const SaasWizard = (() => {
         const editing = wiz.teamDirtyId;
         const editingMember = editing
             ? (editing === 'new'
-                ? { id: 0, full_name: '', email: '', role: 'admin' }
+                ? { id: 0, full_name: '', email: '', role: TEAM_ROLE_DEFAULT }
                 : wiz.team.find(m => m.id === editing))
             : null;
 
@@ -931,8 +961,8 @@ const SaasWizard = (() => {
             const area  = String(r.lot_area ?? '').trim();
             if (!/^\d+$/.test(block) || !/^\d+$/.test(lot)) {
                 issues[i] = 'Block and lot must be whole numbers (e.g. 1, 2, 3).';
-            } else if (area !== '' && isNaN(Number(area))) {
-                issues[i] = 'Lot area must be a number.';
+            } else if (area === '' || isNaN(Number(area)) || Number(area) <= 0) {
+                issues[i] = 'Lot area must be greater than zero.';
             } else {
                 const key = block + '|' + lot;
                 if (seen[key]) issues[i] = `Duplicate of block ${block}, lot ${lot}.`;
@@ -955,6 +985,20 @@ const SaasWizard = (() => {
             <button type="button" class="btn-close btn-close-sm" data-bs-dismiss="alert"></button>
         </div>
 
+        <div class="card mb-3">
+            <div class="card-header py-2 fw-semibold">Add one property</div>
+            <div class="card-body">
+                <div class="row g-2">
+                    <div class="col-6 col-md-2"><input class="form-control" id="wiz-prop-block" inputmode="numeric" placeholder="Block" aria-label="Block"></div>
+                    <div class="col-6 col-md-2"><input class="form-control" id="wiz-prop-lot" inputmode="numeric" placeholder="Lot" aria-label="Lot"></div>
+                    <div class="col-6 col-md-2"><input class="form-control" id="wiz-prop-area" inputmode="decimal" placeholder="Area (sqm)" aria-label="Lot area"></div>
+                    <div class="col-6 col-md-3"><input class="form-control" id="wiz-prop-model" placeholder="Model (optional)" aria-label="Model"></div>
+                    <div class="col-12 col-md-3"><input class="form-control" id="wiz-prop-owner" placeholder="Owner name (optional)" aria-label="Owner name"></div>
+                </div>
+                <button class="btn btn-outline-success btn-sm mt-2" id="wiz-prop-add-one" type="button"><i class="bi bi-plus-lg me-1"></i>Add property</button>
+            </div>
+        </div>
+
         <div class="border border-2 border-dashed rounded p-4 text-center mb-3" id="wiz-prop-drop">
             <i class="bi bi-cloud-arrow-up text-success mb-2" style="font-size:2.2rem;"></i>
             <h6 class="fw-semibold">Drop your CSV here or click to browse</h6>
@@ -975,11 +1019,11 @@ const SaasWizard = (() => {
             <div class="card-body p-0">
                 <div class="table-responsive" style="max-height:240px">
                     <table class="table table-sm table-striped mb-0 small">
-                        <thead><tr><th>#</th><th>Block</th><th>Lot</th><th>Area</th><th>Model</th><th></th></tr></thead>
+                        <thead><tr><th>#</th><th>Block</th><th>Lot</th><th>Area</th><th>Model</th><th>Owner</th><th></th></tr></thead>
                         <tbody>${wiz.propertyRows.slice(0, 200).map((r, i) => {
                             const bad = rowIssues[i];
                             return `<tr class="${bad ? 'table-warning' : ''}" ${bad ? `title="${esc(bad)}"` : ''}>
-                                <td>${i + 1}</td><td>${esc(r.block)}</td><td>${esc(r.lot)}</td><td>${esc(String(r.lot_area || ''))}</td><td>${esc(r.model || '')}</td>
+                                <td>${i + 1}</td><td>${esc(r.block)}</td><td>${esc(r.lot)}</td><td>${esc(String(r.lot_area || ''))}</td><td>${esc(r.model || '')}</td><td>${esc(r.owner_name || '')}</td>
                                 <td>${bad ? '<i class="bi bi-exclamation-triangle-fill text-warning" title="' + esc(bad) + '"></i>' : ''}</td></tr>`;
                         }).join('')}
                         </tbody>
@@ -1078,8 +1122,11 @@ const SaasWizard = (() => {
                         <h6 class="fw-semibold text-success"><i class="bi bi-building me-1"></i>HOA Identity</h6>
                         <table class="table table-sm table-borderless mb-0 small">
                             <tr><td class="text-muted" style="width:40%">Name</td><td class="fw-medium">${esc(s.company_name || '—')}</td></tr>
+                            <tr><td class="text-muted">Address</td><td>${esc(s.hoa_address || '—')}</td></tr>
                             <tr><td class="text-muted">Email</td><td>${esc(s.hoa_contact_email || '—')}</td></tr>
                             <tr><td class="text-muted">Phone</td><td>${esc(s.hoa_contact_phone || '—')}</td></tr>
+                            <tr><td class="text-muted">TIN</td><td>${esc(s.tin_id || '—')}</td></tr>
+                            <tr><td class="text-muted">DHSUD</td><td>${esc(s.dhsud_registration_number || '—')}</td></tr>
                         </table>
                     </div>
                 </div>
@@ -1091,7 +1138,8 @@ const SaasWizard = (() => {
                         <table class="table table-sm table-borderless mb-0 small">
                             <tr><td class="text-muted" style="width:40%">Mode</td><td class="fw-medium">${mode === 'per_sqm' ? 'Per Square Meter' : 'Flat Rate'}</td></tr>
                             <tr><td class="text-muted">Rate</td><td>${mode === 'per_sqm' ? '&#8369;' + esc(s.pesos_per_sqm || '8.00') + '/sqm' : '&#8369;' + esc(s.flat_rate_amount || '0.00') + '/month'}</td></tr>
-                            <tr><td class="text-muted">Cutoff</td><td>${esc(s.soa_cutoff_day || '17')}th of the month</td></tr>
+                            <tr><td class="text-muted">Cutoff</td><td>${ordinal(s.soa_cutoff_day || '17')} of the month</td></tr>
+                            <tr><td class="text-muted">Billing start</td><td>${esc((['January','February','March','April','May','June','July','August','September','October','November','December'][(parseInt(s.hoa_billing_start_month, 10) || (new Date().getMonth() + 1)) - 1] || '') + ' ' + (s.hoa_billing_start_year || new Date().getFullYear()))}</td></tr>
                         </table>
                     </div>
                 </div>
@@ -1196,7 +1244,7 @@ const SaasWizard = (() => {
             </div>
         </div>
 
-        <div class="alert alert-success mt-4 mb-0 text-center">
+        <div id="wiz-ready-banner" class="alert alert-success mt-4 mb-0 text-center ${wiz.acceptTerms && wiz.acceptDpa ? '' : 'd-none'}">
             <i class="bi bi-rocket-takeoff me-2"></i>
             <strong>Ready to go!</strong> Click <strong>"Launch My HOA System"</strong> below to complete setup.
         </div>`;
@@ -1280,6 +1328,11 @@ const SaasWizard = (() => {
                 if (!data.hoa_contact_email) return 'Please enter a contact email address.';
                 if (data.hoa_contact_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.hoa_contact_email))
                     return 'Please enter a valid email address.';
+                break;
+            case 3:
+                if (parseFloat(data.penalty_rate) < 0 || parseFloat(data.late_fee_percentage) < 0) {
+                    return 'Penalty and late-fee rates cannot be negative.';
+                }
                 break;
             case 2:
                 if (!data.hoa_billing_start_month || !data.hoa_billing_start_year ||
@@ -1490,12 +1543,13 @@ const SaasWizard = (() => {
                 bindPropertyEvents();
                 break;
             case 10:
-                document.getElementById('wiz-accept-terms')?.addEventListener('change', function() {
-                    wiz.acceptTerms = !!this.checked;
-                });
-                document.getElementById('wiz-accept-dpa')?.addEventListener('change', function() {
-                    wiz.acceptDpa = !!this.checked;
-                });
+                const syncReady = () => {
+                    wiz.acceptTerms = !!document.getElementById('wiz-accept-terms')?.checked;
+                    wiz.acceptDpa = !!document.getElementById('wiz-accept-dpa')?.checked;
+                    document.getElementById('wiz-ready-banner')?.classList.toggle('d-none', !(wiz.acceptTerms && wiz.acceptDpa));
+                };
+                document.getElementById('wiz-accept-terms')?.addEventListener('change', syncReady);
+                document.getElementById('wiz-accept-dpa')?.addEventListener('change', syncReady);
                 document.getElementById('wiz-review-goto-properties')?.addEventListener('click', () => {
                     const c = document.querySelector('.setup-wizard')?.parentElement || document.body;
                     wiz.currentStep = 9;
@@ -1510,7 +1564,7 @@ const SaasWizard = (() => {
         if (wiz.saving) return;
         const data = collectStepData(wiz.currentStep);
         const error = validateStep(wiz.currentStep, data);
-        if (error) { toast(error, 'warning'); return; }
+            if (error) { showInlineError(error); toast(error, 'warning'); return; }
 
         // Steps 7 (officers) and 8 (properties) write via dedicated endpoints
         // already; doNext() just advances the wizard. Step 1-6 still POST
@@ -1525,6 +1579,7 @@ const SaasWizard = (() => {
             if (btn) { btn.disabled = false; btn.innerHTML = 'Save & Continue <i class="bi bi-arrow-right ms-1"></i>'; }
 
             if (!res || res.status !== 'success') {
+                showInlineError(res?.message || 'Failed to save. Please try again.');
                 toast(res?.message || 'Failed to save. Please try again.', 'danger');
                 return;
             }
@@ -1585,6 +1640,7 @@ const SaasWizard = (() => {
         wiz.acceptTerms = !!document.getElementById('wiz-accept-terms')?.checked;
         wiz.acceptDpa   = !!document.getElementById('wiz-accept-dpa')?.checked;
         if (!wiz.acceptTerms || !wiz.acceptDpa) {
+            showInlineError('Please accept the Terms of Service and the Data Privacy Notice before launching.');
             toast('Please accept the Terms of Service AND the Data Privacy Notice to continue.', 'warning');
             return;
         }
@@ -1865,6 +1921,19 @@ const SaasWizard = (() => {
     }
 
     function bindPropertyEvents() {
+        document.getElementById('wiz-prop-add-one')?.addEventListener('click', () => {
+            const row = {
+                block: document.getElementById('wiz-prop-block')?.value?.trim() || '',
+                lot: document.getElementById('wiz-prop-lot')?.value?.trim() || '',
+                lot_area: document.getElementById('wiz-prop-area')?.value?.trim() || '',
+                model: document.getElementById('wiz-prop-model')?.value?.trim() || '',
+                owner_name: document.getElementById('wiz-prop-owner')?.value?.trim() || '',
+            };
+            const issue = _validatePropertyRows([row])[0];
+            if (issue) { showInlineError(issue); return; }
+            wiz.propertyRows.push(row);
+            renderStepContent();
+        });
         const file = document.getElementById('wiz-prop-file');
         document.getElementById('wiz-prop-browse')?.addEventListener('click', () => file?.click());
         document.getElementById('wiz-prop-clear')?.addEventListener('click', () => {
@@ -1973,7 +2042,7 @@ const SaasWizard = (() => {
         });
         document.getElementById('wiz-tm-save')?.addEventListener('click', async () => {
             const id = wiz.teamDirtyId === 'new' ? 0 : wiz.teamDirtyId;
-            const role = document.querySelector('.wiz-tm-role:checked')?.value || 'admin';
+            const role = document.querySelector('.wiz-tm-role:checked')?.value || TEAM_ROLE_DEFAULT;
             const payload = {
                 id,
                 full_name: document.getElementById('wiz-tm-name')?.value?.trim() || '',

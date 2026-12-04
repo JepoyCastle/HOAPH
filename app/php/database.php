@@ -109,6 +109,13 @@ function is_client_secret_setting_key(string $key): bool {
  */
 function redact_settings_for_client(array $settings): array {
     $out = $settings;
+    foreach (['logo', 'logo_url', 'logo_path'] as $logoKey) {
+        $logoVal = strtolower((string) ($out[$logoKey] ?? ''));
+        $logoPath = strtok($logoVal, '?') ?: '';
+        if ($logoPath === '' || str_ends_with($logoPath, 'uploads/logo.png') || str_contains($logoPath, 'demo.hoaph.site/uploads/logo.png')) {
+            $out[$logoKey] = '';
+        }
+    }
     foreach ($settings as $key => $value) {
         if (!is_client_secret_setting_key((string)$key)) {
             continue;
@@ -287,7 +294,7 @@ function get_property_by_id(PDO $pdo, int $property_id): ?array {
  */
 function get_property_payments(PDO $pdo, int $property_id): array {
     $stmt = $pdo->prepare("
-        SELECT amount, payment_type, or_number, payment_date, receipt_type
+        SELECT id, amount, payment_type, or_number, payment_date, receipt_type
         FROM payments
         WHERE property_id = ?
         ORDER BY payment_date DESC

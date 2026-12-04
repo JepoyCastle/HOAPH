@@ -51,9 +51,9 @@ function handle_platform_login(PDO $pdo, array $data): array
     $stmt = $pdo->prepare(
         'SELECT id, tenant_id, full_name, email, password_hash, role, is_platform_admin
          FROM saas_users
-         WHERE platform_admin_username = ? AND is_platform_admin = 1 LIMIT 1'
+         WHERE (platform_admin_username = ? OR email = ?) AND is_platform_admin = 1 LIMIT 1'
     );
-    $stmt->execute([$username]);
+    $stmt->execute([$username, $username]);
     $user = $stmt->fetch();
 
     // Constant-time comparison

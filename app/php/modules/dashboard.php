@@ -570,7 +570,11 @@ function handle_get_notifications(PDO $pdo, array $data, int $user_id, string $r
                        AND LOWER(COALESCE(status,'')) NOT IN ('void','voided','cancelled','canceled','waived','writeoff')"
                 );
                 $genChk->execute([$billingMonth, $billingYear]);
-                if ((int) $genChk->fetchColumn() === 0) {
+                $startMonth = (int) (get_setting($pdo, 'hoa_billing_start_month') ?: 0);
+                $startYear  = (int) (get_setting($pdo, 'hoa_billing_start_year') ?: 0);
+                $beforeStart = $startYear > 0 && $startMonth >= 1 && $startMonth <= 12
+                    && (($billingYear * 12 + $billingMonth) < ($startYear * 12 + $startMonth));
+                if (!$beforeStart && (int) $genChk->fetchColumn() === 0) {
                     $notifications[] = [
                         'type'   => 'soa',
                         'icon'   => 'exclamation-circle-fill',

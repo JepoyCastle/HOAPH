@@ -1,6 +1,31 @@
 <?php
 declare(strict_types=1);
 
+function property_status_fallback_keys(): array
+{
+    return ['Vacant', 'Occupied', 'For Sale'];
+}
+
+function property_status_is_allowed(PDO $pdo, string $status): bool
+{
+    $status = trim($status);
+    if ($status === '') {
+        return false;
+    }
+    $stmt = $pdo->prepare(
+        "SELECT COUNT(*) FROM lookup_values
+         WHERE category = 'property_status' AND is_active = 1 AND lookup_key = ?"
+    );
+    $stmt->execute([$status]);
+    if ((int) $stmt->fetchColumn() > 0) {
+        return true;
+    }
+    $any = (int) $pdo->query(
+        "SELECT COUNT(*) FROM lookup_values WHERE category = 'property_status' AND is_active = 1"
+    )->fetchColumn();
+    return $any === 0 && in_array($status, property_status_fallback_keys(), true);
+}
+
 /**
  * Properties module.
  *
@@ -406,12 +431,7 @@ function handle_bulk_update_properties(PDO $pdo, array $data, int $user_id, stri
     // handle_add_property, so bulk update can't persist an invalid status.
     if ($field === 'status') {
         $status = trim((string)$value);
-        $status_stmt = $pdo->prepare(
-            "SELECT COUNT(*) FROM lookup_values
-             WHERE category = 'property_status' AND lookup_key = ?"
-        );
-        $status_stmt->execute([$status]);
-        if ((int)$status_stmt->fetchColumn() === 0 && $status !== 'Active') {
+        if (!property_status_is_allowed($pdo, $status)) {
             http_response_code(400);
             return ['status' => 'error', 'message' => 'Invalid property status.'];
         }
@@ -477,29 +497,21 @@ function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, 
         return ['status' => 'error', 'message' => 'Block and Lot are required and must be positive numbers.'];
     }
 
-    // Check billing mode — if per_sqm, lot_area is required
-    $dues_product = get_active_dues_product($pdo);
-    if ($dues_product['pricing_type'] === 'per_sqm' && $lot_area <= 0) {
-        http_response_code(400);
-        return ['status' => 'error', 'message' => 'Lot Area is required when billing mode is Per Square Meter.'];
+    if ($lot_area <= 0) {
+        http_response_code(422);
+        return ['status' => 'error', 'message' => 'Lot area must be greater than zero.'];
     }
 
 
     $owner_id    = !empty($data['owner_id']) ? (int)$data['owner_id'] : null;
-    $status      = trim($data['status'] ?? 'Active');
+    $status      = trim($data['status'] ?? '');
+    if ($status === '' || $status === 'Active') {
+        $status = 'Vacant';
+    }
 
-    // Validate status against lookup values
-    $status_stmt = $pdo->prepare(
-        "SELECT COUNT(*) FROM lookup_values
-         WHERE category = 'property_status' AND lookup_key = ?"
-    );
-    $status_stmt->execute([$status]);
-    if ((int)$status_stmt->fetchColumn() === 0) {
-        // Fallback: allow 'Active' as default even if lookup not seeded
-        if ($status !== 'Active') {
-            http_response_code(400);
-            return ['status' => 'error', 'message' => 'Invalid property status.'];
-        }
+    if (!property_status_is_allowed($pdo, $status)) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Invalid property status.'];
     }
 
     // Validate owner exists if specified
@@ -576,7 +588,7 @@ function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, 
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)"
         );
         $stmt->execute([
-            $block, $lot, $lot_area, $model ?: null, $owner_id, $status,
+            $block, $lot, $lot_area, $model, $owner_id, $status,
             $bad, $move_in, $is_pasalo, $assumed_by, $dev_acq,
         ]);
         $property_id = (int)$pdo->lastInsertId();

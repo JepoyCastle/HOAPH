@@ -85,7 +85,7 @@ App._renderGoodStandingReport = function (panel, properties) {
                 const weekLabel = this._getWeekLabel();
                 const genAt = 'As of ' + new Date().toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
                 const total = good.length;
-                const logoUrl = this.settings.logo || 'uploads/logo.png';
+                const logoUrl = (this._usableLogo ? this._usableLogo(this.settings.logo) : '') || '';
 
                 if (blockOrder.length === 0) {
                     panel.innerHTML = '<div class="text-center text-muted py-5"><i class="bi bi-inbox display-5 d-block mb-2"></i>No good standing properties found.</div>';

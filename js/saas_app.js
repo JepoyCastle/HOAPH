@@ -970,7 +970,10 @@ const SaasApp = (() => {
         const safeName = sanitizeHTML(state.user?.name || '');
 
         // Initialize SaasWizard with our helpers
-        SaasWizard.init(apiCall, showToast, navigate, () => state.csrfToken);
+        SaasWizard.init(apiCall, showToast, (hash) => {
+            if (hash === 'dashboard') state.dashboardData = null;
+            navigate(hash);
+        }, () => state.csrfToken);
 
         container.innerHTML = `
         <div class="saas-dashboard-bg">
@@ -1263,6 +1266,7 @@ const SaasApp = (() => {
                             </div>
                             <div class="dash-stat-label">Properties</div>
                             <div class="dash-stat-value">${propCount}<small class="fs-6 fw-normal text-muted ms-1">/ ${maxProp || '∞'}</small></div>
+                            <p class="text-muted small mb-0 mt-1">Community includes 500 properties at the flat price. Above that, the per-property add-on applies. 999,999 is the system maximum, not your bill.</p>
                             ${maxProp > 0 ? `
                             <div class="property-usage-bar">
                                 <div class="bar" style="width:${propPct}%;background:${propBarColor}"></div>

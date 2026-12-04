@@ -15,9 +15,25 @@ function saas_ensure_phpmailer(): bool
     if (class_exists(\PHPMailer\PHPMailer\PHPMailer::class, false)) {
         return true;
     }
+    $root = dirname(__DIR__, 2);
+    foreach ([
+        $root . '/vendor/autoload.php',
+        '/var/www/hoaph/vendor/autoload.php',
+    ] as $autoload) {
+        if (!is_file($autoload)) {
+            continue;
+        }
+        require_once $autoload;
+        if (class_exists(\PHPMailer\PHPMailer\PHPMailer::class)) {
+            return true;
+        }
+    }
     $candidates = [
-        dirname(__DIR__, 2) . '/app/PHPMailer/',
-        dirname(__DIR__, 2) . '/PHPMailer/',
+        $root . '/vendor/phpmailer/phpmailer/src/',
+        $root . '/app/php/PHPMailer/',
+        $root . '/app/PHPMailer/',
+        $root . '/PHPMailer/',
+        '/var/www/hoaph-app/php/PHPMailer/',
         '/var/www/hoaph-app/PHPMailer/',
         '/var/www/hoaph/PHPMailer/',
     ];
@@ -224,8 +240,93 @@ function send_email_change_confirmation(string $to_email, string $to_name, strin
 }
 
 /**
+ * MySQL identifiers for a tenant.
+ * Database names may be 64 characters. Account names may be 32.
+ * Short slugs keep the historical `hoaph_{slug}_u` account so existing
+ * HOAs stay on the same user. Longer slugs fold in the tenant id.
+ *
+ * @return array{db_name: string, db_user: string}
+ */
+function saas_tenant_db_identifiers(string $slug, int $tenant_id): array
+{
+    $clean = strtolower($slug);
+    $clean = preg_replace('/[^a-z0-9]/', '_', $clean) ?? '';
+    $clean = trim($clean, '_');
+    if ($clean === '') {
+        $clean = 'hoa';
+    }
+
+    $db_name = 'hoaph_' . substr($clean, 0, 50);
+    $prefix  = 'hoaph_';
+    $legacy  = $prefix . $clean . '_u';
+    if (strlen($legacy) <= 32) {
+        $db_user = $legacy;
+    } else {
+        $tail = '_' . (string) max(1, $tenant_id);
+        $room = 32 - strlen($prefix) - strlen($tail);
+        if ($room < 4) {
+            $db_user = substr('h' . (string) max(1, $tenant_id), 0, 32);
+        } else {
+            $db_user = $prefix . substr($clean, 0, $room) . $tail;
+        }
+    }
+
+    if (
+        strlen($db_name) > 64
+        || strlen($db_user) > 32
+        || !preg_match('/^[a-z0-9_]+$/', $db_name)
+        || !preg_match('/^[a-z0-9_]+$/', $db_user)
+    ) {
+        throw new \RuntimeException('Tenant database identifiers are not valid.');
+    }
+
+    return ['db_name' => $db_name, 'db_user' => $db_user];
+}
+
+/**
+ * Stamp path used to keep a failed provision from hammering Let's Encrypt.
+ */
+function saas_provision_retry_stamp(int $tenant_id): string
+{
+    return '/var/lib/hoaph-saas/provision-retry/' . $tenant_id;
+}
+
+/**
+ * Add {slug}.hoaph.site to the live certificate before the URL is published.
+ * The installed cert is a name list, not a wildcard, so a new HOA hostname
+ * otherwise presents hoaph.site and Chrome reports NET::ERR_CERT_COMMON_NAME_INVALID.
+ */
+function ensure_tenant_certificate(string $slug): void
+{
+    if (getenv('HOAPH_SKIP_TENANT_CERT') === '1') {
+        return;
+    }
+    if (!preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $slug)) {
+        throw new \RuntimeException('Refusing a certificate for an invalid HOA address.');
+    }
+    if (hoaph_is_reserved_tenant_slug($slug)) {
+        throw new \RuntimeException('Refusing a certificate for a reserved address.');
+    }
+
+    $script = '/opt/hoaph-saas/bin/ensure-tenant-cert';
+    if (!is_file($script)) {
+        throw new \RuntimeException('Certificate helper is not installed.');
+    }
+
+    $cmd    = 'sudo -n ' . escapeshellarg($script) . ' ' . escapeshellarg($slug);
+    $output = [];
+    $code   = 0;
+    exec($cmd . ' 2>&1', $output, $code);
+    if ($code !== 0) {
+        error_log('[ensure_tenant_certificate] ' . $slug . ' exit ' . $code . ' ' . trim(implode("\n", $output)));
+        throw new \RuntimeException('Could not install a TLS certificate for ' . $slug . '.hoaph.site.');
+    }
+}
+
+/**
  * Provision a dedicated HOA database plus tenant-scoped config and uploads.
- * Called after email verification succeeds.
+ * Called after email verification succeeds. Safe to call again while the
+ * tenant is still pending_provisioning.
  *
  * @param PDO $saas_pdo Active connection to hoaph_saas_db
  * @param int $tenant_id
@@ -233,6 +334,41 @@ function send_email_change_confirmation(string $to_email, string $to_name, strin
  * @throws \RuntimeException on critical provisioning failure
  */
 function provision_tenant(PDO $saas_pdo, int $tenant_id, int $saas_user_id): void
+{
+    @set_time_limit(180);
+
+    $stamp = saas_provision_retry_stamp($tenant_id);
+    if (is_file($stamp) && (time() - (int) filemtime($stamp)) < 720) {
+        throw new \RuntimeException('Provisioning will retry shortly.');
+    }
+
+    $lock_name = 'hoaph_provision_' . $tenant_id;
+    $locked = $saas_pdo->query('SELECT GET_LOCK(' . $saas_pdo->quote($lock_name) . ', 30)')->fetchColumn();
+    if ((int) $locked !== 1) {
+        throw new \RuntimeException('Provisioning is already running for this HOA.');
+    }
+
+    try {
+        provision_tenant_run($saas_pdo, $tenant_id, $saas_user_id);
+        if (is_file($stamp)) {
+            @unlink($stamp);
+        }
+    } catch (\Throwable $e) {
+        $dir = dirname($stamp);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0750, true);
+        }
+        @touch($stamp);
+        throw $e;
+    } finally {
+        $saas_pdo->query('SELECT RELEASE_LOCK(' . $saas_pdo->quote($lock_name) . ')');
+    }
+}
+
+/**
+ * @throws \RuntimeException on critical provisioning failure
+ */
+function provision_tenant_run(PDO $saas_pdo, int $tenant_id, int $saas_user_id): void
 {
     $stmt = $saas_pdo->prepare(
         'SELECT t.id, t.slug, t.hoa_name, t.plan, u.full_name, u.email, u.password_hash
@@ -247,11 +383,15 @@ function provision_tenant(PDO $saas_pdo, int $tenant_id, int $saas_user_id): voi
         throw new \RuntimeException("Tenant {$tenant_id} not found.");
     }
 
-    // Sanitize slug for use as DB identifier (only lowercase letters, digits, underscores)
-    $slug    = preg_replace('/[^a-z0-9]/', '_', $tenant['slug']);
-    $db_name = 'hoaph_' . substr($slug, 0, 50);
-    $db_user = 'hoaph_' . substr($slug, 0, 40) . '_u';
+    $ids     = saas_tenant_db_identifiers((string) $tenant['slug'], $tenant_id);
+    $db_name = $ids['db_name'];
+    $db_user = $ids['db_user'];
     $db_pass = bin2hex(random_bytes(16));   // 32-char hex password
+
+    // Publish a matching certificate before any URL is marked live. A later
+    // database failure can be retried; the hostname must not be served with
+    // the platform certificate in the meantime.
+    ensure_tenant_certificate((string) $tenant['slug']);
 
     // ── Root PDO for DDL (no dbname — creating the database) ─────────────────
     $cfg      = require '/etc/hoaph-saas/config.php';
@@ -274,6 +414,13 @@ function provision_tenant(PDO $saas_pdo, int $tenant_id, int $saas_user_id): voi
         $db_user,
         $db_pass
     ));
+    // IF NOT EXISTS keeps the old password. The config file below is written
+    // with $db_pass, so a retry must reset the account to the same secret.
+    $root_pdo->exec(sprintf(
+        "ALTER USER '%s'@'localhost' IDENTIFIED BY '%s'",
+        $db_user,
+        $db_pass
+    ));
     $root_pdo->exec(sprintf(
         "GRANT ALL PRIVILEGES ON `%s`.* TO '%s'@'localhost'",
         $db_name,
@@ -286,26 +433,108 @@ function provision_tenant(PDO $saas_pdo, int $tenant_id, int $saas_user_id): voi
     // This is faster and more reliable than running upgrade.php which was
     // designed for migrating existing databases, not bootstrapping new ones.
     $schema_sql = '/opt/hoaph-saas/provisioning/schema.sql';
-    if (file_exists($schema_sql)) {
-        $tenant_pdo = new PDO(
-            sprintf(
-                'mysql:host=%s;dbname=%s;charset=utf8mb4',
-                $cfg['db_host'] ?? 'localhost',
-                $db_name
-            ),
-            $cfg['db_user'],
-            $cfg['db_pass'],
-            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-        );
+    if (!is_file($schema_sql)) {
+        throw new \RuntimeException('Provisioning schema is missing.');
+    }
+    $tenant_pdo = new PDO(
+        sprintf(
+            'mysql:host=%s;dbname=%s;charset=utf8mb4',
+            $cfg['db_host'] ?? 'localhost',
+            $db_name
+        ),
+        $cfg['db_user'],
+        $cfg['db_pass'],
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+    );
+    $users_ready = (bool) $tenant_pdo->query("SHOW TABLES LIKE 'users'")->fetchColumn();
+    if (!$users_ready) {
         $sql = file_get_contents($schema_sql);
+        if ($sql === false || $sql === '') {
+            throw new \RuntimeException('Provisioning schema is empty.');
+        }
         $tenant_pdo->exec($sql);
+        // Lean module set for this new database only. Existing tenants are
+        // never updated here, because this block runs only when users did
+        // not exist yet (first schema import).
+        $lean_on = [
+            'module_properties_enabled',
+            'module_payments_enabled',
+            'module_invoices_enabled',
+            'module_announcements_enabled',
+        ];
+        $module_rows = $tenant_pdo->query(
+            "SELECT setting_key FROM settings WHERE setting_key LIKE 'module\\_%\\_enabled'"
+        )->fetchAll(PDO::FETCH_COLUMN);
+        $set_mod = $tenant_pdo->prepare(
+            "UPDATE settings SET setting_value = ? WHERE setting_key = ?"
+        );
+        foreach ($module_rows as $mod_key) {
+            $set_mod->execute([in_array($mod_key, $lean_on, true) ? '1' : '0', $mod_key]);
+        }
+        // Identity placeholders exist only because the schema dump just ran.
+        // This is the first import, not a re-run, so these writes are the
+        // initial values. A later provision call does not enter this block.
+        $tenant_pdo->prepare(
+            "UPDATE settings SET setting_value = ? WHERE setting_key = 'company_name'"
+        )->execute([$tenant['hoa_name']]);
+        $tenant_pdo->prepare(
+            "UPDATE settings SET setting_value = ? WHERE setting_key = 'website_title'"
+        )->execute([$tenant['hoa_name']]);
+        $tenant_pdo->prepare(
+            "UPDATE settings SET setting_value = ? WHERE setting_key = 'hoa_contact_email'"
+        )->execute([$tenant['email']]);
+        $seed_clear = [
+            'hoa_address'       => 'Greenfield Heights Subdivision, Brgy. San Lucas, Lipa City, Batangas',
+            'hoa_contact_phone' => '(043) 555-1234',
+            'hoa_phone'         => '(043) 555-1234',
+            'tin_id'            => '000-000-000-000',
+            'logo'              => 'uploads/logo.png',
+            'logo_url'          => 'https://demo.hoaph.site/uploads/logo.png',
+        ];
+        $clear_stmt = $tenant_pdo->prepare(
+            "UPDATE settings SET setting_value = '' WHERE setting_key = ? AND setting_value = ?"
+        );
+        foreach ($seed_clear as $seed_key => $seed_val) {
+            $clear_stmt->execute([$seed_key, $seed_val]);
+        }
+        $seed_month = (string) $tenant_pdo->query("SELECT setting_value FROM settings WHERE setting_key = 'hoa_billing_start_month'")->fetchColumn();
+        $seed_year = (string) $tenant_pdo->query("SELECT setting_value FROM settings WHERE setting_key = 'hoa_billing_start_year'")->fetchColumn();
+        if ($seed_month === '1' && $seed_year === '2024') {
+            $tenant_pdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = 'hoa_billing_start_month'")->execute([(string) date('n')]);
+            $tenant_pdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = 'hoa_billing_start_year'")->execute([(string) date('Y')]);
+        }
+        try {
+            $tenant_pdo->exec(
+                "CREATE TABLE IF NOT EXISTS integration_credentials (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    provider VARCHAR(50) NOT NULL,
+                    key_name VARCHAR(100) NOT NULL,
+                    environment VARCHAR(20) NOT NULL DEFAULT '',
+                    value_encrypted TEXT DEFAULT NULL,
+                    is_encrypted TINYINT(1) NOT NULL DEFAULT 1,
+                    last4 VARCHAR(8) DEFAULT NULL,
+                    updated_by INT DEFAULT NULL,
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE KEY uk_provider_key_env (provider, key_name, environment),
+                    KEY idx_ic_provider (provider)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
+        } catch (\Throwable $e) {
+            error_log('[provision_tenant] integration_credentials create skipped: ' . $e->getMessage());
+        }
+    }
 
-        // ── Create superadmin user in tenant DB ──────────────────────────────
-        // Use the SaaS registrant's details so they can log in immediately.
-        // Username = email (most memorable), password = same as SaaS account.
-        $name_parts = explode(' ', $tenant['full_name'], 2);
-        $first_name = $name_parts[0] ?? '';
-        $last_name  = $name_parts[1] ?? '';
+    // ── Create superadmin user in tenant DB ──────────────────────────────
+    // Use the SaaS registrant's details so they can log in immediately.
+    // Username = email (most memorable), password = same as SaaS account.
+    // A retry after a partial import must not insert a second owner.
+    $name_parts = explode(' ', $tenant['full_name'], 2);
+    $first_name = $name_parts[0] ?? '';
+    $last_name  = $name_parts[1] ?? '';
+    $existing_admin = $tenant_pdo->prepare('SELECT id FROM users WHERE email = ? LIMIT 1');
+    $existing_admin->execute([$tenant['email']]);
+    if (!$existing_admin->fetch()) {
         $tenant_pdo->prepare(
             'INSERT INTO users (username, password, role, first_name, last_name, email, status, must_change_password)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
@@ -319,28 +548,17 @@ function provision_tenant(PDO $saas_pdo, int $tenant_id, int $saas_user_id): voi
             'active',
             0,
         ]);
+    }
 
-        // ── Update settings with actual HOA name ─────────────────────────────
-        $hoa_name_safe = $tenant['hoa_name'];
-        $tenant_pdo->prepare(
-            "UPDATE settings SET setting_value = ? WHERE setting_key = 'company_name'"
-        )->execute([$hoa_name_safe]);
-        $tenant_pdo->prepare(
-            "UPDATE settings SET setting_value = ? WHERE setting_key = 'website_title'"
-        )->execute([$hoa_name_safe]);
-        $tenant_pdo->prepare(
-            "UPDATE settings SET setting_value = ? WHERE setting_key = 'hoa_contact_email'"
-        )->execute([$tenant['email']]);
-
-        // ── Write plan property limit into tenant settings ────────────────────
-        // Single Community plan: cap at the platform-wide maximum (999,999).
-        $max_props = 999999;
-        $tenant_pdo->prepare(
-            "INSERT INTO settings (setting_key, setting_value) VALUES ('max_properties', ?) ON DUPLICATE KEY UPDATE setting_value = ?"
-        )->execute([(string) $max_props, (string) $max_props]);
-        $tenant_pdo->prepare(
-            "INSERT INTO settings (setting_key, setting_value) VALUES ('saas_plan', 'community') ON DUPLICATE KEY UPDATE setting_value = 'community'"
-        )->execute();
+        // Re-runs must not change settings a tenant already has (billing start,
+        // logo, name, caps). Insert the plan keys only when the row is absent.
+        $insert_if_missing = $tenant_pdo->prepare(
+            "INSERT INTO settings (setting_key, setting_value)
+             SELECT ?, ? FROM DUAL
+             WHERE NOT EXISTS (SELECT 1 FROM settings s WHERE s.setting_key = ?)"
+        );
+        $insert_if_missing->execute(['max_properties', '999999', 'max_properties']);
+        $insert_if_missing->execute(['saas_plan', 'community', 'saas_plan']);
 
         // ── Seed Chart of Accounts (Apr 25, 2026) ────────────────────────────
         // New HOAs ship with a starter CoA so Accounting works on day 1.
@@ -389,7 +607,6 @@ function provision_tenant(PDO $saas_pdo, int $tenant_id, int $saas_user_id): voi
         }
 
         unset($tenant_pdo);
-    }
 
     // ── Write tenant-specific config file ─────────────────────────────────────
     $config_dir  = '/etc/hoaph-saas/tenants';

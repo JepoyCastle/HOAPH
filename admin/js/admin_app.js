@@ -119,6 +119,18 @@ const PlatformAdmin = {
         return token === this.navToken;
     },
 
+    // ── Shared: show/hide toggle for a password input ───────────────────────
+    bindPasswordToggle(inputId, btnId) {
+        const input = /** @type {HTMLInputElement} */ (document.getElementById(inputId));
+        const btn = document.getElementById(btnId);
+        btn?.addEventListener('click', () => {
+            const show = input.type === 'password';
+            input.type = show ? 'text' : 'password';
+            btn.innerHTML = `<i class="bi bi-eye${show ? '-slash' : ''}"></i>`;
+            btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+        });
+    },
+
     // ── Layout ───────────────────────────────────────────────────────────────
     render() {
         const app = document.getElementById('app');
@@ -236,14 +248,7 @@ const PlatformAdmin = {
             </div>
         `;
 
-        document.getElementById('login-toggle-pw')?.addEventListener('click', () => {
-            const input = /** @type {HTMLInputElement} */ (document.getElementById('login-password'));
-            const btn = document.getElementById('login-toggle-pw');
-            const show = input.type === 'password';
-            input.type = show ? 'text' : 'password';
-            if (btn) btn.innerHTML = `<i class="bi bi-eye${show ? '-slash' : ''}"></i>`;
-            btn?.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
-        });
+        this.bindPasswordToggle('login-password', 'login-toggle-pw');
 
         document.getElementById('login-form').addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -368,11 +373,17 @@ const PlatformAdmin = {
                         <form id="reset-form" class="d-none">
                             <div class="mb-3">
                                 <label class="form-label">New Password</label>
-                                <input type="password" class="form-control" id="reset-pw" minlength="8" required>
+                                <div class="input-group">
+                                    <input type="password" class="form-control" id="reset-pw" minlength="8" required autocomplete="new-password">
+                                    <button class="btn btn-outline-secondary" type="button" id="reset-pw-toggle" aria-label="Show password"><i class="bi bi-eye"></i></button>
+                                </div>
                             </div>
                             <div class="mb-3">
                                 <label class="form-label">Confirm Password</label>
-                                <input type="password" class="form-control" id="reset-pw2" minlength="8" required>
+                                <div class="input-group">
+                                    <input type="password" class="form-control" id="reset-pw2" minlength="8" required autocomplete="new-password">
+                                    <button class="btn btn-outline-secondary" type="button" id="reset-pw2-toggle" aria-label="Show password"><i class="bi bi-eye"></i></button>
+                                </div>
                             </div>
                             <div id="reset-msg" class="alert small d-none"></div>
                             <button type="submit" class="btn btn-primary w-100" id="reset-btn">
@@ -388,6 +399,9 @@ const PlatformAdmin = {
             </div>
             </div>
         `;
+
+        this.bindPasswordToggle('reset-pw', 'reset-pw-toggle');
+        this.bindPasswordToggle('reset-pw2', 'reset-pw2-toggle');
 
         // Validate token first
         (async () => {
@@ -457,15 +471,24 @@ const PlatformAdmin = {
                             <form id="change-pw-form">
                                 <div class="mb-3">
                                     <label class="form-label" for="cpw-current">Current Password</label>
-                                    <input type="password" class="form-control" id="cpw-current" required autocomplete="current-password">
+                                    <div class="input-group">
+                                        <input type="password" class="form-control" id="cpw-current" required autocomplete="current-password">
+                                        <button class="btn btn-outline-secondary" type="button" id="cpw-current-toggle" aria-label="Show password"><i class="bi bi-eye"></i></button>
+                                    </div>
                                 </div>
                                 <div class="mb-3">
                                     <label class="form-label" for="cpw-new">New Password</label>
-                                    <input type="password" class="form-control" id="cpw-new" minlength="8" required autocomplete="new-password">
+                                    <div class="input-group">
+                                        <input type="password" class="form-control" id="cpw-new" minlength="8" required autocomplete="new-password">
+                                        <button class="btn btn-outline-secondary" type="button" id="cpw-new-toggle" aria-label="Show password"><i class="bi bi-eye"></i></button>
+                                    </div>
                                 </div>
                                 <div class="mb-3">
                                     <label class="form-label" for="cpw-confirm">Confirm New Password</label>
-                                    <input type="password" class="form-control" id="cpw-confirm" minlength="8" required autocomplete="new-password">
+                                    <div class="input-group">
+                                        <input type="password" class="form-control" id="cpw-confirm" minlength="8" required autocomplete="new-password">
+                                        <button class="btn btn-outline-secondary" type="button" id="cpw-confirm-toggle" aria-label="Show password"><i class="bi bi-eye"></i></button>
+                                    </div>
                                 </div>
                                 <div id="cpw-msg" class="alert small d-none"></div>
                                 <button type="submit" class="btn btn-primary w-100" id="cpw-btn">
@@ -477,6 +500,10 @@ const PlatformAdmin = {
                 </div>
             </div>
         `;
+
+        this.bindPasswordToggle('cpw-current', 'cpw-current-toggle');
+        this.bindPasswordToggle('cpw-new', 'cpw-new-toggle');
+        this.bindPasswordToggle('cpw-confirm', 'cpw-confirm-toggle');
 
         document.getElementById('change-pw-form').addEventListener('submit', async (e) => {
             e.preventDefault();

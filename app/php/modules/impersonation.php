@@ -31,8 +31,10 @@ const IMPERSONATION_TTL_MINUTES = 60;
 
 function _impersonation_check_role(string $role): ?array
 {
-    if (!in_array($role, ['superadmin', 'admin'], true)) {
-        return ['status' => 'error', 'message' => 'Forbidden.'];
+    // Tenant role superadmin is the HOA owner. Platform operators are a
+    // separate saas_users flag, which this officer session does not carry.
+    if (empty($_SESSION['is_platform_admin'])) {
+        return ['status' => 'error', 'message' => 'Impersonation is limited to platform administrators.'];
     }
     return null;
 }
