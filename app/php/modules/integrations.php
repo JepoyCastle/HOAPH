@@ -135,8 +135,8 @@ function integration_registry(): array
             'has_mode'    => true,
             'testable'    => true,
             'fields'      => [
-                'public_key'     => ['label' => 'Public Key',              'secret' => false, 'placeholder' => 'pk_test_...'],
-                'secret_key'     => ['label' => 'Secret Key',              'secret' => true,  'placeholder' => 'sk_test_...'],
+                'public_key'     => ['label' => 'Public Key',              'secret' => false, 'placeholder' => 'pk_test_...', 'required' => true],
+                'secret_key'     => ['label' => 'Secret Key',              'secret' => true,  'placeholder' => 'sk_test_...', 'required' => true],
                 'webhook_secret' => ['label' => 'Webhook Signing Secret',  'secret' => true,  'placeholder' => 'whsk_...', 'optional' => true],
             ],
         ],
@@ -295,6 +295,7 @@ function handle_get_integrations(PDO $pdo, array $data, int $user_id, string $ro
                 'label'       => $fdef['label'] ?? $fname,
                 'secret'      => $secret,
                 'optional'    => (bool)($fdef['optional'] ?? false),
+                'required'    => (bool)($fdef['required'] ?? false),
                 'placeholder' => $fdef['placeholder'] ?? '',
                 'type'        => $fdef['type'] ?? 'text',
                 'options'     => $fdef['options'] ?? null,
@@ -364,16 +365,67 @@ function handle_save_integration(PDO $pdo, array $data, int $user_id, string $ro
 
     $def    = $registry[$provider];
     $fields = is_array($data['fields'] ?? null) ? $data['fields'] : [];
+    $legacy = ($def['store'] ?? 'credentials') === 'settings';
 
-    // Resolve environment (test/live) for mode-aware providers.
-    $env = '';
+    // Resolve environment (test/live) for mode-aware providers. The mode is only
+    // written once we know the request is not an empty save (see below).
+    $env          = '';
+    $mode         = '';
+    $mode_changed = false;
     if ($def['has_mode']) {
-        $mode = (string)($data['mode'] ?? integration_get_mode($pdo, $provider));
+        $previous_mode = integration_get_mode($pdo, $provider);
+        $mode = (string)($data['mode'] ?? $previous_mode);
         if (!in_array($mode, ['test', 'live'], true)) {
             $mode = 'test';
         }
-        integration_store_value($pdo, $provider, '__mode', '', $mode, false, $user_id);
+        $mode_changed = ($mode !== $previous_mode);
         $env = $mode;
+    }
+
+    // Which required fields still have no value once this request is applied?
+    $is_stored = static function (string $fname) use ($pdo, $provider, $env, $legacy): bool {
+        if ($legacy) {
+            $st = $pdo->prepare('SELECT setting_value FROM settings WHERE setting_key = ?');
+            $st->execute([$fname]);
+            $v = $st->fetchColumn();
+            return $v !== false && $v !== null && $v !== '';
+        }
+        return integration_value_meta($pdo, $provider, $fname, $env)['is_set'];
+    };
+    $supplied = static function (string $fname) use ($fields): bool {
+        $v = $fields[$fname] ?? '';
+        return is_string($v) && !integration_is_masked(trim($v));
+    };
+    $missing = [];
+    foreach ($def['fields'] as $fname => $fdef) {
+        if (!empty($fdef['required']) && !$supplied($fname) && !$is_stored($fname)) {
+            $missing[$fname] = (string)($fdef['label'] ?? $fname);
+        }
+    }
+    $nothing_typed = true;
+    foreach ($fields as $fname => $value) {
+        if (isset($def['fields'][$fname]) && is_string($value) && !integration_is_masked(trim($value))) {
+            $nothing_typed = false;
+            break;
+        }
+    }
+    // SMTP-style (settings) providers may blank a field on purpose; credential providers may not.
+    if ($nothing_typed && !$mode_changed && !($legacy && $fields)) {
+        http_response_code(400);
+        $label = $def['label'];
+        if ($missing) {
+            $env_note = $env !== '' ? " ({$env} mode)" : '';
+            return [
+                'status'  => 'error',
+                'message' => 'Nothing was saved. Enter the ' . implode(' and the ', array_values($missing)) . " for {$label}{$env_note} first.",
+                'missing' => array_keys($missing),
+            ];
+        }
+        return ['status' => 'error', 'message' => "Nothing was saved: no new {$label} values were entered. Leave a field blank to keep what is stored.", 'missing' => []];
+    }
+
+    if ($def['has_mode']) {
+        integration_store_value($pdo, $provider, '__mode', '', $mode, false, $user_id);
     }
 
     $changed = [];
@@ -388,8 +440,12 @@ function handle_save_integration(PDO $pdo, array $data, int $user_id, string $ro
         if ($secret && integration_is_masked($value)) {
             continue;
         }
+        // A blank credential (for example the public key box) means "leave as is", not "erase".
+        if (!$legacy && $value === '') {
+            continue;
+        }
 
-        if (($def['store'] ?? 'credentials') === 'settings') {
+        if ($legacy) {
             // For non-secret settings fields an empty value is allowed (clears
             // the setting); secret+masked already skipped above.
             $pdo->prepare(
@@ -409,7 +465,11 @@ function handle_save_integration(PDO $pdo, array $data, int $user_id, string $ro
         "Updated {$provider} integration" . ($env ? " ({$env})" : '') . '; fields: ' . (implode(', ', $changed) ?: 'mode only')
     );
 
-    return ['status' => 'success', 'message' => $def['label'] . ' settings saved.'];
+    $message = $def['label'] . ' settings saved.';
+    if ($missing) {
+        $message .= ' Still needed: ' . implode(', ', array_values($missing)) . '.';
+    }
+    return ['status' => 'success', 'message' => $message, 'missing' => array_keys($missing)];
 }
 
 /**

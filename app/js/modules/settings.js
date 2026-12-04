@@ -2039,7 +2039,7 @@ App.renderIntegrationCard = function (p) {
                         <div class="mt-3 d-flex align-items-center gap-2 flex-wrap">
                             <button class="btn btn-primary btn-sm" data-int-save><i class="bi bi-check-lg me-1"></i>Save</button>
                             ${p.testable ? `<button class="btn btn-outline-secondary btn-sm" data-int-test><i class="bi bi-plug me-1"></i>Test Connection</button>` : ''}
-                            <span class="small ms-1" data-int-status></span>
+                            <span class="small ms-1" data-int-status role="status" aria-live="polite"></span>
                         </div>
                         ${lastTest}
                     </div>
@@ -2060,12 +2060,16 @@ App.renderIntegrationField = function (p, f) {
                 const setBadge = f.is_set
                     ? '<span class="badge bg-success-subtle text-success ms-1">Configured</span>'
                     : '<span class="badge bg-secondary-subtle text-secondary ms-1">Not set</span>';
+                // Required fields carry what the Save button needs to say what is missing (HOAPH-INT-SAVE).
+                const reqAttrs = f.required
+                    ? ` data-required="1" data-label="${this.sanitizeHTML(f.label)}" data-is-set="${f.is_set ? '1' : '0'}" aria-required="true"`
+                    : '';
                 if (f.secret) {
                     const ph = f.is_set ? `••••••${this.sanitizeHTML(f.last4 || '')}` : this.sanitizeHTML(f.placeholder || '');
                     return `<div class="col-md-6">
                         <label class="form-label form-label-sm" for="${id}">${this.sanitizeHTML(f.label)}${f.optional ? ' <span class="text-muted">(optional)</span>' : ''}${setBadge}</label>
                         <div class="input-group input-group-sm">
-                            <input type="password" class="form-control" id="${id}" data-field="${df}" data-secret="1" placeholder="${ph}" autocomplete="new-password">
+                            <input type="password" class="form-control" id="${id}" data-field="${df}" data-secret="1"${reqAttrs} placeholder="${ph}" autocomplete="new-password">
                             <button class="btn btn-outline-secondary" type="button" data-toggle-visibility tabindex="-1"><i class="bi bi-eye"></i></button>
                         </div>
                         ${f.is_set ? '<small class="text-muted">Leave blank to keep the current value.</small>' : ''}
@@ -2073,7 +2077,7 @@ App.renderIntegrationField = function (p, f) {
                 }
                 return `<div class="col-md-6">
                     <label class="form-label form-label-sm" for="${id}">${this.sanitizeHTML(f.label)}${f.is_set ? setBadge : ''}</label>
-                    <input type="text" class="form-control form-control-sm" id="${id}" data-field="${df}" value="${this.sanitizeHTML(f.value || '')}" placeholder="${this.sanitizeHTML(f.placeholder || '')}">
+                    <input type="text" class="form-control form-control-sm" id="${id}" data-field="${df}"${reqAttrs} value="${this.sanitizeHTML(f.value || '')}" placeholder="${this.sanitizeHTML(f.placeholder || '')}">
                 </div>`;
             };
 
@@ -2092,6 +2096,9 @@ App.wireIntegrationCards = function () {
                         radio.addEventListener('change', () => {
                             if (radio.checked) this.saveIntegrationMode(provider, radio.value);
                         });
+                    });
+                    card.querySelectorAll('[data-required="1"]').forEach(el => {
+                        el.addEventListener('input', () => { el.classList.remove('is-invalid'); el.removeAttribute('aria-invalid'); });
                     });
                     card.querySelector('[data-int-save]')?.addEventListener('click', () => this.handleSaveIntegration(provider, card));
                     card.querySelector('[data-int-test]')?.addEventListener('click', () => this.handleTestIntegration(provider, card));
@@ -2113,23 +2120,63 @@ App.saveIntegrationMode = async function (provider, mode) {
                 if (res && res.status === 'success') this.loadIntegrations();
             };
 
+// What an empty Save must tell the officer, decided in the browser so no request (and nothing
+// that could start a checkout) is made: the required boxes that are blank and have no stored value.
+App._integrationSaveCheck = function (card, fields) {
+                const missing = [];
+                card.querySelectorAll('[data-required="1"]').forEach(el => {
+                    const blank = el.value.trim() === '';
+                    el.classList.remove('is-invalid');
+                    el.removeAttribute('aria-invalid');
+                    if (blank && el.dataset.isSet !== '1') missing.push(el);
+                });
+                const typed = Object.keys(fields).some(k => {
+                    const el = card.querySelector(`[data-field="${k}"]`);
+                    return el && el.tagName !== 'SELECT' && String(fields[k]).trim() !== '';
+                });
+                return { missing, typed };
+            };
+
 App.handleSaveIntegration = async function (provider, card) {
                 const btn = card.querySelector('[data-int-save]');
                 const status = card.querySelector('[data-int-status]');
                 const modeEl = card.querySelector('[data-mode]:checked');
-                const payload = { provider, fields: this._collectIntegrationFields(card) };
+                const fields = this._collectIntegrationFields(card);
+                const payload = { provider, fields };
                 if (modeEl) payload.mode = modeEl.value;
+                const showStatus = (cls, icon, text) => {
+                    if (status) status.innerHTML = `<span class="${cls}"><i class="bi bi-${icon}"></i> ${this.sanitizeHTML(text)}</span>`;
+                };
+
+                const check = this._integrationSaveCheck(card, fields);
+                const hasRequiredBoxes = card.querySelector('[data-required="1"]') !== null;
+                if (hasRequiredBoxes && !check.typed) {
+                    if (check.missing.length) {
+                        check.missing.forEach(el => { el.classList.add('is-invalid'); el.setAttribute('aria-invalid', 'true'); });
+                        const labels = check.missing.map(el => el.dataset.label);
+                        const env = modeEl ? ` (${modeEl.value} mode)` : '';
+                        showStatus('text-danger', 'x-circle', `Nothing was saved. Enter the ${labels.join(' and the ')} for ${card.querySelector('.card-header strong')?.textContent.trim() || provider}${env} first.`);
+                        check.missing[0].focus();
+                    } else {
+                        showStatus('text-muted', 'info-circle', 'Nothing to save: type a new value to replace a stored one.');
+                    }
+                    return;
+                }
+
                 btn.disabled = true;
                 const orig = btn.innerHTML;
                 btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving…';
+                if (status) status.innerHTML = '';
                 const res = await this.api('save_integration', payload, 'POST', false);
                 btn.disabled = false;
                 btn.innerHTML = orig;
                 if (res && res.status === 'success') {
-                    this.showNotification(res.message || 'Saved.', 'success');
+                    const stillNeeded = Array.isArray(res.missing) && res.missing.length > 0;
+                    this.showNotification(res.message || 'Saved.', stillNeeded ? 'warning' : 'success');
                     this.loadIntegrations();
-                } else if (status) {
-                    status.innerHTML = '<span class="text-danger"><i class="bi bi-x-circle"></i> Save failed</span>';
+                } else {
+                    const why = (res && res.message) ? res.message : (this._lastApiError || 'The server did not accept the save.');
+                    showStatus('text-danger', 'x-circle', why);
                 }
             };
 

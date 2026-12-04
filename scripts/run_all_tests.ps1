@@ -46,7 +46,7 @@ foreach ($t in $tests) {
         continue
     }
     $start = Get-Date
-    $proc = Start-Process -FilePath 'php' -ArgumentList $t.FullName -NoNewWindow -PassThru -RedirectStandardOutput "$env:TEMP\test_out.txt" -RedirectStandardError "$env:TEMP\test_err.txt"
+    $proc = Start-Process -FilePath 'php' -ArgumentList "-d extension=sodium `"$($t.FullName)`"" -NoNewWindow -PassThru -RedirectStandardOutput "$env:TEMP\test_out.txt" -RedirectStandardError "$env:TEMP\test_err.txt"
     if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
         try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
         $timedOut += $name
