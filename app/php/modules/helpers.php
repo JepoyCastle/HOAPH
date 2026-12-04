@@ -511,3 +511,45 @@ function officer_password_age_days(mixed $changedAt, mixed $createdAt = null): i
     $days = (int) floor((time() - $ts) / 86400);
     return $days > 0 ? $days : 0;
 }
+
+// -- Announcement drafts (migration 050) ------------------------------------------------------
+// Shared here, not in modules/announcements.php, because the homeowner portal and the dashboard
+// must hide drafts too and they do not load that module.
+/**
+ * Does announcements.is_draft exist on this database? (Migration 050; the app user has no DDL rights.)
+ * Asked every time (one cheap information_schema lookup) so applying or rolling back the migration takes effect
+ * at once. If the check itself fails the answer is "yes" (fail closed, see the catch below).
+ */
+if (!function_exists('announcements_drafts_available')) {
+function announcements_drafts_available(PDO $pdo): bool
+{
+    try {
+        $st = $pdo->query(
+            "SELECT COUNT(*) FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'announcements' AND COLUMN_NAME = 'is_draft'"
+        );
+        return $st !== false && (int) $st->fetchColumn() > 0;
+    } catch (\Throwable $e) {
+        // Cannot tell. Assume the column is there: the worst outcome is a loud SQL error on a pre-migration
+        // database, never a draft shown to homeowners or a "draft" that quietly goes out as published.
+        return true;
+    }
+}
+}
+
+/**
+ * SQL fragment that keeps drafts out of anything homeowners or the dashboard can see.
+ * Empty when the column does not exist (then no draft can exist either).
+ *
+ * @param string $alias table alias, or '' for none
+ */
+if (!function_exists('announcements_published_only_sql')) {
+function announcements_published_only_sql(PDO $pdo, string $alias = ''): string
+{
+    if (!announcements_drafts_available($pdo)) {
+        return '';
+    }
+    $col = ($alias !== '' ? $alias . '.' : '') . 'is_draft';
+    return " AND COALESCE({$col}, 0) = 0";
+}
+}

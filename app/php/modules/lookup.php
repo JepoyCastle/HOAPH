@@ -52,6 +52,26 @@ function handle_get_lookup_values(PDO $pdo, array $data, int $user_id, string $r
         ];
     }
 
+    // A tenant that never opened the Lookup manager has no rows for these two lists, which left the
+    // Priority and Category boxes on the announcement form empty (HOAPH announcements).
+    if (($cat === '' || $cat === 'announcement_priority') && empty($grouped['announcement_priority'])) {
+        $grouped['announcement_priority'] = [
+            ['id' => 0, 'category' => 'announcement_priority', 'lookup_key' => 'low',    'label' => 'Low',    'sort_order' => 1, 'badge_color' => 'secondary', 'icon' => null, 'is_default' => 0, 'metadata' => null],
+            ['id' => 0, 'category' => 'announcement_priority', 'lookup_key' => 'normal', 'label' => 'Normal', 'sort_order' => 2, 'badge_color' => 'info',      'icon' => null, 'is_default' => 1, 'metadata' => null],
+            ['id' => 0, 'category' => 'announcement_priority', 'lookup_key' => 'high',   'label' => 'High',   'sort_order' => 3, 'badge_color' => 'warning',   'icon' => null, 'is_default' => 0, 'metadata' => null],
+            ['id' => 0, 'category' => 'announcement_priority', 'lookup_key' => 'urgent', 'label' => 'Urgent', 'sort_order' => 4, 'badge_color' => 'danger',    'icon' => null, 'is_default' => 0, 'metadata' => null],
+        ];
+    }
+    if (($cat === '' || $cat === 'announcement_category') && empty($grouped['announcement_category'])) {
+        $grouped['announcement_category'] = [
+            ['id' => 0, 'category' => 'announcement_category', 'lookup_key' => 'general',     'label' => 'General',     'sort_order' => 1, 'badge_color' => 'secondary', 'icon' => null, 'is_default' => 1, 'metadata' => null],
+            ['id' => 0, 'category' => 'announcement_category', 'lookup_key' => 'maintenance', 'label' => 'Maintenance', 'sort_order' => 2, 'badge_color' => 'warning',   'icon' => null, 'is_default' => 0, 'metadata' => null],
+            ['id' => 0, 'category' => 'announcement_category', 'lookup_key' => 'security',    'label' => 'Security',    'sort_order' => 3, 'badge_color' => 'danger',    'icon' => null, 'is_default' => 0, 'metadata' => null],
+            ['id' => 0, 'category' => 'announcement_category', 'lookup_key' => 'events',      'label' => 'Events',      'sort_order' => 4, 'badge_color' => 'primary',   'icon' => null, 'is_default' => 0, 'metadata' => null],
+            ['id' => 0, 'category' => 'announcement_category', 'lookup_key' => 'dues',        'label' => 'Dues & Billing', 'sort_order' => 5, 'badge_color' => 'success', 'icon' => null, 'is_default' => 0, 'metadata' => null],
+        ];
+    }
+
     return ['status' => 'success', 'data' => $grouped];
 }
 

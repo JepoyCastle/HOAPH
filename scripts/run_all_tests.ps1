@@ -24,7 +24,7 @@ $timedOut = @()
 
 function Parse-Results([string]$out) {
     # Try multiple summary formats; return @{p=passed; t=total} or $null
-    $m = [regex]::Match($out, 'Results:\s+(\d+)/(\d+)\s+passed')
+    $m = [regex]::Match($out, 'Results:\s+(\d+)\s*/\s*(\d+)\s+passed')
     if ($m.Success) { return @{ p = [int]$m.Groups[1].Value; t = [int]$m.Groups[2].Value } }
     $m = [regex]::Match($out, 'RESULTS:\s+(\d+)\s+tests?,\s+(\d+)\s+passed')
     if ($m.Success) { return @{ t = [int]$m.Groups[1].Value; p = [int]$m.Groups[2].Value } }

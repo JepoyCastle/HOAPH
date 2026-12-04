@@ -10,6 +10,7 @@ CREATE TABLE `announcements` (
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `is_pinned` tinyint(1) NOT NULL DEFAULT '0',
   `is_recalled` tinyint(1) NOT NULL DEFAULT '0',
+  `is_draft` tinyint(1) NOT NULL DEFAULT '0',
   `sync_status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `last_synced_at` datetime DEFAULT NULL,
   PRIMARY KEY (`id`),

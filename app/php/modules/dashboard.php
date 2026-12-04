@@ -760,11 +760,13 @@ function handle_get_notifications(PDO $pdo, array $data, int $user_id, string $r
     // ── 15. Active announcements posted this week ──────────────────────────
     if ($want('announcements')) {
         try {
+            // (This used to test is_active / expiry_date, which the table does not have, so the
+            // count threw and was swallowed: the notification never appeared. Drafts stay out of it.)
             $cnt = (int) $pdo->query("
                 SELECT COUNT(*) FROM announcements
-                WHERE is_active = 1
-                  AND (expiry_date IS NULL OR expiry_date >= CURDATE())
-                  AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+                WHERE COALESCE(is_recalled, 0) = 0
+                  AND (expires_at IS NULL OR expires_at >= CURDATE())
+                  AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)" . announcements_published_only_sql($pdo) . "
             ")->fetchColumn();
             if ($cnt > 0) {
                 $notifications[] = [

@@ -1167,10 +1167,11 @@ default:
 
     // ── Announcements ──────────────────────────────────────────────────────
     case 'get_announcements':
+        // Drafts are officers-only: never shown to a homeowner.
         $q = $pdo->query("
             SELECT id, title, content, priority, category, expires_at, created_at, is_pinned, is_recalled
             FROM announcements
-            WHERE is_recalled=0 AND (expires_at IS NULL OR expires_at >= CURDATE())
+            WHERE is_recalled=0 AND (expires_at IS NULL OR expires_at >= CURDATE())" . announcements_published_only_sql($pdo) . "
             ORDER BY is_pinned DESC, created_at DESC
             LIMIT 40
         ");
@@ -1716,7 +1717,7 @@ default:
 
         // Upcoming events & announcements
         $openEvents = $pdo->query("SELECT COUNT(*) FROM events WHERE event_date >= CURDATE()")->fetchColumn();
-        $announcements = $pdo->query("SELECT COUNT(*) FROM announcements WHERE is_recalled=0 AND (expires_at IS NULL OR expires_at >= CURDATE())")->fetchColumn();
+        $announcements = $pdo->query("SELECT COUNT(*) FROM announcements WHERE is_recalled=0 AND (expires_at IS NULL OR expires_at >= CURDATE())" . announcements_published_only_sql($pdo))->fetchColumn();
         $totalDocs = $pdo->query("SELECT COUNT(*) FROM documents WHERE is_public=1")->fetchColumn();
 
         resp(['status' => 'success', 'data' => [

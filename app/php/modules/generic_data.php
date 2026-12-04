@@ -113,8 +113,13 @@ function handle_get_data(PDO $pdo, array $data, int $user_id, string $role, bool
             return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
 
         case 'announcements':
-            $sql = "SELECT * FROM announcements ORDER BY created_at DESC";
-            if ($limit) { $sql = "SELECT * FROM announcements ORDER BY created_at DESC LIMIT " . $limit; }
+            // Drafts only for the Announcements page (include_drafts=1); the dashboard and everything else never see them.
+            // LEFT JOIN users so the "Posted By" column has a name (the page used to show it blank here).
+            $draftFilter = ((string)($_GET['include_drafts'] ?? '')) === '1' ? '' : announcements_published_only_sql($pdo, 'a');
+            $sql = "SELECT a.*, u.first_name, u.last_name FROM announcements a
+                    LEFT JOIN users u ON a.user_id = u.id
+                    WHERE 1=1{$draftFilter} ORDER BY a.created_at DESC";
+            if ($limit) { $sql .= " LIMIT " . $limit; }
             return ['status' => 'success', 'data' => $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC)];
 
         case 'events':
