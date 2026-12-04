@@ -180,6 +180,15 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
         $trial_days_left = max(0, (int) $now_dt->diff($trial_dt)->format('%r%a'));
     }
 
+    // The 15-day grace after the trial: the HOA system stays open while the HOA subscribes.
+    $setup_grace_days_left = 0;
+    if ($trial_ends_at) {
+        $grace_dt = (clone $trial_dt)->modify('+' . (defined('SAAS_SETUP_GRACE_DAYS') ? SAAS_SETUP_GRACE_DAYS : 15) . ' days');
+        if ($now_dt >= $trial_dt && $now_dt < $grace_dt) {
+            $setup_grace_days_left = max(0, (int) $now_dt->diff($grace_dt)->days);
+        }
+    }
+
     return [
         'status' => 'success',
         'data'   => [
@@ -212,6 +221,7 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
             'wizard_completed' => $wizard_completed,
             'trial_ends_at' => $trial_ends_at,
             'trial_days_left' => $trial_days_left,
+            'setup_grace_days_left' => $setup_grace_days_left,
             'provisioning' => saas_provision_status_payload($row),
             // The very first sign-in says "Welcome", later ones "Welcome back".
             'first_visit' => !empty($_SESSION['saas_first_visit']),

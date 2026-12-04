@@ -107,10 +107,20 @@ HTML;
             define('TENANT_SLUG', $slug);
             define('TENANT_UPLOADS_DIR', '/var/www/hoaph-data/' . $slug . '/uploads');
 
-            // ── Access gate: require wizard + (trial OR subscription) ──
+            // ── Access gate ──────────────────────────────────────────────────────
+            // The tenant is open only while the setup wizard is done AND the account is active AND
+            // one of these holds:
+            //   - the 14-day free trial, plus the 15-day grace after it, has not run out; or
+            //   - a subscription is active or past_due and its paid period, plus 15 days of grace,
+            //     has not run out.
+            // Anything else is locked until the HOA subscribes (an account status of "active" on its
+            // own no longer opens the door: that is what let expired trials in for free). A subscription
+            // row that is merely "trialing" grants nothing; the trial dates decide. All dates are the
+            // Philippine times the platform stores. Only positive access is cached.
             $sub_cache_file = '/tmp/hoaph_sub_' . $db_slug . '.json';
             $access_ok = false;
             $wizard_done = false;
+            $lock_reason = 'trial_ended';
 
             // Check cache first (5-minute TTL). Only positive access is cached so a
             // billing/wizard denial cannot stick after a tenant is reactivated.
@@ -140,23 +150,42 @@ HTML;
                         \PDO::ATTR_TIMEOUT => 2,
                     ]);
 
-                    // Check wizard + trial from saas_tenants
+                    // Wizard + trial from saas_tenants; the newest subscription row, if any
                     $stmt = $saas_pdo->prepare(
                         'SELECT t.wizard_completed, t.trial_ends_at, t.status AS tenant_status,
-                                (SELECT s.status FROM saas_subscriptions s
-                                 WHERE s.tenant_id = t.id
-                                 ORDER BY s.created_at DESC LIMIT 1) AS sub_status
-                         FROM saas_tenants t WHERE t.slug = :slug LIMIT 1'
+                                s.status AS sub_status, s.current_period_end AS sub_period_end
+                         FROM saas_tenants t
+                         LEFT JOIN saas_subscriptions s
+                                ON s.id = (SELECT MAX(s2.id) FROM saas_subscriptions s2 WHERE s2.tenant_id = t.id)
+                         WHERE t.slug = :slug LIMIT 1'
                     );
                     $stmt->execute(['slug' => $slug]);
                     $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
-                    $wizard_done = !empty($row) && (int) ($row['wizard_completed'] ?? 0) === 1;
-                    $trial_active = !empty($row['trial_ends_at']) && strtotime($row['trial_ends_at']) > time();
-                    $sub_status = $row['sub_status'] ?? '';
-                    $sub_active = in_array($sub_status, ['active', 'trialing', 'past_due'], true);
+                    $wizard_done   = !empty($row) && (int) ($row['wizard_completed'] ?? 0) === 1;
                     $tenant_active = (($row['tenant_status'] ?? '') === 'active');
-                    $access_ok = $wizard_done && ($trial_active || $sub_active || $tenant_active);
+
+                    $manila = new \DateTimeZone('Asia/Manila');
+                    $now    = new \DateTimeImmutable('now', $manila);
+                    // True while $end plus the 15-day grace has not passed. An empty or unreadable date is never "ok".
+                    $within_grace = static function (?string $end) use ($now, $manila): bool {
+                        if ($end === null || $end === '' || str_starts_with($end, '0000')) {
+                            return false;
+                        }
+                        try {
+                            return $now <= (new \DateTimeImmutable($end, $manila))->modify('+15 days');
+                        } catch (\Throwable $e) {
+                            return false;
+                        }
+                    };
+                    $trial_ok = $within_grace($row['trial_ends_at'] ?? null);
+                    $sub_ok   = in_array((string) ($row['sub_status'] ?? ''), ['active', 'past_due'], true)
+                                && $within_grace($row['sub_period_end'] ?? null);
+
+                    $access_ok = $wizard_done && $tenant_active && ($trial_ok || $sub_ok);
+                    if ($wizard_done && !$tenant_active) {
+                        $lock_reason = 'suspended';
+                    }
                     $saas_pdo = null;
                 } catch (\Throwable $e) {
                     // SECURITY (H1): fail CLOSED. A SaaS-registry outage must not grant
@@ -213,22 +242,69 @@ HTML;
             }
 
             if (!$access_ok) {
+                // Who is asking decides what they are told: the officer app is told to subscribe; homeowners
+                // (portal) and guards cannot subscribe, so they are told the service is paused and to contact
+                // their HOA office. Nothing is deleted by a lock.
+                $script   = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+                $audience = 'officer';
+                if (str_contains($script, '/guardportal/') || str_ends_with($script, 'guard_api.php')) {
+                    $audience = 'guard';
+                } elseif (str_contains($script, '/portal/') || str_ends_with($script, 'portal_api.php')) {
+                    $audience = 'portal';
+                }
                 $is_api = (
                     (isset($_SERVER['HTTP_ACCEPT']) && str_contains($_SERVER['HTTP_ACCEPT'], 'application/json'))
                     || isset($_SERVER['HTTP_X_CSRF_TOKEN'])
                 );
+                $billing_url = 'https://hoaph.site/#billing';
+
+                if ($audience === 'officer' && $lock_reason === 'trial_ended') {
+                    $status  = 402;
+                    $code    = 'subscription_required';
+                    $title   = 'Your HOA PH trial has ended';
+                    $message = 'Your HOA PH free trial has ended. Subscribe at hoaph.site to keep using your HOA system. Nothing has been deleted.';
+                    $link    = $billing_url;
+                    $link_text = 'Go to billing at hoaph.site';
+                } elseif ($audience === 'officer') {
+                    $status  = 403;
+                    $code    = 'account_suspended';
+                    $title   = 'This HOA PH account is suspended';
+                    $message = 'This HOA PH account is suspended. Please contact HOA PH support.';
+                    $link    = null;
+                    $link_text = '';
+                } else {
+                    $status  = 403;
+                    $code    = $lock_reason === 'suspended' ? 'account_suspended' : 'service_paused';
+                    $title   = 'Service paused';
+                    $message = 'This service is paused. Please contact your HOA office.';
+                    $link    = null;
+                    $link_text = '';
+                }
+
+                http_response_code($status);
+                header('Cache-Control: no-store');
                 if ($is_api) {
-                    http_response_code(403);
                     header('Content-Type: application/json; charset=utf-8');
-                    echo json_encode([
-                        'status'  => 'error',
-                        'message' => 'Your trial has expired. Please subscribe at hoaph.site to continue using your HOA system.',
-                        'redirect_to' => 'https://hoaph.site/#billing',
-                    ]);
+                    $body = ['status' => 'error', 'code' => $code, 'message' => $message];
+                    if ($link !== null) {
+                        $body['redirect_to'] = $link;
+                    }
+                    echo json_encode($body);
                     exit;
                 }
-                // Redirect to SaaS billing page
-                header('Location: https://hoaph.site/#billing', true, 302);
+                header('Content-Type: text/html; charset=utf-8');
+                $h = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+                echo '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+                   . '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                   . '<meta name="robots" content="noindex"><title>' . $h($title) . '</title>'
+                   . '<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;'
+                   . 'background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif}'
+                   . '.c{max-width:440px;width:90%;text-align:center;padding:2rem}h1{font-size:1.4rem;color:#f8fafc;margin:0 0 .75rem}'
+                   . 'p{color:#94a3b8;line-height:1.6;margin:0 0 1.25rem}'
+                   . 'a{display:inline-block;background:#059669;color:#fff;text-decoration:none;font-weight:600;padding:.7rem 1.2rem;border-radius:.5rem}'
+                   . '</style></head><body><div class="c"><h1>' . $h($title) . '</h1><p>' . $h($message) . '</p>'
+                   . ($link !== null ? '<a href="' . $h($link) . '">' . $h($link_text) . '</a>' : '')
+                   . '</div></body></html>';
                 exit;
             }
         } else {

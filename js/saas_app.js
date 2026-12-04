@@ -1379,8 +1379,10 @@ const SaasApp = (() => {
         // ── Quick actions ──
         const safeUrl = sanitizeHTML(tenant?.instance_url || '');
         const wizardDone = dd.wizard_completed === true;
-        const hasActiveSub = sub && (sub.status === 'active' || sub.status === 'trialing');
-        const hasActiveTrial = (Number.parseInt(dd.trial_days_left) || 0) > 0;
+        // Mirrors the tenant app's gate: open on a paid (active / past due) subscription, during the trial,
+        // and during the 15 days of grace after it. A bare "trialing" row opens nothing.
+        const hasActiveSub = sub && (sub.status === 'active' || sub.status === 'past_due');
+        const hasActiveTrial = (Number.parseInt(dd.trial_days_left) || 0) > 0 || (Number.parseInt(dd.setup_grace_days_left) || 0) > 0;
         const canAccessHoa = hasActiveSub || hasActiveTrial;
         const quickActions = [];
         if (status === 'active' && safeUrl && canAccessHoa && wizardDone) {
