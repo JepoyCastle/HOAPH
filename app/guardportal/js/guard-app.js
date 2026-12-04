@@ -315,7 +315,7 @@
       'Scan or paste the 64-character pass code from a worker permit QR.</p>' +
       '<div class="scan-input-wrap">' +
       '<input type="text" id="scan-code" placeholder="Pass code…" autocomplete="off" spellcheck="false">' +
-      '<button type="button" class="btn btn-accent" id="btn-scan"><i class="bi bi-check-lg"></i></button>' +
+      '<button type="button" class="btn btn-accent" id="btn-scan" aria-label="Check pass code" title="Check pass code"><i class="bi bi-check-lg"></i></button>' +
       '</div>' +
       '<label style="display:flex;align-items:center;gap:0.4rem;font-size:0.85rem;margin-bottom:0.75rem">' +
       '<input type="checkbox" id="scan-violation"> Flag violation</label>' +

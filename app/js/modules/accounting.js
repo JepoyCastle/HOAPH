@@ -1532,7 +1532,7 @@ App.renderTransactionHistoryPage = async function (container) {
                                         </select>
                                     </div>
                                     <div class="col-md-1">
-                                        <button class="btn btn-sm btn-success w-100" id="thApplyFilter"><i class="bi bi-funnel"></i></button>
+                                        <button class="btn btn-sm btn-success w-100" id="thApplyFilter" aria-label="Apply filter" title="Apply filter"><i class="bi bi-funnel"></i></button>
                                     </div>
                                     <div class="col-md-2 text-end">
                                         <button class="btn btn-sm btn-outline-secondary" id="thResetFilter"><i class="bi bi-x-circle me-1"></i>Reset</button>

@@ -309,7 +309,7 @@ App.showUserModal = function (userData = null) {
                                         <label class="form-label">${isEdit ? 'New Password' : 'Password'} ${!isEdit ? '<span class="text-danger">*</span>' : ''}</label>
                                         <div class="input-group">
                                             <input type="password" class="form-control" name="password" id="user-password-input" placeholder="${isEdit ? 'Leave blank to keep unchanged' : 'Min. 8 characters'}" minlength="8">
-                                            <button class="btn btn-outline-secondary" type="button" id="toggle-pw-visibility"><i class="bi bi-eye"></i></button>
+                                            <button class="btn btn-outline-secondary" type="button" id="toggle-pw-visibility" aria-label="Show or hide password" title="Show or hide password"><i class="bi bi-eye"></i></button>
                                         </div>
                                         <div class="mt-1">
                                             <div class="progress" style="height:4px;">

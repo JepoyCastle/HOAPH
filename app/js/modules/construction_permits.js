@@ -1900,10 +1900,10 @@ App.renderWorkflowEditor = async function(container) {
                 <div class="form-check form-switch mb-0">
                     <input class="form-check-input" type="checkbox" ${s.is_enabled ? 'checked' : ''} ${s.is_system && (s.is_start || s.is_terminal || s.step_type === 'payment') ? 'disabled' : ''} onchange="App.cpToggleStep(${s.id}, this.checked)">
                 </div>
-                <button class="btn btn-sm btn-outline-primary" onclick="App.cpEditStep(${s.id})"><i class="bi bi-pencil"></i></button>
+                <button class="btn btn-sm btn-outline-primary" onclick="App.cpEditStep(${s.id})" aria-label="Edit step" title="Edit step"><i class="bi bi-pencil"></i></button>
                 ${s.is_system
                     ? '<span class="text-muted small ms-1" title="System-protected"><i class="bi bi-lock"></i></span>'
-                    : `<button class="btn btn-sm btn-outline-danger" onclick="App.cpDeleteStep(${s.id})"><i class="bi bi-trash"></i></button>`}
+                    : `<button class="btn btn-sm btn-outline-danger" onclick="App.cpDeleteStep(${s.id})" aria-label="Delete step" title="Delete step"><i class="bi bi-trash"></i></button>`}
             </div>
         </div>`;
     }).join('');

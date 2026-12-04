@@ -207,7 +207,7 @@ App.showPropertyOverviewModal = async function (propId) {
 						const payRows = payments.map(pay => {
 							const rType = pay.receipt_type || (pay.payment_type?.includes('bond') ? 'AR' : 'OR');
 							const rBadge = rType === 'AR' ? 'bg-info' : 'bg-success';
-							return `<tr><td>${pay.payment_date}</td><td>${this.formatStatus(pay.payment_type)}</td><td><button type="button" class="btn btn-link btn-sm p-0 prop-receipt-btn" data-payment-id="${pay.id || ''}" data-bond="${rType === 'AR' ? '1' : '0'}"><span class="badge ${rBadge} me-1" style="font-size:0.6rem">${rType}</span>${pay.or_number || '\u2014'}</button></td><td class="text-end">${this.formatCurrency(pay.amount)}</td></tr>`;
+							return `<tr><td>${pay.payment_date}</td><td>${this.formatStatus(pay.payment_type)}</td><td><button type="button" class="btn btn-link btn-sm p-0 prop-receipt-btn" data-payment-id="${pay.id || ''}" data-bond="${rType === 'AR' ? '1' : '0'}" aria-label="Open ${rType === 'AR' ? 'bond ' : ''}receipt ${this.sanitizeHTML(String(pay.or_number || 'without a number'))}"><span class="badge ${rBadge} me-1" style="font-size:0.6rem" aria-hidden="true">${rType}</span>${this.sanitizeHTML(String(pay.or_number || '\u2014'))}</button></td><td class="text-end">${this.formatCurrency(pay.amount)}</td></tr>`;
 						}).join('');
 						paymentsPane.innerHTML = payments.length
 							? `<div class="table-responsive" style="max-height:250px;overflow-y:auto"><table class="table table-sm table-hover mb-0"><thead><tr><th scope="col">Date</th><th scope="col">Type</th><th scope="col">Receipt #</th><th scope="col" class="text-end">Amount</th></tr></thead><tbody>${payRows}</tbody></table></div>`
@@ -253,7 +253,7 @@ App.showPropertyOverviewModal = async function (propId) {
 								<td>${t.start_date || '\u2014'}</td>
 								<td>${t.end_date || 'Ongoing'}</td>
 								<td class="text-end">${t.amount_per_period ? this.formatCurrency(t.amount_per_period) : '\u2014'}</td>
-								<td class="text-end">${canManageTerms ? `<button class="btn btn-sm btn-outline-primary prov-edit-term" data-term-id="${t.id}"><i class="bi bi-pencil"></i></button> <button class="btn btn-sm btn-outline-danger prov-del-term" data-term-id="${t.id}"><i class="bi bi-trash"></i></button>` : ''}</td>
+								<td class="text-end">${canManageTerms ? `<button class="btn btn-sm btn-outline-primary prov-edit-term" aria-label="Edit payment term" title="Edit payment term" data-term-id="${t.id}"><i class="bi bi-pencil"></i></button> <button class="btn btn-sm btn-outline-danger prov-del-term" aria-label="Delete payment term" title="Delete payment term" data-term-id="${t.id}"><i class="bi bi-trash"></i></button>` : ''}</td>
 							</tr>`;
 						}).join('');
 						termsPane.innerHTML = `
@@ -553,6 +553,19 @@ App.showPropertyImportModal = function () {
                 });
             };
 
+// True only for a real get_properties reply: an object that carries the lot list (which may legitimately be empty).
+App._propertiesPayloadOk = function (data) {
+                return !!data && typeof data === 'object' && Array.isArray(data.data);
+            };
+
+App._propertiesLoadFailedHtml = function (reason) {
+                return `<div class="alert alert-danger m-3 d-flex align-items-center flex-wrap gap-2" role="alert">
+                    <div class="flex-grow-1"><strong>The properties list could not be loaded.</strong> Your records are not affected.
+                        <div class="small">${this.sanitizeHTML(String(reason || ''))}</div></div>
+                    <button type="button" class="btn btn-sm btn-outline-danger" id="prop-load-retry"><i class="bi bi-arrow-clockwise me-1"></i>Try again</button>
+                </div>`;
+            };
+
 App.renderPropertiesPage = async function (container) {
                 if (!this.hasAccess('properties')) return this.renderAccessDenied(container);
                 container.innerHTML = '<div class="pt-3 pb-2"><h3 class="mb-1">Properties</h3><p class="text-muted mb-0">Loading…</p></div>';
@@ -564,16 +577,21 @@ App.renderPropertiesPage = async function (container) {
                 }
                 
                 const apiParams = { standing: this.propertiesState.filterStanding, status: this.propertiesState.filterStatus, pasalo: this.propertiesState.filterPasalo, moved_in: this.propertiesState.filterMovedIn, membership: this.propertiesState.filterMembership, developer: this.propertiesState.filterDeveloper, advance: this.propertiesState.filterAdvance, balance: this.propertiesState.filterBalance };
+                this._lastApiError = null;   // api() only ever sets this, so clear it: the reason shown below must belong to THIS request
                 const [data, behaviorResult] = await Promise.all([
                     this.api('get_properties', apiParams, 'GET'),
                     this.api('get_payment_behavior', {}, 'GET')
                 ]);
-                if (!data) {
-                    container.innerHTML = '<div class="alert alert-danger m-3" role="alert">get_properties: ' + this.sanitizeHTML(this._lastApiError || 'The properties list did not load.') + '</div>';
+                // A failed request must never read as "you have no properties". api() answers null on an error status,
+                // and hands back a raw Response when the server replies with something that is not JSON (a PHP error page);
+                // neither carries a `data` list, so both land here instead of falling through to the empty-registry screen.
+                if (!this._propertiesPayloadOk(data)) {
+                    container.innerHTML = this._propertiesLoadFailedHtml(this._lastApiError || (data ? 'The server sent a reply this page could not read.' : 'The properties list did not load.'));
+                    container.querySelector('#prop-load-retry')?.addEventListener('click', () => this.renderPropertiesPage(container));
                     return;
                 }
 
-                const behaviorMap = (behaviorResult && behaviorResult.data) ? behaviorResult.data : {};
+                const behaviorMap =(behaviorResult && behaviorResult.data) ? behaviorResult.data : {};
 
                 // Property limit info from SaaS plan
                 const propLimit = data.property_limit || {};
@@ -1096,7 +1114,7 @@ App.renderPropertyDetailsPage = async function (container, id) {
                  const paymentRows = payments.map(p => {
                      const rType = p.receipt_type || (p.payment_type?.includes('bond') ? 'AR' : 'OR');
                      const rBadge = rType === 'AR' ? 'bg-info' : 'bg-success';
-                     return `<tr><td>${p.payment_date}</td><td>${this.formatStatus(p.payment_type)}</td><td><button type="button" class="btn btn-link btn-sm p-0 prop-receipt-btn" data-payment-id="${p.id || ''}" data-bond="${rType === 'AR' ? '1' : '0'}"><span class="badge ${rBadge} me-1" style="font-size:0.6rem">${rType}</span>${p.or_number || 'N/A'}</button></td><td class="text-end">${this.formatCurrency(p.amount)}</td></tr>`;
+                     return `<tr><td>${p.payment_date}</td><td>${this.formatStatus(p.payment_type)}</td><td><button type="button" class="btn btn-link btn-sm p-0 prop-receipt-btn" data-payment-id="${p.id || ''}" data-bond="${rType === 'AR' ? '1' : '0'}" aria-label="Open ${rType === 'AR' ? 'bond ' : ''}receipt ${this.sanitizeHTML(String(p.or_number || 'without a number'))}"><span class="badge ${rBadge} me-1" style="font-size:0.6rem" aria-hidden="true">${rType}</span>${this.sanitizeHTML(String(p.or_number || 'N/A'))}</button></td><td class="text-end">${this.formatCurrency(p.amount)}</td></tr>`;
                  }).join('') || '<tr><td colspan="4" class="text-center text-muted">No payments found.</td></tr>'; 
                  
                  const arrearRows = [...arrears]

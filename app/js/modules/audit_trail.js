@@ -303,9 +303,9 @@ App._auditRenderTable = function (body, container) {
                 </select>
             </div>
             <div class="d-flex gap-1 align-items-center">
-                <button class="btn btn-sm btn-outline-secondary" id="audit-prev" ${page <= 1 ? 'disabled' : ''}><i class="bi bi-chevron-left"></i></button>
+                <button class="btn btn-sm btn-outline-secondary" id="audit-prev" aria-label="Previous page" title="Previous page" ${page <= 1 ? 'disabled' : ''}><i class="bi bi-chevron-left"></i></button>
                 <span class="small text-muted px-2">Page ${page.toLocaleString()} of ${totalPages.toLocaleString()}</span>
-                <button class="btn btn-sm btn-outline-secondary" id="audit-next" ${page >= totalPages ? 'disabled' : ''}><i class="bi bi-chevron-right"></i></button>
+                <button class="btn btn-sm btn-outline-secondary" id="audit-next" aria-label="Next page" title="Next page" ${page >= totalPages ? 'disabled' : ''}><i class="bi bi-chevron-right"></i></button>
             </div>
         </div>`;
 

@@ -151,38 +151,7 @@
                 // Reflect current state immediately on load
                 if (!navigator.onLine) this.setOfflineBadge(true);
                 this._registerServiceWorker();
-                window.addEventListener('resize', () => {
-                    if (window.innerWidth < 992) {
-                        document.body.classList.add('sidebar-collapsed');
-                        const overlay = document.getElementById('sidebar-overlay');
-                        if (overlay) overlay.classList.remove('active');
-                    }
-                });
-                // Global keyboard shortcuts
-                document.addEventListener('keydown', (e) => {
-                    // Ctrl+K or Cmd+K = Global search
-                    if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
-                        e.preventDefault();
-                        this.openGlobalSearch();
-                    }
-                    // Escape = close global search
-                    if (e.key === 'Escape') {
-                        this.closeGlobalSearch();
-                    }
-                    // Ctrl+Shift+N = New Payment (if has access and module enabled)
-                    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'N') {
-                        e.preventDefault();
-                        if (this.hasAccess('pos') && this.isModuleEnabled('payments')) {
-                            this.showNewPaymentModal();
-                            window.location.hash = '#/payments';
-                        }
-                    }
-                    // Ctrl+Shift+H = Go Home/Dashboard
-                    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'H') {
-                        e.preventDefault();
-                        window.location.hash = '#/dashboard';
-                    }
-                });
+                this.attachShellKeyboardAndResize();
                 // Auto-uppercase name inputs
                 const NAME_FIELDS = new Set(['first_name','last_name','full_name','visitor_name','person_name','driver_name','assumed_by_name','tenant_name']);
                 document.addEventListener('input', e => {
@@ -197,6 +166,54 @@
                     el.value = el.value.toUpperCase();
                     // @ts-ignore
                     try { el.setSelectionRange(pos, pos); } catch(_) {}
+                });
+            },
+
+            // Window resize + global keyboard shortcuts. Split out of init() so the shell can be tested without booting the app.
+            attachShellKeyboardAndResize() {
+                window.addEventListener('resize', () => {
+                    if (window.innerWidth < 992) {
+                        document.body.classList.add('sidebar-collapsed');
+                        const overlay = document.getElementById('sidebar-overlay');
+                        if (overlay) overlay.classList.remove('active');
+                    }
+                    this._syncSidebarA11y();
+                });
+                // Global keyboard shortcuts
+                document.addEventListener('keydown', (e) => {
+                    // Ctrl+K or Cmd+K = Global search
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+                        e.preventDefault();
+                        this.openGlobalSearch();
+                    }
+                    // Escape = close global search, and an open phone-sized menu drawer
+                    if (e.key === 'Escape') {
+                        this.closeGlobalSearch();
+                        if (window.innerWidth < 992 && !document.body.classList.contains('sidebar-collapsed')) {
+                            this.closeSidebar();
+                            document.getElementById('sidebar-toggle-btn')?.focus();
+                        }
+                    }
+                    // Enter / Space on a sidebar group heading (role=button) opens or closes it
+                    // @ts-ignore
+                    const groupHead = (e.key === 'Enter' || e.key === ' ') && e.target.closest ? e.target.closest('.sidebar-group-toggle') : null;
+                    if (groupHead) {
+                        e.preventDefault();
+                        this._toggleSidebarGroup(groupHead);
+                    }
+                    // Ctrl+Shift+N = New Payment (if has access and module enabled)
+                    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'N') {
+                        e.preventDefault();
+                        if (this.hasAccess('pos') && this.isModuleEnabled('payments')) {
+                            this.showNewPaymentModal();
+                            window.location.hash = '#/payments';
+                        }
+                    }
+                    // Ctrl+Shift+H = Go Home/Dashboard
+                    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'H') {
+                        e.preventDefault();
+                        window.location.hash = '#/dashboard';
+                    }
                 });
             },
             
@@ -229,6 +246,7 @@
                         overlay.classList.remove('active');
                     }
                 }
+                this._syncSidebarA11y();
             },
 
             closeSidebar() {
@@ -236,6 +254,7 @@
                 const overlay = document.getElementById('sidebar-overlay');
                 if (overlay) overlay.classList.remove('active');
                 localStorage.setItem('sidebarCollapsed', '1');
+                this._syncSidebarA11y();
             },
 
             applySidebarState() {
@@ -246,6 +265,43 @@
                 } else {
                     document.body.classList.remove('sidebar-collapsed');
                 }
+                this._syncSidebarA11y();
+            },
+
+            // Keeps the menu button and the sidebar honest for keyboards and screen readers.
+            // On a phone the closed drawer is only slid off-screen, so without `inert` its links
+            // stay in the tab order and a keyboard user tabs through a menu they cannot see.
+            _syncSidebarA11y() {
+                const sidebar = document.getElementById('app-sidebar');
+                const btn = document.getElementById('sidebar-toggle-btn');
+                const collapsed = document.body.classList.contains('sidebar-collapsed');
+                const drawer = window.innerWidth < 992;
+                if (btn) {
+                    btn.setAttribute('aria-controls', 'app-sidebar');
+                    btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+                }
+                if (sidebar) {
+                    if (drawer && collapsed) {
+                        sidebar.setAttribute('inert', '');
+                        sidebar.setAttribute('aria-hidden', 'true');
+                    } else {
+                        sidebar.removeAttribute('inert');
+                        sidebar.removeAttribute('aria-hidden');
+                    }
+                }
+            },
+
+            // One place for the group heading toggle so the mouse and the keyboard cannot drift apart.
+            _toggleSidebarGroup(heading) {
+                const groupId = heading.dataset.group;
+                const items = document.querySelector(`.sidebar-group-items[data-group="${groupId}"]`);
+                if (!items) return;
+                const isCollapsed = heading.classList.toggle('collapsed');
+                items.classList.toggle('collapsed', isCollapsed);
+                heading.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+                const state = JSON.parse(localStorage.getItem('sidebarGroupState') || '{}');
+                state[groupId] = !isCollapsed;
+                localStorage.setItem('sidebarGroupState', JSON.stringify(state));
             },
             
             showLoader() { document.querySelector('.page-loader').classList.remove('d-none'); },
@@ -1072,14 +1128,16 @@
                             const hasActivePage = navGroups[groupName].some(l => l.path === currentPath);
                             const savedGroupState = JSON.parse(localStorage.getItem('sidebarGroupState') || '{}');
                             const isCollapsed = hasActivePage ? false : (savedGroupState[groupId] === false);
-                            sidebarHtml += `<h6 class="sidebar-heading sidebar-group-toggle${isCollapsed ? ' collapsed' : ''}" data-group="${groupId}"><span>${groupName}</span><i class="bi bi-chevron-down sidebar-chevron"></i></h6><ul class="nav flex-column sidebar-group-items${isCollapsed ? ' collapsed' : ''}" data-group="${groupId}">${links}</ul>`;
+                            // role=button + tabindex: the group heading is a toggle, so keyboard users must be able to reach and operate it.
+                            // aria-label: in the collapsed rail the visible <span> is hidden, which would leave the control nameless.
+                            sidebarHtml += `<h6 class="sidebar-heading sidebar-group-toggle${isCollapsed ? ' collapsed' : ''}" data-group="${groupId}" role="button" tabindex="0" aria-expanded="${isCollapsed ? 'false' : 'true'}" aria-controls="sidebar-group-${groupId}" aria-label="${groupName}"><span>${groupName}</span><i class="bi bi-chevron-down sidebar-chevron" aria-hidden="true"></i></h6><ul class="nav flex-column sidebar-group-items${isCollapsed ? ' collapsed' : ''}" id="sidebar-group-${groupId}" data-group="${groupId}">${links}</ul>`;
                         }
                     }
                 }
 
                 return `
                     <header class="header no-print">
-                        <button class="btn sidebar-toggle-btn" id="sidebar-toggle-btn" title="Toggle Menu" aria-label="Toggle menu">
+                        <button class="btn sidebar-toggle-btn" id="sidebar-toggle-btn" title="Toggle Menu" aria-label="Toggle menu" aria-controls="app-sidebar" aria-expanded="true">
                             <i class="bi bi-list"></i>
                         </button>
                         <a class="navbar-brand d-flex align-items-center" href="#/dashboard">
@@ -1110,10 +1168,10 @@
                                 <i id="theme-icon" class="${this.theme === 'dark' ? 'bi bi-sun-fill' : 'bi bi-moon-fill'}"></i>
                             </button>
                             <div class="dropdown">
-                                <a href="#" class="d-flex align-items-center text-decoration-none dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+                                <a href="#" class="d-flex align-items-center text-decoration-none dropdown-toggle" id="user-menu-toggle" role="button" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false" aria-label="Account menu: ${this.sanitizeHTML(first_name)} ${this.sanitizeHTML(last_name)}">
                                     <span id="header-user-avatar">
-                                        ${this.user.avatar 
-                                            ? `<img src="${this.user.avatar}" class="rounded-circle header-avatar" width="28" height="28">` 
+                                        ${this.user.avatar
+                                            ? `<img src="${this.user.avatar}" class="rounded-circle header-avatar" width="28" height="28" alt="">`
                                             : `<div class="header-avatar-initials">${(first_name?.[0] || '').toUpperCase()}${(last_name?.[0] || '').toUpperCase()}</div>`
                                         }
                                     </span>
@@ -1129,8 +1187,8 @@
                             </div>
                         </div>
                     </header>
-                    <div class="sidebar-overlay" id="sidebar-overlay"></div>
-                    <nav class="sidebar no-print" id="app-sidebar">
+                    <div class="sidebar-overlay" id="sidebar-overlay" aria-hidden="true"></div>
+                    <nav class="sidebar no-print" id="app-sidebar" aria-label="Main navigation">
                         ${sidebarHtml}
                     </nav>
                     <main class="main-content" id="main-content"></main>
@@ -1161,8 +1219,8 @@
                                 <button class="notif-tab" data-tab="settings" id="notif-tab-settings"><i class="bi bi-sliders me-1"></i>Settings</button>
                             </div>
                             <div class="d-flex gap-1 align-items-center" id="notif-alerts-actions">
-                                <button class="btn btn-sm btn-link text-muted" id="notif-clear-all-btn" title="Clear all"><i class="bi bi-x-circle"></i></button>
-                                <button class="btn btn-sm btn-link" id="notification-refresh-btn" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
+                                <button class="btn btn-sm btn-link text-muted" id="notif-clear-all-btn" title="Clear all" aria-label="Clear all notifications"><i class="bi bi-x-circle"></i></button>
+                                <button class="btn btn-sm btn-link" id="notification-refresh-btn" title="Refresh" aria-label="Refresh notifications"><i class="bi bi-arrow-clockwise"></i></button>
                             </div>
                         </div>
                         <div id="notification-list" class="notification-list">
@@ -1859,6 +1917,35 @@
             // demo-site logo path.
             DEFAULT_LOGO_URL: 'img/brand/hoaph-icon-128.png',
 
+            // "Showing x to y of N" for a table whose list may carry injected group-heading rows
+            // (the Properties page puts a "Block 5" row above each block). Headings are layout, not
+            // records: counting them made "1 to 2 of 2" appear for one block heading and one lot.
+            pageRangeSummary(items, startIndex, pageSize, showAll) {
+                const isRecord = (it) => !(it && it._isGroupHeader);
+                const list = Array.isArray(items) ? items : [];
+                const total = list.filter(isRecord).length;
+                if (total === 0) return 'No records found';
+                if (showAll) return `Showing all ${total} rows`;
+                const before = list.slice(0, startIndex).filter(isRecord).length;
+                const onPage = list.slice(startIndex, startIndex + pageSize).filter(isRecord).length;
+                if (onPage === 0) return `Showing 0 of ${total}`;
+                return `Showing ${before + 1} to ${before + onPage} of ${total}`;
+            },
+
+            // Keeps a group heading only when a record follows it before the next heading.
+            dropEmptyGroupHeaders(items) {
+                const out = [];
+                for (let i = 0; i < items.length; i++) {
+                    const it = items[i];
+                    if (it && it._isGroupHeader) {
+                        const next = items[i + 1];
+                        if (!next || next._isGroupHeader) continue;
+                    }
+                    out.push(it);
+                }
+                return out;
+            },
+
             _brandMarkHtml(name) {
                 const logo = this._usableLogo(this.settings && this.settings.logo) || this.DEFAULT_LOGO_URL;
                 return `<img src="${this.sanitizeHTML(logo)}" alt="" class="logo me-2">`;
@@ -2014,7 +2101,7 @@
                                         <label class="form-label fw-semibold">New Password <span class="text-danger">*</span></label>
                                         <div class="input-group">
                                             <input type="password" class="form-control" id="force-new-pw" required minlength="8" placeholder="Min. 8 characters">
-                                            <button type="button" class="btn btn-outline-secondary" id="toggle-force-pw"><i class="bi bi-eye"></i></button>
+                                            <button type="button" class="btn btn-outline-secondary" id="toggle-force-pw" aria-label="Show or hide password" title="Show or hide password"><i class="bi bi-eye"></i></button>
                                         </div>
                                     </div>
                                     <div class="mb-3">
@@ -2144,7 +2231,7 @@
                                 <div class="input-group input-group-sm">
                                     <span class="input-group-text bg-transparent"><i class="bi bi-search"></i></span>
                                     <input type="text" class="form-control" id="filter-text" placeholder="${type === 'properties' ? 'Search by owner, block, lot \u2014 e.g. "13 7" or "13" or "janet"' : 'Quick search across all columns...'}" value="${this.sanitizeHTML(state.filterText)}">
-                                    ${state.filterText ? '<button class="btn btn-outline-secondary" id="clear-search-btn" type="button"><i class="bi bi-x-lg"></i></button>' : ''}
+                                    ${state.filterText ? '<button class="btn btn-outline-secondary" id="clear-search-btn" type="button" aria-label="Clear search" title="Clear search"><i class="bi bi-x-lg"></i></button>' : ''}
                                 </div>
                             </div>
                             <div class="col-lg-2 col-md-6"><div class="input-group input-group-sm"><span class="input-group-text bg-transparent"><i class="bi bi-sort-down"></i></span><select class="form-select form-select-sm" id="sort-by">${sortOptions}</select></div></div>
@@ -2499,6 +2586,8 @@
                 
                 const updateTableView = () => {
                     let filteredData = applyAdvancedFilters(state.allData);
+                    // A search keeps every block heading (they always "match"); drop the ones with no lot left under them.
+                    if (type === 'properties') filteredData = this.dropEmptyGroupHeaders(filteredData);
 
                     // Only preserve pre-grouped order when sorting by block_lot (the grouping default).
                     // For any other sort column, strip group headers and sort the flat list.
@@ -2635,7 +2724,7 @@
                         });
 
                     });
-                    container.querySelector('#pagination-info').textContent = filteredData.length === 0 ? 'No records found' : showAll ? `Showing all ${filteredData.length} rows` : `Showing ${startIndex + 1} to ${Math.min(startIndex + effectivePageSize, filteredData.length)} of ${filteredData.length}`;
+                    container.querySelector('#pagination-info').textContent = this.pageRangeSummary(filteredData, startIndex, effectivePageSize, showAll);
                     // Sync page-size dropdown
                     const pageSizeEl = container.querySelector('#page-size-select');
                     if (pageSizeEl) pageSizeEl.value = showAll ? 'all' : String(state.rowsPerPage);
@@ -3162,16 +3251,7 @@
                     // @ts-ignore
                     if (e.target.closest('.sidebar-group-toggle')) {
                         // @ts-ignore
-                        const heading = e.target.closest('.sidebar-group-toggle');
-                        const groupId = heading.dataset.group;
-                        const items = document.querySelector(`.sidebar-group-items[data-group="${groupId}"]`);
-                        if (items) {
-                            const isCollapsed = heading.classList.toggle('collapsed');
-                            items.classList.toggle('collapsed', isCollapsed);
-                            const state = JSON.parse(localStorage.getItem('sidebarGroupState') || '{}');
-                            state[groupId] = !isCollapsed;
-                            localStorage.setItem('sidebarGroupState', JSON.stringify(state));
-                        }
+                        this._toggleSidebarGroup(e.target.closest('.sidebar-group-toggle'));
                     }
                     // Close sidebar on mobile when a nav link is clicked
                     // @ts-ignore

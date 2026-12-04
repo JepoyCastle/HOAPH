@@ -984,7 +984,7 @@ App.renderSettings = async function (container, tabId = null) {
                                 <div class="card" id="health-detail-card" style="display:none;">
                                     <div class="card-header d-flex justify-content-between align-items-center">
                                         <strong id="health-detail-title">Issue Details</strong>
-                                        <button class="btn btn-sm btn-outline-secondary" id="close-health-detail"><i class="bi bi-x-lg"></i></button>
+                                        <button class="btn btn-sm btn-outline-secondary" id="close-health-detail" aria-label="Close" title="Close"><i class="bi bi-x-lg"></i></button>
                                     </div>
                                     <div class="card-body">
                                         <div class="table-responsive" id="health-detail-table-container"></div>
@@ -1014,7 +1014,7 @@ App.renderSettings = async function (container, tabId = null) {
                                         <strong><i class="bi bi-clock-history me-1"></i> Recent Admin Activity</strong>
                                         <div class="d-flex gap-2">
                                             <input type="text" id="admin-activity-filter" class="form-control form-control-sm" placeholder="Filter (e.g. LOGIN, SETTINGS)…" style="max-width:220px;">
-                                            <button id="admin-activity-refresh-btn" class="btn btn-sm btn-outline-secondary"><i class="bi bi-search"></i></button>
+                                            <button id="admin-activity-refresh-btn" aria-label="Search" title="Search" class="btn btn-sm btn-outline-secondary"><i class="bi bi-search"></i></button>
                                         </div>
                                     </div>
                                     <div class="card-body">
@@ -1791,11 +1791,11 @@ App.loadBondTypes = async function () {
                                 <td class="text-end">${this.formatCurrency(bt.non_refundable_amount)}</td>
                                 <td class="text-center">${statusBadge}</td>
                                 <td class="text-center">
-                                    <button class="btn btn-sm btn-outline-primary edit-bond-type-btn" data-id="${bt.id}"><i class="bi bi-pencil"></i></button>
+                                    <button class="btn btn-sm btn-outline-primary edit-bond-type-btn" aria-label="Edit bond type" title="Edit bond type" data-id="${bt.id}"><i class="bi bi-pencil"></i></button>
                                     <button class="btn btn-sm btn-outline-${Number(bt.active) === 1 ? 'warning' : 'success'} toggle-bond-status-btn" data-id="${bt.id}" data-active="${bt.active}">
                                         <i class="bi bi-${Number(bt.active) === 1 ? 'x-circle' : 'check-circle'}"></i>
                                     </button>
-                                    <button class="btn btn-sm btn-outline-danger delete-bond-type-btn" data-id="${bt.id}"><i class="bi bi-trash"></i></button>
+                                    <button class="btn btn-sm btn-outline-danger delete-bond-type-btn" aria-label="Delete bond type" title="Delete bond type" data-id="${bt.id}"><i class="bi bi-trash"></i></button>
                                 </td>
                             </tr>`;
                     });
@@ -2070,7 +2070,7 @@ App.renderIntegrationField = function (p, f) {
                         <label class="form-label form-label-sm" for="${id}">${this.sanitizeHTML(f.label)}${f.optional ? ' <span class="text-muted">(optional)</span>' : ''}${setBadge}</label>
                         <div class="input-group input-group-sm">
                             <input type="password" class="form-control" id="${id}" data-field="${df}" data-secret="1"${reqAttrs} placeholder="${ph}" autocomplete="new-password">
-                            <button class="btn btn-outline-secondary" type="button" data-toggle-visibility tabindex="-1"><i class="bi bi-eye"></i></button>
+                            <button class="btn btn-outline-secondary" type="button" data-toggle-visibility tabindex="-1" aria-label="Show or hide value" title="Show or hide value"><i class="bi bi-eye"></i></button>
                         </div>
                         ${f.is_set ? '<small class="text-muted">Leave blank to keep the current value.</small>' : ''}
                     </div>`;

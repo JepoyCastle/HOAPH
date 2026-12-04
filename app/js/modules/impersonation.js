@@ -106,7 +106,7 @@ App.renderImpersonationPage = async function (container) {
                 <div class="card-body">
                     <div class="d-flex gap-2 mb-3">
                         <input type="text" class="form-control" id="imp-search" placeholder="Search by username, name, or block-lot…">
-                        <button class="btn btn-outline-primary" id="imp-search-btn"><i class="bi bi-search"></i></button>
+                        <button class="btn btn-outline-primary" id="imp-search-btn" aria-label="Search" title="Search"><i class="bi bi-search"></i></button>
                     </div>
                     <div id="imp-targets" class="text-muted small">Type to search homeowner accounts.</div>
                 </div>

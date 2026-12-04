@@ -36,7 +36,7 @@ App.renderGuardAccountsPage = async function (container) {
                                             <td>${g.last_active ? g.last_active.substring(0,16).replace('T',' ') : 'Never'}</td>
                                             ${this.hasAccess('guard_accounts_edit') ? `<td>
                                                 <button class="btn btn-sm btn-outline-warning reset-guard-btn" data-id="${g.uuid}" title="Reset Password"><i class="bi bi-key"></i></button>
-                                                ${this.hasAccess('guard_accounts_delete') ? `<button class="btn btn-sm btn-outline-danger ms-1 del-guard-btn" data-id="${g.uuid}"><i class="bi bi-trash"></i></button>` : ''}
+                                                ${this.hasAccess('guard_accounts_delete') ? `<button class="btn btn-sm btn-outline-danger ms-1 del-guard-btn" aria-label="Delete guard account" title="Delete guard account" data-id="${g.uuid}"><i class="bi bi-trash"></i></button>` : ''}
                                             </td>` : ''}
                                         </tr>`).join('')}
                                     </tbody>

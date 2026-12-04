@@ -258,8 +258,8 @@ App.renderPortalEditorPage = async function(container) {
 
             return `<div class="d-flex align-items-start gap-2 mb-2 p-2 border rounded${c.visible === false ? ' opacity-50' : ''}">
                 <div class="d-flex flex-column gap-1" style="min-width:28px">
-                    <button type="button" class="btn btn-sm btn-outline-secondary px-1 py-0 fc-move-up" data-i="${i}" ${i===0?'disabled':''}><i class="bi bi-chevron-up"></i></button>
-                    <button type="button" class="btn btn-sm btn-outline-secondary px-1 py-0 fc-move-down" data-i="${i}" ${i===fcCards.length-1?'disabled':''}><i class="bi bi-chevron-down"></i></button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary px-1 py-0 fc-move-up" aria-label="Move up" title="Move up"" data-i="${i}" ${i===0?'disabled':''}><i class="bi bi-chevron-up"></i></button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary px-1 py-0 fc-move-down" aria-label="Move down" title="Move down"" data-i="${i}" ${i===fcCards.length-1?'disabled':''}><i class="bi bi-chevron-down"></i></button>
                 </div>
                 <div class="flex-grow-1">
                     <select class="form-select form-select-sm mb-1 fc-feature" data-i="${i}">${featureOpts}</select>

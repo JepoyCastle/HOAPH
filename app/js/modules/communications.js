@@ -352,7 +352,7 @@ App.renderCommunicationsPage = async function (container) {
                         </div>
                         <div class="msgr-input-area">
                             <textarea class="form-control chat-reply-input" rows="1" placeholder="Type a reply\u2026 (Enter to send, Shift+Enter for new line)"></textarea>
-                            <button class="btn btn-primary msgr-send-btn chat-send-btn"><i class="bi bi-send-fill" style="font-size:.85rem;"></i></button>
+                            <button class="btn btn-primary msgr-send-btn chat-send-btn" aria-label="Send message" title="Send message"><i class="bi bi-send-fill" style="font-size:.85rem;"></i></button>
                         </div>`;
 
                     // Scroll \u2014 stick to bottom unless user scrolled up

@@ -373,7 +373,7 @@
           return '<tr style="border-top:1px solid #f1f5f9"><td style="padding:.6rem;font-family:monospace">' + esc(p.permit_number) +
             '</td><td>' + esc(p.bond_type_name || p.bond_type_code || '—') + '</td><td>' + cpBadge(p.status) +
             '</td><td>' + cpProgress(p.status) + '</td><td>' + fmtDate(p.created_at) +
-            '</td><td><button class="btn-sm" onclick="openPermitDetail(' + p.id + ')"><i class="bi bi-eye"></i></button></td></tr>';
+            '</td><td><button class="btn-sm" aria-label="View permit" title="View permit" onclick="openPermitDetail(' + p.id + ')"><i class="bi bi-eye"></i></button></td></tr>';
         }).join('') + '</tbody></table></div>';
     }
     $('content').innerHTML = '<div style="padding:1rem">' +

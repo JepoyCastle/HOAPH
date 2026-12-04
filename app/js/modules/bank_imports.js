@@ -56,7 +56,7 @@ App.renderBankImportsPage = async function (container) {
                 <input type="file" id="bk-file" accept=".csv" class="form-control form-control-sm" style="max-width:240px">
                 <input type="text" id="bk-label" class="form-control form-control-sm" placeholder="Bank label (e.g. BPI Main)" style="max-width:200px">
                 <button class="btn btn-sm btn-primary" id="bk-upload"><i class="bi bi-cloud-upload"></i> Upload</button>
-                <button class="btn btn-sm btn-outline-secondary" id="bk-refresh"><i class="bi bi-arrow-clockwise"></i></button>
+                <button class="btn btn-sm btn-outline-secondary" id="bk-refresh" aria-label="Refresh" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
             </div>
         </div>
         <div class="bk-shell">

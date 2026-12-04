@@ -85,8 +85,8 @@ App._wfRenderList = function (body) {
             <td>${w.open_instances}</td>
             <td>${w.is_active == 1 ? '<span class="badge bg-success">on</span>' : '<span class="badge bg-secondary">off</span>'}</td>
             <td class="text-end">
-                <button class="btn btn-sm btn-outline-primary" data-edit="${w.id}"><i class="bi bi-pencil"></i></button>
-                <button class="btn btn-sm btn-outline-danger" data-del="${w.id}"><i class="bi bi-trash"></i></button>
+                <button class="btn btn-sm btn-outline-primary" data-edit="${w.id}" aria-label="Edit workflow" title="Edit workflow"><i class="bi bi-pencil"></i></button>
+                <button class="btn btn-sm btn-outline-danger" data-del="${w.id}" aria-label="Delete workflow" title="Delete workflow"><i class="bi bi-trash"></i></button>
             </td></tr>`).join('')}</tbody></table>`;
     body.querySelectorAll('button[data-edit]').forEach(b => b.addEventListener('click', () => App._wfStartEdit(parseInt(b.dataset.edit, 10))));
     body.querySelectorAll('button[data-del]').forEach(b => b.addEventListener('click', () => App._wfDelete(parseInt(b.dataset.del, 10))));
@@ -188,7 +188,7 @@ App._wfRenderSteps = function () {
                     <label class="me-2 small"><input type="checkbox" data-step="${i}" data-role="${r}" ${s.allowed_roles.includes(r) ? 'checked' : ''}> ${r}</label>
                 `).join('')}</div>
             </div>
-            <div class="col-md-1 text-end"><button class="btn btn-sm btn-outline-danger" data-rmstep="${i}"><i class="bi bi-trash"></i></button></div>
+            <div class="col-md-1 text-end"><button class="btn btn-sm btn-outline-danger" data-rmstep="${i}" aria-label="Remove step" title="Remove step"><i class="bi bi-trash"></i></button></div>
         </div>`).join('');
 
     wrap.querySelectorAll('input[data-field], select[data-field]').forEach(el => {

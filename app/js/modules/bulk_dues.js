@@ -60,7 +60,7 @@ App.renderBulkDuesPage = async function (container) {
                 <div class="d-flex gap-2 align-items-center">
                     <label class="small text-muted mb-0">Year</label>
                     <input type="number" class="form-control form-control-sm" id="bd-year" value="${yr}" min="2000" max="2100" style="width:100px">
-                    <button class="btn btn-sm btn-outline-secondary" id="bd-refresh"><i class="bi bi-arrow-clockwise"></i></button>
+                    <button class="btn btn-sm btn-outline-secondary" id="bd-refresh" aria-label="Refresh" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
                 </div>
             </div>
             <div id="bd-body">
