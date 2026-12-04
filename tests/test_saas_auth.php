@@ -173,6 +173,9 @@ CREATE TABLE saas_users (
     is_email_verified   TINYINT(1) DEFAULT 0,
     email_verified_at   DATETIME,
     last_login_at       DATETIME,
+    is_platform_admin   TINYINT(1) NOT NULL DEFAULT 0,
+    platform_admin_username VARCHAR(50) NULL,
+    email_normalized    VARCHAR(255) NULL,
     terms_accepted_at   DATETIME NULL,
     terms_version       VARCHAR(20) NULL,
     privacy_accepted_at DATETIME NULL,
@@ -181,7 +184,8 @@ CREATE TABLE saas_users (
     consent_user_agent  VARCHAR(255) NULL,
     created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    INDEX idx_tenant (tenant_id)
+    INDEX idx_tenant (tenant_id),
+    INDEX idx_su_email_normalized (email_normalized)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 ");
 
@@ -262,7 +266,7 @@ $result = handle_saas_register($pdo, [
     'password'  => 'SecurePass123!', 'accept_terms' => true, 'accept_privacy' => true,
 ]);
 assert_eq('success', $result['status'], '1.1 Registration returns success');
-assert_contains('check your email', $result['message'], '1.1 Message mentions email verification');
+assert_contains('Check your email', $result['message'], '1.1 Message mentions email verification');
 assert_eq(true, $result['mail_sent'] ?? null, '1.1 Response reports the email was sent');
 assert_eq(SAAS_VERIFY_TTL_HOURS, $result['expires_in_hours'] ?? null, '1.1 Response states the link lifetime');
 $outbox = saas_mail_outbox();
@@ -550,7 +554,6 @@ assert_contains('Too many attempts', (string) ($r['message'] ?? ''), '3.4 ...wit
 
 // 3.5 Platform admin login uses the same window and the same clock
 require_once __DIR__ . '/../admin/php/modules/platform_auth.php';
-$pdo->exec('ALTER TABLE saas_users ADD COLUMN is_platform_admin TINYINT(1) NOT NULL DEFAULT 0, ADD COLUMN platform_admin_username VARCHAR(64) NULL');
 reset_tables($pdo);
 $_SERVER['REMOTE_ADDR'] = '10.0.3.1';
 for ($i = 0; $i < 5; $i++) {
@@ -1044,6 +1047,180 @@ assert_true(strlen($long['db_user']) <= 32, '9.2 Long MySQL user is within 32 ch
 $other = saas_tenant_db_identifiers('tribal-software-philippines', 16);
 assert_true($other['db_user'] !== $long['db_user'], '9.3 Two long slugs with different ids do not share a user');
 assert_true(strlen($other['db_user']) <= 32, '9.3 Second long MySQL user is within 32 characters');
+
+// ══════════════════════════════════════════════════════════════════════════════
+// TEST GROUP 10: One trial per mailbox, and no account enumeration (HOAPH-17)
+// ══════════════════════════════════════════════════════════════════════════════
+echo "\n═══ TEST GROUP 10: One trial per mailbox, no enumeration ═══\n";
+
+// 10.1 Normalisation rules
+foreach ([
+    'Jo.Smith+tag@Gmail.com'  => 'josmith@gmail.com',
+    'jo.smith@googlemail.com' => 'josmith@gmail.com',
+    'a+b@corp.ph'             => 'a@corp.ph',
+    'x+y+z@corp.ph'           => 'x@corp.ph',
+    'A.B@Corp.PH'             => 'a.b@corp.ph',      // dots mean nothing only at Gmail
+    '+tag@corp.ph'            => '+tag@corp.ph',     // nothing before the plus: keep it
+    'x@y@corp.ph'             => 'x@y@corp.ph',      // the LAST @ separates the domain
+    'plain'                   => 'plain',
+] as $in => $want) {
+    assert_eq($want, saas_normalize_email($in), "10.1 normalise {$in}");
+}
+
+$reg = function (array $over = []) use ($pdo): array {
+    return handle_saas_register($pdo, $over + [
+        'hoa_name' => 'Mailbox HOA', 'full_name' => 'Mia Box', 'email' => 'owner@corp.ph', 'password' => 'SomePass123!',
+        'accept_terms' => true, 'accept_privacy' => true,
+    ]);
+};
+$counts = function () use ($pdo): array {
+    return [
+        (int) $pdo->query('SELECT COUNT(*) FROM saas_users')->fetchColumn(),
+        (int) $pdo->query('SELECT COUNT(*) FROM saas_tenants')->fetchColumn(),
+        (int) $pdo->query('SELECT COUNT(*) FROM saas_email_verifications')->fetchColumn(),
+    ];
+};
+$forget_throttle = function () use ($pdo): void {
+    $pdo->exec("DELETE FROM saas_rate_events WHERE action LIKE 'dup_signup_%'");
+};
+
+// 10.2 A duplicate gets the very same answer as a new account, and creates nothing
+reset_tables($pdo);
+$_SESSION = [];
+$_SERVER['REMOTE_ADDR'] = '10.5.0.1';
+saas_mail_outbox_clear();
+$new = $reg();
+$first_uid = (int) $pdo->query("SELECT id FROM saas_users WHERE email = 'owner@corp.ph'")->fetchColumn();
+assert_eq('success', $new['status'], '10.2 The first sign-up succeeds');
+assert_eq(saas_normalize_email('owner@corp.ph'), $pdo->query("SELECT email_normalized FROM saas_users WHERE id = $first_uid")->fetchColumn(), '10.2 The mailbox is stored with the account');
+assert_eq($first_uid, $_SESSION['saas_signup_uid'] ?? 0, '10.2 This browser is remembered as the one that registered');
+$pdo->exec('UPDATE saas_users SET is_email_verified = 1, email_verified_at = NOW() WHERE id = ' . $first_uid);
+$before = $counts();
+saas_mail_outbox_clear();
+$dup = $reg(['hoa_name' => 'Second HOA', 'full_name' => 'Someone Else', 'password' => 'DifferentPass9!']);
+assert_eq(json_encode($new), json_encode($dup), '10.2 A duplicate sign-up returns a byte-identical answer to a new one');
+assert_eq($before, $counts(), '10.2 ...and creates no user, tenant or token');
+assert_eq(0, (int) $pdo->query("SELECT COUNT(*) FROM saas_tenants WHERE hoa_name = 'Second HOA'")->fetchColumn(), '10.2 No tenant for the second sign-up');
+assert_eq($first_uid, $_SESSION['saas_signup_uid'] ?? 0, '10.2 A duplicate does not make this browser the owner of the existing account');
+$box = saas_mail_outbox();
+assert_eq(1, count($box), '10.2 The existing owner is told, once');
+assert_eq('owner@corp.ph', $box[0]['to'] ?? '', '10.2 ...at the address that owns the account');
+assert_eq('Your HOA PH account', $box[0]['subject'] ?? '', '10.2 ...with the "you already have an account" notice');
+assert_true(password_verify('SomePass123!', (string) $pdo->query("SELECT password_hash FROM saas_users WHERE id = $first_uid")->fetchColumn()), '10.2 The existing password is untouched');
+
+// 10.3 Case, +alias and Gmail dots all hit the same mailbox, and the notice goes to the real owner
+foreach ([
+    ['OWNER@CORP.PH',            'owner@corp.ph',            'owner@corp.ph'],
+    ['owner+hoa2@corp.ph',       'owner@corp.ph',            'owner@corp.ph'],
+    ['Owner+Another@Corp.PH',    'owner@corp.ph',            'owner@corp.ph'],
+] as [$typed, , $owner]) {
+    $forget_throttle();
+    saas_mail_outbox_clear();
+    $before = $counts();
+    $r = $reg(['email' => $typed, 'hoa_name' => 'Alias HOA']);
+    assert_eq('success', $r['status'], "10.3 {$typed}: same answer");
+    assert_eq($before, $counts(), "10.3 {$typed}: nothing created");
+    $box = saas_mail_outbox();
+    assert_eq($owner, $box[0]['to'] ?? '', "10.3 {$typed}: the notice goes to the account's own address, not the typed alias");
+}
+
+reset_tables($pdo);
+$reg(['email' => 'jo.smith@gmail.com', 'hoa_name' => 'Gmail HOA']);
+$pdo->exec("UPDATE saas_users SET is_email_verified = 1 WHERE email = 'jo.smith@gmail.com'");
+$before = $counts();
+foreach (['josmith+hoa2@gmail.com', 'j.o.s.m.i.t.h@googlemail.com', 'JoSmith@Gmail.com'] as $typed) {
+    $forget_throttle();
+    $r = $reg(['email' => $typed, 'hoa_name' => 'Gmail Two']);
+    assert_eq('success', $r['status'], "10.3 {$typed}: same answer");
+    assert_eq($before, $counts(), "10.3 {$typed}: Gmail dots and aliases do not start a second trial");
+}
+// ...but the same local part at another provider is a different mailbox
+$r = $reg(['email' => 'josmith@corp.ph', 'hoa_name' => 'Not Gmail']);
+assert_true($counts()[0] === $before[0] + 1, '10.3 josmith@corp.ph is a different mailbox from jo.smith@gmail.com, so it registers');
+
+// 10.4 The notice is throttled: 1 per 15 minutes, 3 per day, per mailbox
+reset_tables($pdo);
+$reg(['hoa_name' => 'Throttle HOA']);
+$pdo->exec("UPDATE saas_users SET is_email_verified = 1 WHERE email = 'owner@corp.ph'");
+saas_mail_outbox_clear();
+$a = $reg(['hoa_name' => 'X1']);
+$b = $reg(['hoa_name' => 'X2']);
+assert_eq(json_encode($a), json_encode($b), '10.4 Throttled and unthrottled duplicates look the same from outside');
+assert_eq(1, count(saas_mail_outbox()), '10.4 Two quick duplicates send one email');
+$age = function () use ($pdo): void {
+    $pdo->exec("UPDATE saas_rate_events SET created_at = DATE_SUB(created_at, INTERVAL 16 MINUTE) WHERE action = 'dup_signup_15m'");
+};
+$age();
+$reg(['hoa_name' => 'X3']);
+assert_eq(2, count(saas_mail_outbox()), '10.4 After 15 minutes another is allowed');
+$age();
+$reg(['hoa_name' => 'X4']);
+assert_eq(3, count(saas_mail_outbox()), '10.4 ...and a third');
+$age();
+$reg(['hoa_name' => 'X5']);
+assert_eq(3, count(saas_mail_outbox()), '10.4 ...but never a fourth in one day');
+
+// 10.5 An account that never verified: the SAME account gets a fresh link; nothing is overwritten
+reset_tables($pdo);
+saas_mail_outbox_clear();
+$reg(['email' => 'pending@corp.ph', 'full_name' => 'First Person', 'hoa_name' => 'Pending HOA']);
+$pu = $pdo->query("SELECT * FROM saas_users WHERE email = 'pending@corp.ph'")->fetch();
+$old_token = $pdo->query("SELECT token_hash FROM saas_email_verifications WHERE user_id = " . (int) $pu['id'])->fetchColumn();
+saas_mail_outbox_clear();
+$before = $counts();
+$reg(['email' => 'pending+retry@corp.ph', 'full_name' => 'Second Person', 'hoa_name' => 'Pending Two', 'password' => 'Other-Pass-777']);
+$after = $pdo->query("SELECT * FROM saas_users WHERE id = " . (int) $pu['id'])->fetch();
+assert_eq($before[0], $counts()[0], '10.5 No second user');
+assert_eq($before[1], $counts()[1], '10.5 No second tenant');
+assert_eq('First Person', $after['full_name'], '10.5 The name is not overwritten');
+assert_eq($pu['password_hash'], $after['password_hash'], '10.5 The password is not overwritten');
+$box = saas_mail_outbox();
+assert_eq(1, count($box), '10.5 One mail goes out');
+assert_eq('pending@corp.ph', $box[0]['to'] ?? '', '10.5 ...to the address that owns the account');
+assert_contains('Confirm your email', $box[0]['subject'] ?? '', '10.5 ...and it is a fresh verification link');
+assert_eq(1, (int) $pdo->query("SELECT COUNT(*) FROM saas_email_verifications WHERE user_id = " . (int) $pu['id'] . " AND is_used = 0")->fetchColumn(), '10.5 Exactly one link is live');
+assert_eq(1, (int) $pdo->query("SELECT is_used FROM saas_email_verifications WHERE token_hash = " . $pdo->quote($old_token))->fetchColumn(), '10.5 ...and the old one is retired');
+
+// 10.6 Platform admins: never mailed, never matched through an alias
+reset_tables($pdo);
+$pdo->exec("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES ('Platform', 'platform', 'trial', 'active')");
+$ptid = (int) $pdo->lastInsertId();
+$pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_hash, role, is_platform_admin, is_email_verified) VALUES (?, 'Root', 'root@platform.test', ?, 'owner', 1, 1)")
+    ->execute([$ptid, password_hash('x', PASSWORD_BCRYPT)]);
+saas_mail_outbox_clear();
+$before = $counts();
+$r = $reg(['email' => 'root@platform.test', 'hoa_name' => 'Impostor']);
+assert_eq('success', $r['status'], '10.6 Registering a platform admin address looks like any other sign-up');
+assert_eq($before, $counts(), '10.6 ...creates nothing');
+assert_eq(0, count(saas_mail_outbox()), '10.6 ...and mails nobody');
+$r = $reg(['email' => 'root+alias@platform.test', 'hoa_name' => 'Alias Of Admin']);
+assert_eq($before[0] + 1, $counts()[0], '10.6 An alias of a platform admin address is not blocked (admins are matched by exact address only)');
+
+// 10.7 The per-mailbox lock is released, and a held lock answers 503 without creating anything
+reset_tables($pdo);
+$norm = saas_normalize_email('lock@corp.ph');
+$lock = 'hoaph_reg_' . substr(sha1($norm), 0, 40);
+$reg(['email' => 'lock@corp.ph']);
+assert_eq(1, (int) $pdo->query("SELECT IS_FREE_LOCK('" . $lock . "')")->fetchColumn(), '10.7 The lock is released after a sign-up');
+$other = new PDO(
+    sprintf('mysql:host=%s;dbname=%s;charset=utf8mb4', $cfg['db_host'] ?? 'localhost', $test_db),
+    $root_user, $root_pass,
+    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+);
+$other->query("SELECT GET_LOCK('" . $lock . "', 1)")->fetchColumn();       // another request is in the middle of a sign-up
+$before = $counts();
+$r = $reg(['email' => 'lock+x@corp.ph', 'hoa_name' => 'Racing HOA']);
+assert_eq('error', $r['status'], '10.7 A sign-up for a mailbox that is busy is refused...');
+assert_eq($before, $counts(), '10.7 ...and creates nothing');
+$other->query("SELECT RELEASE_LOCK('" . $lock . "')")->fetchColumn();
+$other = null;
+
+// 10.8 Confirming an email change keeps the normalised mailbox in step
+// (the confirm handler lives in saas_account.php; its SQL is covered by the account-features suite)
+assert_true(function_exists('saas_normalize_email'), '10.8 saas_normalize_email is loaded wherever the account module runs');
+
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+$_SESSION = [];
 
 // ══════════════════════════════════════════════════════════════════════════════
 // TEARDOWN

@@ -574,9 +574,10 @@ const SaasApp = (() => {
         const hours    = Number(result?.expires_in_hours) || 24;
         const status   = mailSent
             ? `<p class="text-muted mb-3">
-                 We've sent a verification link${sender ? ` from <strong>${sender}</strong>` : ''}
-                 to <strong>${safeEmail}</strong>. Click the link in the email to activate your
-                 HOA account. It expires in ${hours} hours.
+                 We've sent an email${sender ? ` from <strong>${sender}</strong>` : ''}
+                 to <strong>${safeEmail}</strong>. Open it to finish setting up your account;
+                 the link expires in ${hours} hours. If this address already has an HOA PH account,
+                 the email will say so and show you how to log in.
                </p>`
             : `<div class="alert alert-warning mb-3">
                  <i class="bi bi-exclamation-triangle me-1"></i>

@@ -795,6 +795,118 @@ function provision_tenant_run(PDO $saas_pdo, int $tenant_id, int $saas_user_id):
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
+ * The mailbox an address really delivers to, used so one person cannot start several free
+ * trials with aliases of the same inbox: lower-case, everything from the first "+" in the local
+ * part dropped, split on the LAST "@", and dots ignored only at gmail.com / googlemail.com
+ * (where they genuinely mean nothing). An empty local part after dropping the tag is kept as is.
+ */
+function saas_normalize_email(string $email): string
+{
+    $email = strtolower(trim($email));
+    $at    = strrpos($email, '@');
+    if ($at === false || $at === 0 || $at === strlen($email) - 1) {
+        return $email;
+    }
+    $local  = substr($email, 0, $at);
+    $domain = substr($email, $at + 1);
+
+    $plus = strpos($local, '+');
+    if ($plus !== false && $plus > 0) {
+        $local = substr($local, 0, $plus);
+    }
+    if ($domain === 'googlemail.com') {
+        $domain = 'gmail.com';
+    }
+    if ($domain === 'gmail.com') {
+        $local = str_replace('.', '', $local);
+    }
+    return $local . '@' . $domain;
+}
+
+/**
+ * The answer to a sign-up request. A brand-new account and an address that already has one
+ * get exactly the same body, so the form cannot be used to find out who is registered. The
+ * "mail could not be sent" variant exists only for a genuine SMTP failure on a new account.
+ */
+function saas_register_response(bool $mailed): array
+{
+    $conf = saas_mail_config();
+    return [
+        'status'           => 'success',
+        'message'          => $mailed
+            ? 'Almost there. Check your email to continue.'
+            : 'We could not send the email. Use "Request a new link", or write to '
+                . ($conf['reply_to'] !== '' ? $conf['reply_to'] : 'us') . '.',
+        'mail_sent'        => $mailed,
+        'sender'           => $conf['from_email'] !== '' ? $conf['from_name'] . ' <' . $conf['from_email'] . '>' : '',
+        'expires_in_hours' => SAAS_VERIFY_TTL_HOURS,
+    ];
+}
+
+/**
+ * The existing account, if any, that a new sign-up for this address would duplicate: the same
+ * address, or another address for the same mailbox (alias, case, Gmail dots). Platform admins
+ * are matched by their exact address only. Exact matches win, then verified accounts, then the
+ * oldest.
+ *
+ * @return array<string,mixed>|null
+ */
+function saas_find_existing_account(PDO $pdo, string $email, string $norm): ?array
+{
+    $st = $pdo->prepare(
+        'SELECT u.id, u.tenant_id, u.full_name, u.email, u.is_email_verified, u.is_platform_admin,
+                t.hoa_name, t.status AS tenant_status
+           FROM saas_users u
+           LEFT JOIN saas_tenants t ON t.id = u.tenant_id
+          WHERE u.email = ? OR (u.is_platform_admin = 0 AND u.email_normalized = ?)
+          ORDER BY (u.email = ?) DESC, u.is_email_verified DESC, u.id ASC
+          LIMIT 1'
+    );
+    $st->execute([$email, $norm, $email]);
+    $row = $st->fetch();
+    return $row ?: null;
+}
+
+/**
+ * A sign-up for a mailbox that already has an account. Nothing is created or changed. The
+ * address that already owns the account is emailed, never the one typed into the form, and the
+ * mail is throttled (1 per 15 minutes, 3 per day per mailbox) so the form cannot be used to
+ * flood an inbox. A verified account is told it already exists; one that never verified gets
+ * a fresh verification link for the SAME account (its password and name are not overwritten).
+ * Platform admin accounts are never mailed.
+ *
+ * @param array<string,mixed> $existing
+ */
+function saas_handle_duplicate_signup(PDO $pdo, array $existing, string $norm): void
+{
+    if ((int) $existing['is_platform_admin'] === 1) {
+        return;
+    }
+    if (saas_rate_limit_hit($pdo, 'dup_signup_15m', $norm, 1, 900) > 0) {
+        return;
+    }
+    if (saas_rate_limit_hit($pdo, 'dup_signup_day', $norm, 3, 86400) > 0) {
+        return;
+    }
+
+    $to   = (string) $existing['email'];
+    $name = (string) $existing['full_name'];
+
+    if ((int) $existing['is_email_verified'] === 0) {
+        saas_issue_verification($pdo, (int) $existing['id'], $to, $name, (string) ($existing['hoa_name'] ?? ''));
+        return;
+    }
+
+    $conf = saas_mail_config();
+    saas_send_mail(
+        $to,
+        $name,
+        saas_mail_tpl_duplicate_signup($name, $conf['app_url'] . '/#login', $conf['app_url'] . '/#forgot-password', $conf),
+        ['conf' => $conf]
+    );
+}
+
+/**
  * Register a new HOA organization + admin user.
  *
  * @param PDO   $pdo
@@ -864,24 +976,58 @@ function handle_saas_register(PDO $pdo, array $data): array
         return saas_rate_limited($wait, 'Too many sign-ups from this network. Please try again in ' . saas_wait_text($wait) . '.');
     }
 
-    $slug          = ensure_unique_slug($pdo, generate_slug($hoa_name));
+    // Always pay for the password hash, so an address that already has an account costs the
+    // server the same CPU time as a new one.
     $password_hash = password_hash($password, PASSWORD_BCRYPT);
-    $token         = bin2hex(random_bytes(32));
-    $token_hash    = hash('sha256', $token);          // store hash, send raw token in email
-    $expires_ts    = time() + SAAS_VERIFY_TTL_HOURS * 3600;
-    $expires_at    = date('Y-m-d H:i:s', $expires_ts);
+    $norm          = saas_normalize_email($email);
 
-    // Check email uniqueness
-    $stmt = $pdo->prepare('SELECT id FROM saas_users WHERE email = ? LIMIT 1');
-    $stmt->execute([$email]);
-    if ($stmt->fetch()) {
-        http_response_code(409);
-        return [
-            'status'  => 'error',
-            'field'   => 'email',
-            'message' => 'An account with this email already exists. Please log in instead.',
-        ];
+    // One sign-up per mailbox at a time: without this, two simultaneous requests for the same
+    // address could both pass the "already registered?" check and create two trials.
+    $lock = 'hoaph_reg_' . substr(sha1($norm), 0, 40);
+    $got  = $pdo->prepare('SELECT GET_LOCK(?, 5)');
+    $got->execute([$lock]);
+    if ((int) $got->fetchColumn() !== 1) {
+        http_response_code(503);
+        return ['status' => 'error', 'message' => 'We are busy right now. Please try again in a moment.'];
     }
+    try {
+        return saas_register_account($pdo, $hoa_name, $full_name, $email, $norm, $password_hash, $consent_ip, $consent_ua);
+    } finally {
+        try {
+            $pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$lock]);
+        } catch (\Throwable $e) {
+            // the lock goes away with the connection anyway
+        }
+    }
+}
+
+/**
+ * Create the account, or quietly treat the request as a duplicate. Runs under the per-mailbox lock
+ * taken by handle_saas_register.
+ *
+ * @return array<string,mixed> the same body for a new account and for a duplicate
+ */
+function saas_register_account(
+    PDO $pdo,
+    string $hoa_name,
+    string $full_name,
+    string $email,
+    string $norm,
+    string $password_hash,
+    ?string $consent_ip,
+    string $consent_ua
+): array {
+    $existing = saas_find_existing_account($pdo, $email, $norm);
+    if ($existing !== null) {
+        saas_handle_duplicate_signup($pdo, $existing, $norm);
+        return saas_register_response(true);
+    }
+
+    $slug       = ensure_unique_slug($pdo, generate_slug($hoa_name));
+    $token      = bin2hex(random_bytes(32));
+    $token_hash = hash('sha256', $token);          // store hash, send raw token in email
+    $expires_ts = time() + SAAS_VERIFY_TTL_HOURS * 3600;
+    $expires_at = date('Y-m-d H:i:s', $expires_ts);
 
     try {
         $pdo->beginTransaction();
@@ -894,13 +1040,13 @@ function handle_saas_register(PDO $pdo, array $data): array
 
         $stmt = $pdo->prepare(
             'INSERT INTO saas_users
-                 (tenant_id, full_name, email, password_hash, role,
+                 (tenant_id, full_name, email, email_normalized, password_hash, role,
                   terms_accepted_at, terms_version, privacy_accepted_at, privacy_version,
                   consent_ip, consent_user_agent)
-             VALUES (?, ?, ?, ?, ?, NOW(), ?, NOW(), ?, ?, ?)'
+             VALUES (?, ?, ?, ?, ?, ?, NOW(), ?, NOW(), ?, ?, ?)'
         );
         $stmt->execute([
-            $tenant_id, $full_name, $email, $password_hash, 'owner',
+            $tenant_id, $full_name, $email, $norm, $password_hash, 'owner',
             SAAS_TERMS_VERSION, SAAS_PRIVACY_VERSION, $consent_ip, $consent_ua,
         ]);
         $user_id = (int) $pdo->lastInsertId();
@@ -925,19 +1071,9 @@ function handle_saas_register(PDO $pdo, array $data): array
 
     // Account is created even if SMTP fails; tell the user the truth so they
     // can use Resend instead of waiting for an email that will never arrive.
-    $conf   = saas_mail_config();
     $mailed = send_verification_email($email, $full_name, $token, $hoa_name, $expires_ts);
 
-    return [
-        'status'           => 'success',
-        'message'          => $mailed
-            ? 'Account created! Please check your email to verify your address.'
-            : 'Account created, but the verification email could not be sent. Use "Request a new link", or write to '
-                . ($conf['reply_to'] !== '' ? $conf['reply_to'] : 'us') . '.',
-        'mail_sent'        => $mailed,
-        'sender'           => $conf['from_email'] !== '' ? $conf['from_name'] . ' <' . $conf['from_email'] . '>' : '',
-        'expires_in_hours' => SAAS_VERIFY_TTL_HOURS,
-    ];
+    return saas_register_response($mailed);
 }
 
 /**

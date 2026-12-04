@@ -578,11 +578,12 @@ function handle_saas_confirm_email_change(PDO $pdo, array $data): array
 
     $pdo->prepare(
         'UPDATE saas_users
-            SET email = ?, is_email_verified = 1, email_verified_at = NOW(),
+            SET email = ?, email_normalized = IF(is_platform_admin = 1, NULL, ?),
+                is_email_verified = 1, email_verified_at = NOW(),
                 pending_email = NULL, pending_email_token = NULL, pending_email_expires = NULL,
                 updated_at = NOW()
           WHERE id = ?'
-    )->execute([$user['pending_email'], (int) $user['id']]);
+    )->execute([$user['pending_email'], saas_normalize_email((string) $user['pending_email']), (int) $user['id']]);
 
     return ['status' => 'success', 'message' => 'Your email has been updated. Please use it the next time you sign in.'];
 }
