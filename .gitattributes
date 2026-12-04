@@ -28,6 +28,16 @@
 scripts/hooks/* text eol=lf
 .gitleaks.toml text eol=lf
 
+# Files installed on the VPS as-is must stay LF (a CRLF shell script or sudoers
+# file breaks on Linux). Core.autocrlf on Windows would otherwise rewrite them.
+deploy/bin/* text eol=lf
+deploy/sudoers/* text eol=lf
+deploy/systemd/* text eol=lf
+deploy/logrotate/* text eol=lf
+deploy/cron/* text eol=lf
+deploy/provisioning/* text eol=lf
+deploy/apache/*.conf text eol=lf
+
 # Binary assets (no EOL normalization)
 *.png binary
 *.jpg binary
