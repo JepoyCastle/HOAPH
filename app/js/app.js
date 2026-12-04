@@ -1179,10 +1179,8 @@
             
             renderLogin() {
                 const hoaName   = this.settings.website_title || this.settings.company_name || 'HOA PH';
-                const logoUrl   = this._usableLogo(this.settings.logo);
-                const logoHtml  = logoUrl
-                    ? `<img src="${this.sanitizeHTML(logoUrl)}" alt="" style="max-height:72px;width:auto;object-fit:contain;filter:brightness(0) invert(1);margin-bottom:1.25rem;" onerror="this.style.display='none'">`
-                    : `<div style="margin-bottom:0.75rem;">${this._brandMarkHtml(hoaName)}</div>`;
+                const logoUrl   = this._usableLogo(this.settings.logo) || this.DEFAULT_LOGO_URL;
+                const logoHtml  = `<img src="${this.sanitizeHTML(logoUrl)}" alt="" style="max-height:72px;width:auto;object-fit:contain;filter:brightness(0) invert(1);margin-bottom:1.25rem;" onerror="this.style.display='none'">`;
 
                 document.getElementById('app-container').innerHTML = `
                 <div class="login-fullscreen">
@@ -1856,16 +1854,14 @@
                 return String(url);
             },
 
+            // Shown wherever an HOA has not uploaded its own logo (HOAPH-N13). The file ships
+            // with the app (app/img/brand/), so it can never be a broken link like the old
+            // demo-site logo path.
+            DEFAULT_LOGO_URL: 'img/brand/hoaph-icon-128.png',
+
             _brandMarkHtml(name) {
-                const logo = this._usableLogo(this.settings && this.settings.logo);
-                if (logo) {
-                    return `<img src="${this.sanitizeHTML(logo)}" alt="" class="logo me-2">`;
-                }
-                const parts = String(name || '').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/).filter(Boolean);
-                let initials = 'HP';
-                if (parts.length >= 2) initials = (parts[0][0] + parts[1][0]).toUpperCase();
-                else if (parts.length === 1) initials = parts[0].slice(0, 2).toUpperCase();
-                return `<span class="header-avatar-initials me-2" title="HOA PH" style="width:32px;height:32px;">${this.sanitizeHTML(initials)}</span>`;
+                const logo = this._usableLogo(this.settings && this.settings.logo) || this.DEFAULT_LOGO_URL;
+                return `<img src="${this.sanitizeHTML(logo)}" alt="" class="logo me-2">`;
             },
 
             _paintBootSkeleton(message) {
