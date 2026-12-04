@@ -858,7 +858,12 @@ function handle_get_onboarding_progress(PDO $pdo, array $data, int $user_id, str
     $has_owners    = (int)$pdo->query("SELECT COUNT(*) FROM owners WHERE id > 1")->fetchColumn() > 0;
     $has_properties = (int)$pdo->query("SELECT COUNT(*) FROM properties WHERE owner_id IS NOT NULL AND owner_id > 1")->fetchColumn() > 0;
     $has_payments  = (int)$pdo->query("SELECT COUNT(*) FROM payments")->fetchColumn() > 0;
-    $email_done    = (bool)get_setting($pdo, 'smtp_host');
+    $email_done    = (bool)get_setting($pdo, 'smtp_host')
+        && !(function_exists('hoaph_smtp_is_placeholder') && hoaph_smtp_is_placeholder([
+            'smtp_host' => (string) get_setting($pdo, 'smtp_host'),
+            'smtp_user' => (string) get_setting($pdo, 'smtp_user'),
+            'smtp_pass' => (string) get_setting($pdo, 'smtp_pass'),
+        ]));
     $logo_url      = get_setting($pdo, 'logo_url') ?: get_setting($pdo, 'logo_path');
     $logo_done     = !empty($logo_url);
 

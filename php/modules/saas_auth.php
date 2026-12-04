@@ -616,6 +616,7 @@ function provision_tenant_run(PDO $saas_pdo, int $tenant_id, int $saas_user_id):
             $tenant_pdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = 'hoa_billing_start_month'")->execute([(string) date('n')]);
             $tenant_pdo->prepare("UPDATE settings SET setting_value = ? WHERE setting_key = 'hoa_billing_start_year'")->execute([(string) date('Y')]);
         }
+        saas_neutralize_tenant_seed($tenant_pdo);
         try {
             $tenant_pdo->exec(
                 "CREATE TABLE IF NOT EXISTS integration_credentials (
@@ -927,6 +928,52 @@ function saas_send_duplicate_signup_mail(PDO $pdo, array $existing, string $norm
         ['conf' => $conf]
     );
     return true;
+}
+
+/**
+ * The provisioning schema is a dump of the demo HOA, so a brand-new tenant database starts with the
+ * demo's own settings and catalog. This removes the ones that would be wrong, misleading or harmful
+ * to keep, ONLY where the value is still exactly the demo value (so a re-run, or anything an officer
+ * has since typed, is never touched). Runs once, at the first schema import.
+ *
+ *  - SMTP: smtp.example.com / greenfieldhoa@example.com / demo_placeholder made the tenant look as if
+ *    it had its own mail server, so the platform mailbox was never used as the fallback and officer
+ *    password resets, OTPs and invitations silently failed.
+ *  - Dues: the demo's 8.00 per sqm (and 32.00 membership fee) would bill real homeowners at the demo's
+ *    rates, and made "set your monthly dues" look done on day one. They start at 0 until the officer
+ *    sets them (the wizard's step 2, or the catalog).
+ *  - Invoice numbering started at 133 (the demo's counter); it now starts at 1.
+ *  - max_properties 1500 contradicted "no limit on properties"; setup_wizard_completed = 1 and a Terms
+ *    version were claims about a wizard nobody had run; the "test" catalog product was a stray demo row.
+ */
+function saas_neutralize_tenant_seed(PDO $t): void
+{
+    $blank_if = $t->prepare("UPDATE settings SET setting_value = '' WHERE setting_key = ? AND setting_value = ?");
+    foreach ([
+        ['smtp_host', 'smtp.example.com'],
+        ['smtp_user', 'greenfieldhoa@example.com'],
+        ['smtp_pass', 'demo_placeholder'],
+        ['terms_version', '2026.04'],
+        ['pesos_per_sqm', '8.00'],
+        ['membership_fee_per_sqm', '32.00'],
+    ] as [$key, $demo]) {
+        $blank_if->execute([$key, $demo]);
+    }
+    $set_if = $t->prepare('UPDATE settings SET setting_value = ? WHERE setting_key = ? AND setting_value = ?');
+    foreach ([
+        ['setup_wizard_completed', '1', '0'],
+        ['invoice_counter', '132', '0'],
+        ['max_properties', '1500', '999999'],
+    ] as [$key, $demo, $new]) {
+        $set_if->execute([$new, $key, $demo]);
+    }
+    try {
+        $t->exec("UPDATE products_services SET unit_amount = 0.00 WHERE code = 'MONTHLY_DUES' AND unit_amount = 8.00");
+        $t->exec("UPDATE products_services SET unit_amount = 0.00 WHERE code = 'MEMBERSHIP_FEE' AND unit_amount = 32.00");
+        $t->exec("DELETE FROM products_services WHERE code = 'test' AND name = 'test'");
+    } catch (\Throwable $e) {
+        error_log('[provision_tenant] catalog seed cleanup skipped: ' . $e->getMessage());
+    }
 }
 
 /**

@@ -182,7 +182,8 @@ function get_effective_smtp_settings(PDO $pdo): array {
     $stmt->execute();
     $own = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
 
-    $has_own = !empty($own['smtp_host']) && !empty($own['smtp_user']) && !empty($own['smtp_pass']);
+    $has_own = !empty($own['smtp_host']) && !empty($own['smtp_user']) && !empty($own['smtp_pass'])
+        && !hoaph_smtp_is_placeholder($own);
     if ($has_own) {
         return [
             'smtp_host'               => $own['smtp_host'],
@@ -216,6 +217,19 @@ function get_effective_smtp_settings(PDO $pdo): array {
         'smtp_pass'                => $cfg['smtp_pass'],
         'using_platform_fallback'  => true,
     ];
+}
+
+/**
+ * True when the tenant's SMTP settings are the demo seed or other placeholder values, so they are not a real
+ * mail server and must never be treated as the tenant's own.
+ */
+function hoaph_smtp_is_placeholder(array $smtp): bool {
+    $host = strtolower(trim((string) ($smtp['smtp_host'] ?? '')));
+    $user = strtolower(trim((string) ($smtp['smtp_user'] ?? '')));
+    $pass = (string) ($smtp['smtp_pass'] ?? '');
+    return (bool) preg_match('/(^|\.)example\.(com|org|net|test)$/', $host)
+        || (bool) preg_match('/@example\.(com|org|net|test)$/', $user)
+        || $pass === 'demo_placeholder';
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
