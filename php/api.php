@@ -67,6 +67,31 @@ if ($method === 'POST') {
 // ── Public actions (no session required) ────────────────────────────────────
 $public_actions = ['register', 'login', 'verify_email', 'resend_verification', 'forgot_password', 'validate_reset_token', 'reset_password', 'webhook', 'confirm_email_change'];
 
+// ── Cross-site guard for public state-changing POSTs (HOAPH-12) ──────────────
+// register / login / verify_email / resend_verification / forgot_password / reset_password
+// carry no CSRF token (there is no session to protect yet), so a hostile page could still forge
+// them: sign a victim in to an attacker's account, or register accounts in their name. Browsers
+// always send Origin on cross-site POSTs and Sec-Fetch-Site on every fetch, and a plain HTML form
+// cannot send application/json. Refuse anything that is not clearly from this site's own pages.
+// (The PayMongo webhook is server-to-server and is exempt; GET verify links still work.)
+if ($method === 'POST' && $action !== 'webhook' && in_array($action, $public_actions, true)) {
+    $own_host   = strtolower((string) preg_replace('/:\d+$/', '', (string) ($_SERVER['HTTP_HOST'] ?? '')));
+    $origin     = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+    $fetch_site = (string) ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '');
+    $origin_ok  = $origin === '' || strtolower((string) parse_url($origin, PHP_URL_HOST)) === $own_host;
+    $site_ok    = $fetch_site === '' || in_array($fetch_site, ['same-origin', 'none'], true);
+    if (!$origin_ok || !$site_ok) {
+        http_response_code(403);
+        echo json_encode(['status' => 'error', 'message' => 'Cross-site request blocked.']);
+        exit;
+    }
+    if (!str_starts_with(strtolower((string) ($_SERVER['CONTENT_TYPE'] ?? '')), 'application/json')) {
+        http_response_code(415);
+        echo json_encode(['status' => 'error', 'message' => 'Expected a JSON request.']);
+        exit;
+    }
+}
+
 // -- Auth guard for protected actions ----------------------------------------
 $user_id   = 0;
 $tenant_id = 0;

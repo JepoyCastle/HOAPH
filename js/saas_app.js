@@ -357,11 +357,31 @@ const SaasApp = (() => {
         </div>`;
     }
 
+    // Adopt a successful sign-in (login, or the sign-in that follows a verified email link).
+    // Everything cached for a previous account in this browser is cleared first, so one
+    // account's data is never drawn for the next one that signs in.
+    function applyAuthResult(result) {
+        state.subscription = null; state.invoices = null; state.payments = null;
+        state.paymentMethods = null; state.billingOptions = null; state.dashboardData = null;
+        state.user      = result.user;
+        state.csrfToken = result.csrf_token;
+        // Build tenant from the response so the dashboard renders correctly immediately
+        state.tenant = {
+            hoa_name:     result.user.hoa_name || '',
+            status:       result.user.tenant_status || 'active',
+            instance_url: result.user.instance_url || '',
+            plan:         result.user.plan || 'trial',
+            admin_login:  result.user.email,
+        };
+    }
+
     function bindLogout() {
         document.getElementById('dash-logout-btn')?.addEventListener('click', async () => {
             await apiLogout();
+            stopProvisionPolling();
             state.user = null; state.tenant = null; state.csrfToken = null;
             state.subscription = null; state.invoices = null; state.payments = null;
+            state.paymentMethods = null; state.billingOptions = null; state.dashboardData = null;
             navigate('login');
             showToast('You have been logged out.', 'success');
         });
@@ -642,7 +662,7 @@ const SaasApp = (() => {
 
     function renderLoginPage(container) {
         const body = `
-            <p class="text-muted mb-4">Welcome back. Sign in to your HOA PH account.</p>
+            <p class="text-muted mb-4">Sign in to your HOA PH account.</p>
             <form id="login-form" novalidate>
                 <div class="mb-3">
                     <label for="login-email" class="form-label fw-semibold">
@@ -732,16 +752,7 @@ const SaasApp = (() => {
             const result = await apiLogin(data);
             setLoading(btn, false);
             if (result?.status === 'success') {
-                state.user      = result.user;
-                state.csrfToken = result.csrf_token;
-                // Build tenant from login response so dashboard renders correctly immediately
-                state.tenant = {
-                    hoa_name:     result.user.hoa_name || '',
-                    status:       result.user.tenant_status || 'active',
-                    instance_url: result.user.instance_url || '',
-                    plan:         result.user.plan || 'trial',
-                    admin_login:  result.user.email,
-                };
+                applyAuthResult(result);
                 navigate('dashboard');
             } else if (result?.code === 'email_not_verified') {
                 document.getElementById('login-not-verified')?.classList.remove('d-none');
@@ -934,6 +945,35 @@ const SaasApp = (() => {
              </div>`,
         );
         apiVerify(token).then(result => {
+            if (result?.status === 'success' && result?.session && result?.user) {
+                // Signed in by the verification itself (the browser that registered the account).
+                // location.replace swaps the token URL out of history so Back cannot replay it.
+                applyAuthResult(result);
+                renderAuthCard(container,
+                    '<i class="bi bi-check-circle-fill text-success me-2"></i>Email Verified!',
+                    `<p class="text-muted mb-0">Taking you to your dashboard…</p>`
+                );
+                location.replace('#dashboard');
+                return;
+            }
+            if (result?.code === 'already_verified') {
+                renderAuthCard(container,
+                    '<i class="bi bi-check-circle-fill text-success me-2"></i>Already Verified',
+                    `<p class="text-muted mb-4">This link has already been used, and your email is verified.</p>
+                     <a href="#login" class="btn btn-primary btn-lg w-100 fw-semibold">
+                         Already verified? Log in <i class="bi bi-arrow-right ms-1"></i>
+                     </a>`
+                );
+                return;
+            }
+            if (result?.code === 'link_replaced') {
+                renderAuthCard(container,
+                    '<i class="bi bi-envelope-arrow-up text-warning me-2"></i>A Newer Link Was Sent',
+                    `<p class="text-muted mb-3">${sanitizeHTML(result.message || 'Use the latest email we sent you, or request a new link.')}</p>
+                     <a href="#resend" class="btn btn-primary btn-lg w-100">Request a New Link</a>`
+                );
+                return;
+            }
             if (result?.status === 'success' && result?.code === 'active') {
                 renderAuthCard(container,
                     '<i class="bi bi-check-circle-fill text-success me-2"></i>Email Verified!',
@@ -1224,7 +1264,7 @@ const SaasApp = (() => {
                 <div class="container py-4 py-md-5">
                     <div class="dash-welcome mb-4">
                         <h3>Welcome, ${safeName}</h3>
-                        <p>${sanitizeHTML(safeHoa)}</p>
+                        <p>${safeHoa}</p>
                     </div>
                     <div class="row justify-content-center">
                         <div class="col-12 col-md-8 col-lg-6">
@@ -1430,7 +1470,7 @@ const SaasApp = (() => {
                 <div class="dash-welcome mb-4">
                     <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
                         <div>
-                            <h3>Welcome back, ${safeName}</h3>
+                            <h3>${dd.first_visit ? 'Welcome' : 'Welcome back'}, ${safeName}</h3>
                             <p><i class="bi bi-building me-1"></i>${safeHoa} &mdash; <span class="text-capitalize">${safePlan}</span> plan ${subStatusPill}</p>
                         </div>
                         ${(() => {
@@ -2802,7 +2842,8 @@ const SaasApp = (() => {
     async function apiLogin(data)      { return apiCall('login', data, 'POST'); }
     async function apiResend(email)    { return apiCall('resend_verification', { email }, 'POST', { silent429: true }); }
     async function apiLogout()         { return apiCall('logout', {}, 'POST'); }
-    async function apiVerify(token)    { return apiCall('verify_email', { token }, 'GET'); }
+    // POST keeps the token out of query strings and access logs (the server still accepts GET for old cached pages).
+    async function apiVerify(token)    { return apiCall('verify_email', { token }, 'POST'); }
     async function apiGetDashboard()   { return apiCall('get_dashboard', {}, 'GET'); }
     async function apiGetProvisionStatus() { return apiCall('get_provision_status', {}, 'GET'); }
 

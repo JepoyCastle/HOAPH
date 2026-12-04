@@ -219,6 +219,8 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
             'trial_ends_at' => $trial_ends_at,
             'trial_days_left' => $trial_days_left,
             'provisioning' => saas_provision_status_payload($row),
+            // The very first sign-in says "Welcome", later ones "Welcome back".
+            'first_visit' => !empty($_SESSION['saas_first_visit']),
             'csrf_token' => saas_dashboard_refresh_csrf_token(),
         ],
     ];

@@ -630,6 +630,102 @@ foreach (['suspended' => 'verified', 'active' => 'active'] as $existing_status =
     assert_eq('2030-01-01 00:00:00', $after['trial_ends_at'], "4.7 A {$existing_status} tenant's trial date is untouched");
 }
 
+// 4.8 - 4.14: signing in after verification (HOAPH-12). Only the browser session that registered is signed in.
+function make_pending_user(PDO $pdo, string $slug, string $email, string $tenant_status = 'pending_verification'): array
+{
+    $pdo->prepare("INSERT INTO saas_tenants (hoa_name, slug, plan, status) VALUES (?, ?, 'trial', ?)")
+        ->execute(['HOA ' . $slug, $slug, $tenant_status]);
+    $tid = (int) $pdo->lastInsertId();
+    $pdo->prepare("INSERT INTO saas_users (tenant_id, full_name, email, password_hash, role) VALUES (?, 'Sign In User', ?, ?, 'owner')")
+        ->execute([$tid, $email, password_hash('TestPass123!', PASSWORD_BCRYPT)]);
+    $uid = (int) $pdo->lastInsertId();
+    $tok = bin2hex(random_bytes(32));
+    $pdo->prepare("INSERT INTO saas_email_verifications (user_id, token_hash, expires_at) VALUES (?, ?, ?)")
+        ->execute([$uid, hash('sha256', $tok), date('Y-m-d H:i:s', strtotime('+24 hours'))]);
+    return [$tid, $uid, $tok];
+}
+
+// 4.8 Bound: the link is opened in the session that registered the account
+reset_tables($pdo);
+[$tid, $uid, $tok] = make_pending_user($pdo, 'signin-bound', 'bound@example.test');
+$_SESSION['saas_signup_uid'] = $uid;
+$_SESSION['saas_signup_at']  = time();
+$r = handle_saas_verify_email($pdo, ['token' => $tok]);
+assert_eq('success', $r['status'], '4.8 Verification succeeds');
+assert_eq(true, $r['session'] ?? null, '4.8 The registering browser is signed in');
+assert_eq($uid, $_SESSION['saas_user_id'] ?? null, '4.8 The session holds the user id');
+assert_eq($tid, $_SESSION['saas_tenant_id'] ?? null, '4.8 ...and the tenant id');
+assert_true(preg_match('/^[a-f0-9]{64}$/', (string) ($_SESSION['csrf_token'] ?? '')) === 1 && ($r['csrf_token'] ?? '') === ($_SESSION['csrf_token'] ?? 'x'), '4.8 A 64-hex CSRF token is issued, and is the one returned');
+assert_eq(1, $_SESSION['saas_first_visit'] ?? null, '4.8 This counts as the first visit');
+assert_true(!isset($_SESSION['saas_signup_uid']) && !isset($_SESSION['saas_signup_at']), '4.8 The sign-up marker is used up');
+assert_true(($r['user']['email'] ?? '') === 'bound@example.test' && ($r['user']['tenant_status'] ?? '') === 'pending_provisioning' && !isset($r['user']['password_hash']), '4.8 The user payload matches login and carries no secret');
+assert_true($pdo->query("SELECT last_login_at FROM saas_users WHERE id = $uid")->fetchColumn() !== null, '4.8 last_login_at is set, so a later login says "Welcome back"');
+
+// 4.9 Unbound: opened in any other browser, app or link scanner: verifies, but never signs in
+reset_tables($pdo);
+[$tid, $uid, $tok] = make_pending_user($pdo, 'signin-unbound', 'unbound@example.test');
+$r = handle_saas_verify_email($pdo, ['token' => $tok]);
+assert_eq('success', $r['status'], '4.9 Verification succeeds');
+assert_eq(false, $r['session'] ?? null, '4.9 ...but nobody is signed in');
+assert_true(!isset($_SESSION['saas_user_id']) && !isset($r['user']) && !isset($r['csrf_token']), '4.9 No session, no user, no token in the answer');
+assert_eq(1, (int) $pdo->query("SELECT is_email_verified FROM saas_users WHERE id = $uid")->fetchColumn(), '4.9 The email is verified');
+
+// 4.10 A marker for someone else, or an expired one, signs nobody in
+reset_tables($pdo);
+[$tid, $uid, $tok] = make_pending_user($pdo, 'signin-other', 'other@example.test');
+$_SESSION['saas_signup_uid'] = $uid + 1000;
+$_SESSION['saas_signup_at']  = time();
+$r = handle_saas_verify_email($pdo, ['token' => $tok]);
+assert_eq(false, $r['session'] ?? null, '4.10 A marker for a different account does not sign this one in');
+reset_tables($pdo);
+[$tid, $uid, $tok] = make_pending_user($pdo, 'signin-stale', 'stale@example.test');
+$_SESSION['saas_signup_uid'] = $uid;
+$_SESSION['saas_signup_at']  = time() - (SAAS_VERIFY_TTL_HOURS * 3600 + 60);
+$r = handle_saas_verify_email($pdo, ['token' => $tok]);
+assert_eq(false, $r['session'] ?? null, '4.10 A marker older than the link lifetime does not sign anyone in');
+
+// 4.11 A suspended tenant is never signed in
+reset_tables($pdo);
+[$tid, $uid, $tok] = make_pending_user($pdo, 'signin-suspended', 'susp2@example.test', 'suspended');
+$_SESSION['saas_signup_uid'] = $uid;
+$_SESSION['saas_signup_at']  = time();
+$r = handle_saas_verify_email($pdo, ['token' => $tok]);
+assert_eq(false, $r['session'] ?? null, '4.11 A suspended tenant is verified but not signed in');
+assert_true(!isset($_SESSION['saas_user_id']), '4.11 ...and no session is created');
+
+// 4.12 Re-clicking a used link: the registering browser is signed in again; anyone else sees a clear message
+reset_tables($pdo);
+[$tid, $uid, $tok] = make_pending_user($pdo, 'signin-reclick', 'reclick@example.test');
+handle_saas_verify_email($pdo, ['token' => $tok]);                    // first click, unbound (e.g. a link scanner)
+$_SESSION['saas_signup_uid'] = $uid;
+$_SESSION['saas_signup_at']  = time();
+$r = handle_saas_verify_email($pdo, ['token' => $tok]);               // the owner clicks later, in the registering browser
+assert_eq('success', $r['status'], '4.12 A re-click in the registering browser succeeds');
+assert_eq(true, $r['session'] ?? null, '4.12 ...and signs in');
+$_SESSION = [];
+$r = handle_saas_verify_email($pdo, ['token' => $tok]);               // a re-click anywhere else
+assert_eq('already_verified', $r['code'] ?? '', '4.12 A re-click elsewhere says the email is already verified');
+assert_true(!isset($_SESSION['saas_user_id']), '4.12 ...and signs nobody in');
+
+// 4.13 A link replaced by a newer one says so, rather than "already used"
+reset_tables($pdo);
+[$tid, $uid, $tok] = make_pending_user($pdo, 'signin-replaced', 'replaced@example.test');
+$pdo->exec("UPDATE saas_email_verifications SET is_used = 1 WHERE user_id = $uid");   // what a resend does to older links
+$r = handle_saas_verify_email($pdo, ['token' => $tok]);
+assert_eq('link_replaced', $r['code'] ?? '', '4.13 A superseded link is reported as replaced');
+
+// 4.14 Login: the first sign-in is a "first visit", later ones are not
+reset_tables($pdo);
+$seed = seed_verified_user($pdo, 'greeting@example.test', 'StrongPass123!');
+$l1 = handle_saas_login($pdo, ['email' => 'greeting@example.test', 'password' => 'StrongPass123!']);
+assert_eq('success', $l1['status'], '4.14 First login succeeds');
+assert_eq(1, $_SESSION['saas_first_visit'] ?? null, '4.14 The first login is flagged as a first visit');
+$_SESSION = [];
+handle_saas_login($pdo, ['email' => 'greeting@example.test', 'password' => 'StrongPass123!']);
+assert_eq(0, $_SESSION['saas_first_visit'] ?? null, '4.14 The second login is not');
+assert_eq(session_status() === PHP_SESSION_ACTIVE, true, '4.14 (session still usable)');
+$_SESSION = [];
+
 
 // ══════════════════════════════════════════════════════════════════════════════
 // TEST GROUP 5: Resend Verification

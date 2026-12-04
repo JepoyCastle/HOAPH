@@ -235,6 +235,41 @@ function saas_issue_verification(PDO $pdo, int $user_id, string $email, string $
 }
 
 /**
+ * Start a signed-in SaaS session: a fresh session id (no session fixation), the user and
+ * tenant ids, and a new CSRF token. Used by login and by the sign-in that follows a verified
+ * email link.
+ *
+ * @return string the CSRF token for this session
+ */
+function saas_begin_session(int $user_id, int $tenant_id, bool $first_visit): string
+{
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        session_start();
+    }
+    session_regenerate_id(true);
+    unset($_SESSION['saas_signup_uid'], $_SESSION['saas_signup_at']);
+    $_SESSION['saas_user_id']     = $user_id;
+    $_SESSION['saas_tenant_id']   = $tenant_id;
+    $_SESSION['csrf_token']       = bin2hex(random_bytes(32));
+    $_SESSION['saas_first_visit'] = $first_visit ? 1 : 0;
+    return $_SESSION['csrf_token'];
+}
+
+/**
+ * Was this account created from THIS browser session, recently? Registration leaves a marker
+ * in the session; only then may the verification link sign the user in. A link opened in any
+ * other browser or app (a phone mail client, a link scanner) only verifies the email.
+ * That one rule closes "login CSRF" (an attacker getting a victim signed in to the attacker's
+ * own account) and the pre-account-takeover variant of it.
+ */
+function saas_signup_session_matches(int $user_id): bool
+{
+    return isset($_SESSION['saas_signup_uid'], $_SESSION['saas_signup_at'])
+        && (int) $_SESSION['saas_signup_uid'] === $user_id
+        && (time() - (int) $_SESSION['saas_signup_at']) <= SAAS_VERIFY_TTL_HOURS * 3600;
+}
+
+/**
  * MySQL identifiers for a tenant.
  * Database names may be 64 characters. Account names may be 32.
  * Short slugs keep the historical `hoaph_{slug}_u` account so existing
@@ -883,6 +918,11 @@ function handle_saas_register(PDO $pdo, array $data): array
         return ['status' => 'error', 'message' => 'Registration failed. Please try again.'];
     }
 
+    // Remember, in THIS browser's session only, which account was just created. The
+    // verification link opened here may then sign it in (see saas_signup_session_matches).
+    $_SESSION['saas_signup_uid'] = $user_id;
+    $_SESSION['saas_signup_at']  = time();
+
     // Account is created even if SMTP fails; tell the user the truth so they
     // can use Resend instead of waiting for an email that will never arrive.
     $conf   = saas_mail_config();
@@ -945,7 +985,7 @@ function handle_saas_login(PDO $pdo, array $data): array
 
     $stmt = $pdo->prepare(
         'SELECT u.id, u.tenant_id, u.full_name, u.email, u.password_hash, u.role,
-                u.is_email_verified,
+                u.is_email_verified, u.last_login_at,
                 t.status       AS tenant_status,
                 t.instance_url,
                 t.hoa_name,
@@ -982,10 +1022,9 @@ function handle_saas_login(PDO $pdo, array $data): array
         return ['status' => 'error', 'message' => 'This account is not active. Contact support.'];
     }
 
-    session_regenerate_id(true);
-    $_SESSION['saas_user_id']   = (int) $user['id'];
-    $_SESSION['saas_tenant_id'] = (int) $user['tenant_id'];
-    $_SESSION['csrf_token']     = bin2hex(random_bytes(32));
+    // No earlier last_login_at means this is the very first sign-in: the dashboard then
+    // says "Welcome", not "Welcome back".
+    $csrf = saas_begin_session((int) $user['id'], (int) $user['tenant_id'], $user['last_login_at'] === null);
 
     $pdo->prepare('UPDATE saas_users SET last_login_at = NOW() WHERE id = ?')
         ->execute([$user['id']]);
@@ -1011,20 +1050,24 @@ function handle_saas_login(PDO $pdo, array $data): array
             'plan'          => $user['plan'],
             'created_at'    => $user['tenant_created_at'],
         ],
-        'csrf_token' => $_SESSION['csrf_token'],
+        'csrf_token' => $csrf,
     ];
 }
 
 /**
- * Consume a one-time email verification token and queue the HOA for provisioning.
+ * Consume a one-time email verification token, queue the HOA for provisioning and, if the
+ * link is opened in the browser that registered the account, sign the user in.
  *
- * Provisioning itself (database, schema, certificate, config) runs in a background
- * worker, so this answers in well under a second. The dashboard polls
- * get_provision_status until the HOA is ready.
+ * Provisioning itself (database, schema, certificate, config) runs in a background worker, so
+ * this answers in well under a second. The dashboard polls get_provision_status until the HOA
+ * is ready.
+ *
+ * Sign-in rule: only the browser session that created the account (saas_signup_session_matches)
+ * is signed in. Anywhere else the email is verified and the user logs in normally.
  *
  * @param PDO   $pdo
  * @param array $data { token: string }  (also accepts $_GET['token'])
- * @return array{ status: string, message: string, code?: string }
+ * @return array{ status: string, message: string, code?: string, session?: bool, user?: array, csrf_token?: string }
  */
 function handle_saas_verify_email(PDO $pdo, array $data): array
 {
@@ -1038,10 +1081,13 @@ function handle_saas_verify_email(PDO $pdo, array $data): array
     $token_hash = hash('sha256', $token);
 
     $stmt = $pdo->prepare(
-        'SELECT v.id, v.user_id, v.expires_at, v.is_used, u.tenant_id
-         FROM saas_email_verifications v
-         JOIN saas_users u ON u.id = v.user_id
-         WHERE v.token_hash = ? LIMIT 1'
+        'SELECT v.id, v.user_id, v.expires_at, v.is_used,
+                u.tenant_id, u.is_email_verified, u.last_login_at, u.full_name, u.email, u.role,
+                t.status AS tenant_status
+           FROM saas_email_verifications v
+           JOIN saas_users u ON u.id = v.user_id
+           LEFT JOIN saas_tenants t ON t.id = u.tenant_id
+          WHERE v.token_hash = ? LIMIT 1'
     );
     $stmt->execute([$token_hash]);
     $row = $stmt->fetch();
@@ -1050,11 +1096,35 @@ function handle_saas_verify_email(PDO $pdo, array $data): array
         http_response_code(404);
         return ['status' => 'error', 'message' => 'Verification link not found.'];
     }
+
+    $user_id   = (int) $row['user_id'];
+    $tenant_id = (int) $row['tenant_id'];
+    $bound     = saas_signup_session_matches($user_id);
+    $expired   = new \DateTime() > new \DateTime($row['expires_at']);
+    $blocked   = in_array((string) $row['tenant_status'], ['suspended', 'cancelled'], true);
+
     if ((bool) $row['is_used']) {
+        // The email is already verified and the link is clicked again in the browser that
+        // registered the account (a mail scanner may have opened it first): sign in rather
+        // than leave a dead end.
+        if ((bool) $row['is_email_verified'] && $bound && !$expired && !$blocked) {
+            return saas_verified_signin($pdo, $row, 'Your email was already verified.');
+        }
         http_response_code(409);
-        return ['status' => 'error', 'message' => 'This verification link has already been used.'];
+        if ((bool) $row['is_email_verified']) {
+            return [
+                'status'  => 'error',
+                'code'    => 'already_verified',
+                'message' => 'This link has already been used. Your email is verified: log in to continue.',
+            ];
+        }
+        return [
+            'status'  => 'error',
+            'code'    => 'link_replaced',
+            'message' => 'A newer link was sent to you. Use the latest email, or request a new link.',
+        ];
     }
-    if (new \DateTime() > new \DateTime($row['expires_at'])) {
+    if ($expired) {
         http_response_code(410);
         return [
             'status'  => 'error',
@@ -1072,10 +1142,10 @@ function handle_saas_verify_email(PDO $pdo, array $data): array
         if ($used->rowCount() !== 1) {
             $pdo->rollBack();
             http_response_code(409);
-            return ['status' => 'error', 'message' => 'This verification link has already been used.'];
+            return ['status' => 'error', 'code' => 'already_verified', 'message' => 'This link has already been used. Your email is verified: log in to continue.'];
         }
         $pdo->prepare('UPDATE saas_users SET is_email_verified = 1, email_verified_at = NOW() WHERE id = ?')
-            ->execute([$row['user_id']]);
+            ->execute([$user_id]);
         // Only a tenant still waiting for verification moves on. A suspended, cancelled or
         // already-live tenant must not be re-provisioned by a leftover link.
         $queue = $pdo->prepare(
@@ -1084,7 +1154,7 @@ function handle_saas_verify_email(PDO $pdo, array $data): array
                     provision_next_attempt_at = NULL, provision_last_error = NULL
               WHERE id = ? AND status = 'pending_verification'"
         );
-        $queue->execute([$row['tenant_id']]);
+        $queue->execute([$tenant_id]);
         $queued = $queue->rowCount() === 1;
         $pdo->commit();
     } catch (\Throwable $e) {
@@ -1097,33 +1167,68 @@ function handle_saas_verify_email(PDO $pdo, array $data): array
     }
 
     $st = $pdo->prepare('SELECT status FROM saas_tenants WHERE id = ?');
-    $st->execute([$row['tenant_id']]);
+    $st->execute([$tenant_id]);
     $tenant_status = (string) $st->fetchColumn();
+
+    $message = $tenant_status === 'active'
+        ? 'Email verified! Your HOA instance is ready.'
+        : ($tenant_status === 'pending_provisioning'
+            ? 'Email verified! We are setting up your HOA system. This usually takes a minute or two.'
+            : 'Email verified. Your account is not active right now; please contact support.');
+    $code = $tenant_status === 'active' ? 'active' : ($tenant_status === 'pending_provisioning' ? 'provisioning' : 'verified');
+
+    // Sign in BEFORE handing off to the worker: the hand-off closes the session to release its
+    // file lock, so anything written to the session afterwards would be lost.
+    $response = ['status' => 'success', 'message' => $message, 'code' => $code, 'session' => false];
+    if ($bound && !$blocked) {
+        $response = saas_verified_signin($pdo, $row, $message, $code);
+    }
 
     // Hand the work to the background worker and return at once. If the hand-off is
     // lost for any reason, the minute timer provisions the tenant anyway.
     if ($queued) {
-        saas_provision_kick((int) $row['tenant_id']);
+        saas_provision_kick($tenant_id);
     }
 
-    if ($tenant_status === 'active') {
-        return [
-            'status'  => 'success',
-            'message' => 'Email verified! Your HOA instance is ready.',
-            'code'    => 'active',
-        ];
-    }
-    if ($tenant_status === 'pending_provisioning') {
-        return [
-            'status'  => 'success',
-            'message' => 'Email verified! We are setting up your HOA system. This usually takes a minute or two.',
-            'code'    => 'provisioning',
-        ];
-    }
+    return $response;
+}
+
+/**
+ * Sign a just-verified user in and build the same user payload login returns.
+ *
+ * @param array<string,mixed> $row Verification row (needs user_id, tenant_id, last_login_at, full_name, email, role)
+ * @return array<string,mixed>
+ */
+function saas_verified_signin(PDO $pdo, array $row, string $message, ?string $code = null): array
+{
+    $user_id   = (int) $row['user_id'];
+    $tenant_id = (int) $row['tenant_id'];
+
+    $t = $pdo->prepare('SELECT status, hoa_name, plan, instance_url, created_at FROM saas_tenants WHERE id = ? LIMIT 1');
+    $t->execute([$tenant_id]);
+    $tenant = $t->fetch() ?: [];
+    $status = (string) ($tenant['status'] ?? '');
+
+    $csrf = saas_begin_session($user_id, $tenant_id, $row['last_login_at'] === null);
+    $pdo->prepare('UPDATE saas_users SET last_login_at = NOW() WHERE id = ?')->execute([$user_id]);
+
     return [
-        'status'  => 'success',
-        'message' => 'Email verified. Your account is not active right now; please contact support.',
-        'code'    => 'verified',
+        'status'     => 'success',
+        'message'    => $message,
+        'code'       => $code ?? ($status === 'active' ? 'active' : ($status === 'pending_provisioning' ? 'provisioning' : 'verified')),
+        'session'    => true,
+        'user'       => [
+            'id'            => $user_id,
+            'full_name'     => $row['full_name'],
+            'email'         => $row['email'],
+            'role'          => $row['role'],
+            'hoa_name'      => $tenant['hoa_name'] ?? '',
+            'tenant_status' => $status,
+            'instance_url'  => $tenant['instance_url'] ?? null,
+            'plan'          => $tenant['plan'] ?? 'trial',
+            'created_at'    => $tenant['created_at'] ?? null,
+        ],
+        'csrf_token' => $csrf,
     ];
 }
 
