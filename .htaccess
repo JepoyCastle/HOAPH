@@ -35,3 +35,34 @@ RedirectMatch 404 /(temp|backups|migrations|scripts|node_modules|vendor|tests|de
 # snapshots to /root/deploy-backups (outside any docroot); this rule is a safety
 # net for any that still exist on disk or get created by hand.
 RedirectMatch 404 \.bak\.[0-9]+(/|$)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Canonical URLs (HOAPH-25)
+#
+# One address per page: https://hoaph.site/ . Only the hosts hoaph.site and
+# www.hoaph.site match, so tenant hosts (a different docroot) are untouched.
+# The redirect targets contain no "?", so mod_rewrite re-appends the original
+# query string (e.g. ?token=...). The SPA is hash-routed (#verify?token=...);
+# fragments never reach the server and browsers keep them across a 301.
+# No rule reads the scheme or X-Forwarded-Proto, and no target matches its own
+# conditions, so nothing can loop.
+# ─────────────────────────────────────────────────────────────────────────────
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # /index.html -> /  (a duplicate of the home page). THE_REQUEST is the
+    # client's own request line, so the internal DirectoryIndex lookup of "/"
+    # never matches this rule.
+    RewriteCond %{HTTP_HOST} ^(?:www\.)?hoaph\.site\.?(?::\d+)?$ [NC]
+    RewriteCond %{REQUEST_METHOD} ^(?:GET|HEAD)$
+    RewriteCond %{THE_REQUEST} ^\S+\s[^?\s]*/index\.html[?\s]
+    RewriteRule ^index\.html$ https://hoaph.site/ [R=301,L]
+
+    # www -> apex, same path and query. /php/ (API, contact form, PayMongo
+    # webhook) and /.well-known/ (ACME) stay on www, so a POST, an open tab or a
+    # certificate check never becomes a cross-origin GET.
+    RewriteCond %{HTTP_HOST} ^www\.hoaph\.site\.?(?::\d+)?$ [NC]
+    RewriteCond %{REQUEST_METHOD} ^(?:GET|HEAD)$
+    RewriteCond %{REQUEST_URI} !/(?:php|\.well-known)/
+    RewriteRule ^ https://hoaph.site%{REQUEST_URI} [R=301,L]
+</IfModule>
