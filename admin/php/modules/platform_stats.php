@@ -70,7 +70,8 @@ function handle_get_platform_stats(PDO $pdo): array
     );
     $stats['new_tenants_7d'] = (int) $stmt->fetchColumn();
 
-    // Recurring revenue from live subscriptions (yearly normalized to monthly)
+    // Recurring revenue from paying subscriptions only. A 'trialing' row can carry the amount of a bill that
+    // was prepared but never paid, so it is not revenue. (Yearly normalized to monthly.)
     $stmt = $pdo->query(
         "SELECT COALESCE(SUM(
                     CASE
@@ -79,7 +80,7 @@ function handle_get_platform_stats(PDO $pdo): array
                     END
                 ), 0)
          FROM saas_subscriptions
-         WHERE status IN ('active', 'trialing')"
+         WHERE status IN ('active', 'past_due')"
     );
     $stats['mrr'] = (float) $stmt->fetchColumn();
     $stats['arr'] = $stats['mrr'] * 12;

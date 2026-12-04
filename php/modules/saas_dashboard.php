@@ -130,12 +130,9 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
     $pay_row = $pay_stmt->fetch();
 
     // ── Property count from tenant DB ──────────────────────────────
-    $property_count = 0;
-    $max_properties = 0;
-    $plan_key = function_exists('normalize_plan_key') ? normalize_plan_key($row['plan']) : 'community';
-    if (defined('SAAS_PLAN_LIMITS') && isset(SAAS_PLAN_LIMITS[$plan_key])) {
-        $max_properties = SAAS_PLAN_LIMITS[$plan_key]['max_properties'];
-    }
+    // The same live counter the bill uses (own registry plus linked HOAs); null if it cannot be read.
+    // There is no property cap, so no limit is reported.
+    $property_count = function_exists('get_actual_property_count') ? get_actual_property_count($pdo, $tenant_id) : null;
 
     $slug = $row['slug'];
     $safe_slug = preg_replace('/[^a-z0-9_-]/', '', $slug);
@@ -151,8 +148,6 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
                 $t_cfg['db_pass'],
                 [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]
             );
-            $p_stmt = $t_pdo->query('SELECT COUNT(*) FROM properties');
-            $property_count = (int) $p_stmt->fetchColumn();
         } catch (\Exception $e) {
             // Silently fail — property count stays 0
         }
@@ -210,7 +205,6 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
             'recent_payments'      => $recent_payments ?: [],
             'stats'                => [
                 'property_count'  => $property_count,
-                'max_properties'  => $max_properties,
                 'total_paid'      => $pay_row['total_paid'] ?? '0.00',
                 'payment_count'   => (int) ($pay_row['payment_count'] ?? 0),
             ],
@@ -221,6 +215,7 @@ function handle_saas_get_dashboard(PDO $pdo, int $user_id, int $tenant_id): arra
             'provisioning' => saas_provision_status_payload($row),
             // The very first sign-in says "Welcome", later ones "Welcome back".
             'first_visit' => !empty($_SESSION['saas_first_visit']),
+            'billing' => function_exists('saas_billing_summary') ? saas_billing_summary($property_count) : null,
             'csrf_token' => saas_dashboard_refresh_csrf_token(),
         ],
     ];

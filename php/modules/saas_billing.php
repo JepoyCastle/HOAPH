@@ -11,7 +11,6 @@ declare(strict_types=1);
  *   handle_saas_remove_payment_method — Remove an unlocked payment method
  *   handle_saas_set_default_payment_method — Set default payment method
  *   handle_saas_change_plan          — Upgrade/downgrade plan
- *   handle_saas_change_billing_cycle — Switch monthly/quarterly/annual
  *   handle_saas_cancel_subscription  — Cancel (end-of-period)
  *   handle_saas_create_checkout      — Create PayMongo checkout (payment required)
  *   handle_saas_get_refund_estimate  — Calculate prorated refund amount
@@ -20,7 +19,7 @@ declare(strict_types=1);
  */
 
 // ── Pricing constants ────────────────────────────────────────────────────────
-// Unified Community plan: every feature included. Flat base + tail tiers.
+// One plan, every feature included, one price: PHP 5.00 per property per month.
 // Legacy plan keys (standard/professional/enterprise) are silently aliased to
 // 'community' by `normalize_plan_key()` so any in-flight subscription rows or
 // PayMongo metadata from before migration 021 still resolve correctly.
@@ -31,30 +30,21 @@ define('SAAS_PLANS', [
     ],
 ]);
 
-// Flat base + tail pricing (single tariff for the Community plan).
-define('SAAS_FLAT_BASE_FEE', '349.00');         // PHP/month for first 500 props
-define('SAAS_FLAT_BASE_PROPERTIES', 500);
-define('SAAS_TAIL_TIERS', [
-    ['min' => 501,  'max' => 1000,   'price_per_property' => '4.00'],
-    ['min' => 1001, 'max' => 999999, 'price_per_property' => '3.00'],
-]);
+// A "property" is any row in the HOA's property registry (soft-deleted rows excluded; a row with
+// no status counts), plus every property of the HOA's linked child HOAs. There is no minimum fee
+// and no cap. The count is read live from the HOA's own database every time a bill is made.
+define('SAAS_PRICE_PER_PROPERTY', '5.00');
 
-define('SAAS_BILLING_DISCOUNTS', [
-    'monthly'   => '0.00',   // No discount
-    'quarterly' => '0.10',   // 10% off
-    'annual'    => '0.20',   // 20% off
-]);
+// Smallest charge the gateway accepts. PayMongo documents PHP 1.00 as the QR Ph minimum
+// (https://docs.paymongo.com/docs/payment-acceptance-qr-ph); it publishes no separate minimum for
+// checkout sessions. Below this, checkout is refused with a "contact us" message and creates nothing.
+define('SAAS_GATEWAY_MIN_CHARGE', '1.00');
 
-// All limits unified under the Community plan.
+// Limits for the Community plan. max_properties is NOT a cap: 999999 is the "unlimited" marker that
+// is stored in each HOA's own settings table. max_linked_hoas is how many child HOAs one account may link.
 define('SAAS_PLAN_LIMITS', [
     'community' => ['max_properties' => 999999, 'max_linked_hoas' => 5],
 ]);
-
-// One-time migration promo: free months when switching from a competitor
-// (requires >= 100 properties; granted via apply_migration_credit handler).
-define('SAAS_MIGRATION_CODE', 'SWITCH2HOAPH');
-define('SAAS_MIGRATION_CREDIT_MONTHS', 3);
-define('SAAS_MIGRATION_CREDIT_MIN_PROPERTIES', 100);
 
 define('SAAS_TRIAL_DAYS', 14);
 define('SAAS_SETUP_GRACE_DAYS', 15);
@@ -93,104 +83,108 @@ function get_paymongo_keys(): array {
 }
 
 /**
- * Effective per-property rate for the given property count.
- * For ≤ 500 properties this is base_fee / property_count; above 500 it is the
- * weighted average across the flat base and the tail tiers.
+ * The per-property price. Flat: it does not depend on how many properties there are.
  *
- * @param string $plan          Ignored (kept for backward-compat call sites).
- * @param int    $property_count Actual number of properties (>= 1).
- * @return string               Effective price per property as bcmath string.
+ * @param string $plan           Ignored (kept for backward-compat call sites).
+ * @param int    $property_count Ignored.
+ * @return string                SAAS_PRICE_PER_PROPERTY
  */
-function get_price_per_property(string $plan, int $property_count): string {
-    if ($property_count <= 0) {
-        return '0.00';
-    }
-    $monthly = compute_monthly_base_amount($property_count);
-    return bcdiv($monthly, (string) $property_count, 2);
+function get_price_per_property(string $plan = 'community', int $property_count = 1): string {
+    return SAAS_PRICE_PER_PROPERTY;
 }
 
 /**
- * Return the public tier definitions used by marketing UIs.
- * Format mirrors the legacy structure so existing renderers keep working.
- *
- * @param string $plan Ignored (single-plan model).
- * @return array       Tier rows: [min, max, price_per_property].
- */
-function get_plan_tiers(string $plan): array {
-    return array_merge(
-        [['min' => 1, 'max' => SAAS_FLAT_BASE_PROPERTIES, 'price_per_property' => 'flat']],
-        SAAS_TAIL_TIERS
-    );
-}
-
-/**
- * Compute the monthly subscription amount (no cycle discount applied) for a
- * given property count under the unified Community pricing model.
+ * The monthly bill for a property count: count x PHP 5.00. Zero properties cost nothing here; the
+ * checkout refuses to bill an HOA with no properties rather than inventing a minimum.
  *
  * @param int $property_count
  * @return string  Monthly amount as bcmath string with 2 decimals.
  */
 function compute_monthly_base_amount(int $property_count): string {
-    // Defensive floor: callers should already pass a positive count, but the
-    // helper must never produce a wrong total (or worse, a negative) if a
-    // future call site forgets to clamp.
-    $property_count = max(1, $property_count);
-    $monthly = SAAS_FLAT_BASE_FEE;
-    if ($property_count <= SAAS_FLAT_BASE_PROPERTIES) {
-        return $monthly;
-    }
-    $remaining = $property_count - SAAS_FLAT_BASE_PROPERTIES;
-    foreach (SAAS_TAIL_TIERS as $tier) {
-        if ($remaining <= 0) {
-            break;
-        }
-        $tier_size = $tier['max'] - $tier['min'] + 1;
-        $in_tier   = min($remaining, $tier_size);
-        $monthly   = bcadd($monthly, bcmul((string) $in_tier, $tier['price_per_property'], 2), 2);
-        $remaining -= $in_tier;
-    }
-    return $monthly;
+    return bcmul((string) max(0, $property_count), SAAS_PRICE_PER_PROPERTY, 2);
 }
 
 /**
- * Build a human-readable price breakdown for the billing UI.
+ * Build the price breakdown for the billing UI.
  *
  * @param int $property_count
  * @return array{rows: array<int,array<string,string|int>>, monthly_total: string, effective_per_property: string}
  */
 function get_pricing_breakdown(int $property_count): array {
-    $rows = [[
-        'label'  => 'Base — first ' . SAAS_FLAT_BASE_PROPERTIES . ' properties',
-        'count'  => min($property_count, SAAS_FLAT_BASE_PROPERTIES),
-        'amount' => SAAS_FLAT_BASE_FEE,
-        'rate'   => 'flat',
-    ]];
-    $monthly = SAAS_FLAT_BASE_FEE;
-    if ($property_count > SAAS_FLAT_BASE_PROPERTIES) {
-        $remaining = $property_count - SAAS_FLAT_BASE_PROPERTIES;
-        foreach (SAAS_TAIL_TIERS as $tier) {
-            if ($remaining <= 0) {
-                break;
-            }
-            $tier_size = $tier['max'] - $tier['min'] + 1;
-            $in_tier   = min($remaining, $tier_size);
-            $cost      = bcmul((string) $in_tier, $tier['price_per_property'], 2);
-            $rows[] = [
-                'label'  => 'Properties ' . $tier['min'] . '–' . $tier['max'],
-                'count'  => $in_tier,
-                'amount' => $cost,
-                'rate'   => $tier['price_per_property'],
-            ];
-            $monthly   = bcadd($monthly, $cost, 2);
-            $remaining -= $in_tier;
-        }
-    }
-    $effective = $property_count > 0 ? bcdiv($monthly, (string) $property_count, 2) : '0.00';
+    $property_count = max(0, $property_count);
+    $monthly = compute_monthly_base_amount($property_count);
     return [
-        'rows'                  => $rows,
-        'monthly_total'         => $monthly,
-        'effective_per_property' => $effective,
+        'rows' => [[
+            'label'  => 'Properties',
+            'count'  => $property_count,
+            'amount' => $monthly,
+            'rate'   => SAAS_PRICE_PER_PROPERTY,
+        ]],
+        'monthly_total'          => $monthly,
+        'effective_per_property' => SAAS_PRICE_PER_PROPERTY,
     ];
+}
+
+/**
+ * What the billing screen needs to know about the next charge: the rate, the estimate, and
+ * whether a checkout would be accepted (and if not, why, in words a customer can act on).
+ *
+ * @param int|null $property_count null when the count could not be read
+ * @return array{price_per_property:string,estimated_monthly:?string,min_charge:string,can_subscribe:bool,blocked_code:?string,blocked_message:?string}
+ */
+function saas_billing_summary(?int $property_count): array {
+    $summary = [
+        'price_per_property' => SAAS_PRICE_PER_PROPERTY,
+        'estimated_monthly'  => $property_count === null ? null : compute_monthly_base_amount($property_count),
+        'min_charge'         => SAAS_GATEWAY_MIN_CHARGE,
+        'can_subscribe'      => true,
+        'blocked_code'       => null,
+        'blocked_message'    => null,
+    ];
+    $block = saas_checkout_block($property_count);
+    if ($block !== null) {
+        $summary['can_subscribe']   = false;
+        $summary['blocked_code']    = $block['code'];
+        $summary['blocked_message'] = $block['message'];
+    }
+    return $summary;
+}
+
+/**
+ * Why a checkout must be refused for this property count, or null if it may go ahead. One place,
+ * used by the checkout handler and by the billing screen, so the two can never disagree.
+ *
+ * @return array{code:string,http:int,message:string}|null
+ */
+function saas_checkout_block(?int $property_count, ?string $min_charge = null): ?array {
+    $min_charge ??= SAAS_GATEWAY_MIN_CHARGE;
+    if ($property_count === null) {
+        return [
+            'code'    => 'count_unavailable',
+            'http'    => 503,
+            'message' => 'We could not count your properties just now, so we cannot work out your bill. Please try again in a few minutes.',
+        ];
+    }
+    if ($property_count === 0) {
+        return [
+            'code'    => 'no_properties',
+            'http'    => 409,
+            'message' => 'There are no properties in your registry yet. Add your properties first, then subscribe: you are billed PHP '
+                       . SAAS_PRICE_PER_PROPERTY . ' per property per month.',
+        ];
+    }
+    $amount = compute_monthly_base_amount($property_count);
+    if (bccomp($amount, $min_charge, 2) < 0) {
+        $contact = function_exists('saas_mail_config') ? (string) (saas_mail_config()['reply_to'] ?? '') : '';
+        return [
+            'code'    => 'below_minimum',
+            'http'    => 422,
+            'message' => 'Your monthly total (PHP ' . $amount . ') is below the smallest amount we can collect online (PHP '
+                       . $min_charge . '). Please contact us' . ($contact !== '' ? ' at ' . $contact : '')
+                       . ' and we will arrange it for you.',
+        ];
+    }
+    return null;
 }
 
 /**
@@ -226,72 +220,80 @@ function resolve_setup_grace_end(?string $trial_ends_at, ?string $stored_period_
 }
 
 /**
- * Calculate the billing amount for a plan + property count + cycle.
+ * Calculate the billing amount for a property count. Billing is monthly only.
  *
- * @param string $plan          Plan key (standard|professional|enterprise)
- * @param int    $property_count Actual number of properties
- * @param string $billing_cycle Cycle key (monthly|quarterly|annual)
- * @return string               Total amount for the cycle period (bcmath string)
+ * @param string $plan           Ignored (single plan)
+ * @param int    $property_count Number of properties
+ * @param string $billing_cycle  Ignored (monthly only)
+ * @return string                Amount for one month (bcmath string)
  */
-function calculate_billing_amount(string $plan, int $property_count, string $billing_cycle): string {
-    $months = match ($billing_cycle) {
-        'quarterly' => '3',
-        'annual'    => '12',
-        default     => '1',
-    };
-    $property_count = max(1, $property_count);
-    $monthly = compute_monthly_base_amount($property_count);
-    $gross   = bcmul($monthly, $months, 2);
-
-    // Apply cycle discount
-    $discount        = SAAS_BILLING_DISCOUNTS[$billing_cycle] ?? '0.00';
-    $discount_amount = bcmul($gross, $discount, 2);
-    return bcsub($gross, $discount_amount, 2);
+function calculate_billing_amount(string $plan, int $property_count, string $billing_cycle = 'monthly'): string {
+    return compute_monthly_base_amount($property_count);
 }
 
 /**
- * Get the actual property count for a tenant from their instance database.
+ * Properties in one HOA's own database: every row except soft-deleted ones (a NULL status counts).
  *
- * @param PDO    $pdo          Connection to hoaph_saas_db
- * @param int    $tenant_id    Tenant ID
- * @return int                 Number of properties (0 if query fails)
+ * @param array<string,mixed> $tenant a saas_tenants row (needs db_name and status)
+ * @return int|null null when the count cannot be read: never bill on a guess
  */
-function get_actual_property_count(PDO $pdo, int $tenant_id): int {
-    try {
-        // Collect this tenant + any child HOAs under it
-        $tenant_ids = [$tenant_id];
-        $child_stmt = $pdo->prepare(
-            'SELECT id FROM saas_tenants WHERE parent_tenant_id = ? AND is_child_hoa = 1'
-        );
-        $child_stmt->execute([$tenant_id]);
-        foreach ($child_stmt->fetchAll() as $child) {
-            $tenant_ids[] = (int) $child['id'];
-        }
-
-        $total = 0;
-        foreach ($tenant_ids as $tid) {
-            $stmt = $pdo->prepare('SELECT slug FROM saas_tenants WHERE id = ? LIMIT 1');
-            $stmt->execute([$tid]);
-            $tenant = $stmt->fetch();
-            if (!$tenant) continue;
-
-            $slug = $tenant['slug'];
-            $db_slug = preg_replace('/[^a-z0-9]/', '_', $slug);
-            $tenant_db = "hoaph_{$db_slug}";
-
-            if (!preg_match('/^hoaph_[a-z0-9_]+$/', $tenant_db)) continue;
-
-            $query = "SELECT COUNT(*) FROM `{$tenant_db}`.properties WHERE status != 'deleted'";
-            $count_stmt = $pdo->prepare($query);
-            $count_stmt->execute();
-            $total += (int) $count_stmt->fetchColumn();
-        }
-
-        return max(1, $total);
-    } catch (\Exception $e) {
-        error_log("Failed to get actual property count for tenant {$tenant_id}: " . $e->getMessage());
-        return 0;
+function saas_billing_count_hoa_properties(PDO $pdo, array $tenant): ?int {
+    $db = (string) ($tenant['db_name'] ?? '');
+    if ($db === '') {
+        // An HOA that is still being set up has nothing to count; a live one without a database
+        // is a fault, not zero.
+        return (string) ($tenant['status'] ?? '') === 'active' ? null : 0;
     }
+    if (!preg_match('/^[A-Za-z0-9_]{1,64}$/', $db)) {
+        return null;
+    }
+    try {
+        $n = $pdo->query("SELECT COUNT(*) FROM {$db}.properties WHERE status IS NULL OR status <> 'deleted'")->fetchColumn();
+        return $n === false ? null : (int) $n;
+    } catch (\Throwable $e) {
+        error_log('saas_billing_count_hoa_properties(' . $db . ') failed: ' . $e->getMessage());
+        return null;
+    }
+}
+
+/**
+ * The number of properties a tenant is billed for: its own registry plus that of every active
+ * linked child HOA (suspended and cancelled children are not billed). Read live from the HOA
+ * databases. Returns null when ANY of them cannot be read, so a failure never turns into a
+ * wrong (or zero) bill.
+ *
+ * @param PDO $pdo       Connection to hoaph_saas_db
+ * @param int $tenant_id Tenant ID
+ */
+function get_actual_property_count(PDO $pdo, int $tenant_id): ?int {
+    try {
+        $stmt = $pdo->prepare(
+            'SELECT id, db_name, status FROM saas_tenants
+              WHERE id = ? OR (parent_tenant_id = ? AND is_child_hoa = 1)'
+        );
+        $stmt->execute([$tenant_id, $tenant_id]);
+        $rows = $stmt->fetchAll();
+    } catch (\Throwable $e) {
+        error_log("Failed to list HOAs to count for tenant {$tenant_id}: " . $e->getMessage());
+        return null;
+    }
+
+    $found_self = false;
+    $total      = 0;
+    foreach ($rows as $row) {
+        $is_self = (int) $row['id'] === $tenant_id;
+        if ($is_self) {
+            $found_self = true;
+        } elseif (in_array($row['status'], ['suspended', 'cancelled'], true)) {
+            continue;
+        }
+        $n = saas_billing_count_hoa_properties($pdo, $row);
+        if ($n === null) {
+            return null;
+        }
+        $total += $n;
+    }
+    return $found_self ? $total : null;
 }
 
 /**
@@ -411,7 +413,7 @@ function handle_saas_get_subscription(PDO $pdo, int $tenant_id): array {
 
     // If no subscription exists yet (legacy tenant or freshly provisioned)
     if (!$sub) {
-        $stmt = $pdo->prepare('SELECT plan, status, hoa_name, trial_ends_at, migration_credit_months, migration_credit_used_at FROM saas_tenants WHERE id = ? LIMIT 1');
+        $stmt = $pdo->prepare('SELECT plan, status, hoa_name, trial_ends_at FROM saas_tenants WHERE id = ? LIMIT 1');
         $stmt->execute([$tenant_id]);
         $tenant = $stmt->fetch();
         if (!$tenant) {
@@ -429,6 +431,17 @@ function handle_saas_get_subscription(PDO $pdo, int $tenant_id): array {
             }
         }
 
+        // Days left of the 15-day grace after the trial, during which access continues
+        $setup_grace_days_left = 0;
+        if (!empty($tenant['trial_ends_at'])) {
+            $trial_dt  = new DateTime($tenant['trial_ends_at']);
+            $grace_dt  = (clone $trial_dt)->add(new DateInterval('P' . SAAS_SETUP_GRACE_DAYS . 'D'));
+            $now_grace = new DateTime();
+            if ($now_grace >= $trial_dt && $now_grace < $grace_dt) {
+                $setup_grace_days_left = max(0, (int) $now_grace->diff($grace_dt)->days);
+            }
+        }
+
         // Check if tenant has a validated payment method
         $pm_stmt = $pdo->prepare(
             'SELECT id, label, last4, brand FROM saas_payment_methods WHERE tenant_id = ? AND is_locked = 1 LIMIT 1'
@@ -437,7 +450,7 @@ function handle_saas_get_subscription(PDO $pdo, int $tenant_id): array {
         $locked_card = $pm_stmt->fetch();
 
         $actual_count = get_actual_property_count($pdo, $tenant_id);
-        $breakdown    = get_pricing_breakdown(max(1, $actual_count));
+        $breakdown    = get_pricing_breakdown((int) ($actual_count ?? 0));
 
         return [
             'status' => 'success',
@@ -448,19 +461,13 @@ function handle_saas_get_subscription(PDO $pdo, int $tenant_id): array {
                 'tenant_status'  => $tenant['status'],
                 'trial_ends_at'  => $tenant['trial_ends_at'],
                 'trial_days_left' => $trial_days_left,
+                'setup_grace_days_left' => $setup_grace_days_left,
                 'has_payment_method' => $locked_card !== false,
                 'payment_method' => $locked_card ?: null,
                 'billing_options' => get_billing_options(),
                 'actual_property_count' => $actual_count,
                 'pricing_breakdown' => $breakdown,
-                'migration_credit' => [
-                    'months_available' => (int) ($tenant['migration_credit_months'] ?? 0),
-                    'redeemed_at'      => $tenant['migration_credit_used_at'] ?? null,
-                    'min_properties'   => SAAS_MIGRATION_CREDIT_MIN_PROPERTIES,
-                    'eligible'         => $tenant['migration_credit_used_at'] === null
-                                          && (int) ($tenant['migration_credit_months'] ?? 0) === 0
-                                          && $actual_count >= SAAS_MIGRATION_CREDIT_MIN_PROPERTIES,
-                ],
+                'billing' => saas_billing_summary($actual_count),
             ],
         ];
     }
@@ -491,15 +498,8 @@ function handle_saas_get_subscription(PDO $pdo, int $tenant_id): array {
         }
     }
 
-    // Pull migration-credit fields for the active-subscription response too.
-    $credit_stmt = $pdo->prepare(
-        'SELECT migration_credit_months, migration_credit_used_at
-         FROM saas_tenants WHERE id = ? LIMIT 1'
-    );
-    $credit_stmt->execute([$tenant_id]);
-    $credit_row = $credit_stmt->fetch() ?: ['migration_credit_months' => 0, 'migration_credit_used_at' => null];
     $actual_count = get_actual_property_count($pdo, $tenant_id);
-    $breakdown    = get_pricing_breakdown(max(1, $actual_count));
+    $breakdown    = get_pricing_breakdown((int) ($actual_count ?? 0));
 
     return [
         'status' => 'success',
@@ -524,59 +524,32 @@ function handle_saas_get_subscription(PDO $pdo, int $tenant_id): array {
                 'max_linked_hoas'      => (int) ($sub['max_linked_hoas'] ?? 0),
             ],
             'plan_details'    => SAAS_PLANS['community'],
-            'plan_limits'     => SAAS_PLAN_LIMITS['community'],
+            'plan_limits'     => ['max_linked_hoas' => SAAS_PLAN_LIMITS['community']['max_linked_hoas']],
             'tenant_plan'     => $sub['tenant_plan'],
             'tenant_status'   => $sub['tenant_status'],
             'billing_options' => get_billing_options(),
             'linked_hoas'     => get_linked_hoas($pdo, $tenant_id),
             'actual_property_count' => $actual_count,
             'pricing_breakdown'     => $breakdown,
-            'migration_credit'      => [
-                'months_available' => (int) ($credit_row['migration_credit_months'] ?? 0),
-                'redeemed_at'      => $credit_row['migration_credit_used_at'] ?? null,
-                'min_properties'   => SAAS_MIGRATION_CREDIT_MIN_PROPERTIES,
-                'eligible'         => $credit_row['migration_credit_used_at'] === null
-                                      && (int) ($credit_row['migration_credit_months'] ?? 0) === 0
-                                      && $actual_count >= SAAS_MIGRATION_CREDIT_MIN_PROPERTIES,
-            ],
+            'billing'               => saas_billing_summary($actual_count),
         ],
     ];
 }
 
 /**
- * Return available plan/cycle options with computed prices.
+ * The one billing option: Community, monthly, PHP 5.00 per property. Kept as a list so older
+ * clients that loop over options keep working.
  *
  * @return array
  */
-/**
- * Get billing options for all plans and cycles.
- * Returns tier info and pricing for the slider UI.
- *
- * @return array Array of plan/cycle options with tier definitions
- */
 function get_billing_options(): array {
-    $options = [];
-    // Single Community plan; expose pricing across the three billing cycles.
-    $example_count = 100;
-    foreach (['monthly', 'quarterly', 'annual'] as $cycle) {
-        $amount         = calculate_billing_amount('community', $example_count, $cycle);
-        $price_per_prop = get_price_per_property('community', $example_count);
-        $options[] = [
-            'plan'                   => 'community',
-            'billing_cycle'          => $cycle,
-            'amount'                 => $amount,
-            'example_property_count' => $example_count,
-            'price_per_property'     => $price_per_prop,
-            'currency'               => 'PHP',
-            'label'                  => 'Community — ' . ucfirst($cycle),
-            'tiers'                  => get_plan_tiers('community'),
-            'flat_base_fee'          => SAAS_FLAT_BASE_FEE,
-            'flat_base_properties'   => SAAS_FLAT_BASE_PROPERTIES,
-            'tail_tiers'             => SAAS_TAIL_TIERS,
-            'cycle_discount'         => SAAS_BILLING_DISCOUNTS[$cycle] ?? '0.00',
-        ];
-    }
-    return $options;
+    return [[
+        'plan'               => 'community',
+        'billing_cycle'      => 'monthly',
+        'price_per_property' => SAAS_PRICE_PER_PROPERTY,
+        'currency'           => 'PHP',
+        'label'              => 'Community — Monthly',
+    ]];
 }
 
 /**
@@ -589,7 +562,7 @@ function get_billing_options(): array {
 function get_linked_hoas(PDO $pdo, int $tenant_id): array {
     try {
         $stmt = $pdo->prepare(
-            'SELECT id, hoa_name, slug, status, created_at
+            'SELECT id, hoa_name, slug, status, db_name, created_at
              FROM saas_tenants
              WHERE parent_tenant_id = ? AND is_child_hoa = 1
              ORDER BY created_at ASC'
@@ -597,21 +570,11 @@ function get_linked_hoas(PDO $pdo, int $tenant_id): array {
         $stmt->execute([$tenant_id]);
         $hoas = $stmt->fetchAll();
 
-        // Enrich with property counts
+        // Enrich with property counts (the same counter the bill uses)
         foreach ($hoas as &$hoa) {
-            $tid = (int) $hoa['id'];
-            $db_s = preg_replace('/[^a-z0-9]/', '_', $hoa['slug']);
-            $db = "hoaph_{$db_s}";
-            $hoa['property_count'] = 0;
-            if (preg_match('/^hoaph_[a-z0-9_]+$/', $db)) {
-                try {
-                    $pc = $pdo->query("SELECT COUNT(*) FROM `{$db}`.properties WHERE status != 'deleted'");
-                    $hoa['property_count'] = $pc ? (int) $pc->fetchColumn() : 0;
-                } catch (\Exception $e) {
-                    $hoa['property_count'] = 0;
-                }
-            }
+            $hoa['property_count'] = saas_billing_count_hoa_properties($pdo, $hoa) ?? 0;
             $hoa['id'] = (int) $hoa['id'];
+            unset($hoa['db_name']);
         }
         unset($hoa);
 
@@ -950,7 +913,7 @@ function handle_saas_change_plan(PDO $pdo, int $tenant_id, array $data): array {
 
     // Get current subscription
     $stmt = $pdo->prepare(
-        'SELECT id, plan, billing_cycle, status, current_period_end, trial_ends_at
+        'SELECT id, plan, billing_cycle, status, current_period_end, trial_ends_at, property_count
          FROM saas_subscriptions WHERE tenant_id = ? ORDER BY id DESC LIMIT 1'
     );
     $stmt->execute([$tenant_id]);
@@ -973,13 +936,10 @@ function handle_saas_change_plan(PDO $pdo, int $tenant_id, array $data): array {
     $new_max = $plan_limits['max_properties'];
     $new_max_linked_hoas = $plan_limits['max_linked_hoas'];
 
-    // Get actual property count
-    $property_count = get_actual_property_count($pdo, $tenant_id);
-    if ($property_count === 0) {
-        $property_count = 1;
-    }
+    // Get actual property count (keep the stored one if the live count cannot be read)
+    $property_count = get_actual_property_count($pdo, $tenant_id) ?? (int) ($sub['property_count'] ?? 0);
 
-    $new_amount = calculate_billing_amount($new_plan, $property_count, $sub['billing_cycle']);
+    $new_amount = compute_monthly_base_amount($property_count);
 
     try {
         $pdo->beginTransaction();
@@ -1047,80 +1007,6 @@ function handle_saas_change_plan(PDO $pdo, int $tenant_id, array $data): array {
 }
 
 /**
- * Switch billing cycle (monthly/quarterly/annual).
- * New pricing takes effect at next renewal.
- *
- * @param PDO   $pdo
- * @param int   $tenant_id
- * @param array $data {billing_cycle: string, csrf_token: string}
- * @return array{status: string, message?: string}
- */
-function handle_saas_change_billing_cycle(PDO $pdo, int $tenant_id, array $data): array {
-    $new_cycle = trim($data['billing_cycle'] ?? '');
-    $allowed   = ['monthly', 'quarterly', 'annual'];
-    if (!in_array($new_cycle, $allowed, true)) {
-        http_response_code(400);
-        return ['status' => 'error', 'message' => 'Invalid billing cycle.'];
-    }
-
-    $stmt = $pdo->prepare(
-        'SELECT id, plan, billing_cycle, status
-         FROM saas_subscriptions WHERE tenant_id = ? ORDER BY id DESC LIMIT 1'
-    );
-    $stmt->execute([$tenant_id]);
-    $sub = $stmt->fetch();
-
-    if (!$sub) {
-        http_response_code(404);
-        return ['status' => 'error', 'message' => 'No active subscription found.'];
-    }
-    if ($sub['billing_cycle'] === $new_cycle) {
-        http_response_code(409);
-        return ['status' => 'error', 'message' => 'Already on ' . $new_cycle . ' billing.'];
-    }
-    if (in_array($sub['status'], ['cancelled', 'expired'], true)) {
-        http_response_code(409);
-        return ['status' => 'error', 'message' => 'Cannot change billing on a cancelled subscription.'];
-    }
-
-    // Get actual property count
-    $property_count = get_actual_property_count($pdo, $tenant_id);
-    if ($property_count === 0) {
-        $property_count = 1;
-    }
-
-    $new_amount = calculate_billing_amount($sub['plan'], $property_count, $new_cycle);
-
-    try {
-        $pdo->beginTransaction();
-
-        // Void any pending invoices from the old cycle
-        void_pending_invoices($pdo, $tenant_id, (int) $sub['id']);
-
-        $pdo->prepare(
-            'UPDATE saas_subscriptions SET billing_cycle = ?, amount = ?, updated_at = NOW() WHERE id = ? AND tenant_id = ?'
-        )->execute([$new_cycle, $new_amount, $sub['id'], $tenant_id]);
-        $pdo->commit();
-    } catch (\Throwable $e) {
-        $pdo->rollBack();
-        error_log('SaaS change_billing_cycle failed: ' . $e->getMessage());
-        http_response_code(500);
-        return ['status' => 'error', 'message' => 'Failed to change billing cycle.'];
-    }
-
-    return [
-        'status'  => 'success',
-        'message' => 'Billing cycle changed to ' . $new_cycle . '. New rate: PHP '
-                     . number_format((float) $new_amount, 2) . '.',
-        'data'    => [
-            'billing_cycle' => $new_cycle,
-            'amount'        => $new_amount,
-            'plan'          => $sub['plan'],
-        ],
-    ];
-}
-
-/**
  * Cancel subscription. Remains active until current_period_end.
  *
  * @param PDO   $pdo
@@ -1167,111 +1053,25 @@ function handle_saas_cancel_subscription(PDO $pdo, int $tenant_id, array $data):
 }
 
 /**
- * Create a ₱1 PayMongo checkout session to validate and save a card.
- * On successful payment (webhook), the card is saved, locked, and a trialing
- * subscription is created with the selected plan and billing cycle.
- *
- * @param PDO   $pdo
- * @param int   $tenant_id
- * @param array $data {plan: string, billing_cycle: string}
- * @return array{status: string, data?: array, message?: string}
+ * True only in the test suite, which swaps the gateway call for a fake. Both conditions must hold;
+ * neither can be set by a web request.
  */
-function handle_saas_validate_card(PDO $pdo, int $tenant_id, array $data): array {
-    $pm = get_paymongo_keys();
-    $secret_key = $pm['secret_key'];
+function saas_paymongo_stubbed(): bool {
+    return getenv('HOAPH_PAYMONGO_STUB') === '1'
+        && isset($GLOBALS['hoaph_paymongo_stub'])
+        && is_callable($GLOBALS['hoaph_paymongo_stub']);
+}
 
-    if ($secret_key === '') {
-        http_response_code(503);
-        return ['status' => 'error', 'message' => 'Payment processing is not yet configured. Please contact support.'];
+/**
+ * Create a PayMongo checkout session.
+ *
+ * @param array<string,mixed> $payload
+ * @return array{http:int,body:?array,raw:string,error:string}
+ */
+function saas_paymongo_create_checkout_session(string $secret_key, array $payload): array {
+    if (saas_paymongo_stubbed()) {
+        return ($GLOBALS['hoaph_paymongo_stub'])($payload);
     }
-
-    // Validate plan and cycle
-    $plan  = normalize_plan_key($data['plan'] ?? 'community');
-    $cycle = trim($data['billing_cycle'] ?? 'monthly');
-    $allowed_cycles = ['monthly', 'quarterly', 'annual'];
-    if (!in_array($cycle, $allowed_cycles, true)) {
-        $cycle = 'monthly';
-    }
-
-    // Check tenant doesn't already have a subscription
-    $sub_stmt = $pdo->prepare(
-        "SELECT id FROM saas_subscriptions WHERE tenant_id = ? AND status NOT IN ('cancelled','expired') LIMIT 1"
-    );
-    $sub_stmt->execute([$tenant_id]);
-    if ($sub_stmt->fetch()) {
-        http_response_code(409);
-        return ['status' => 'error', 'message' => 'You already have an active subscription.'];
-    }
-
-    // Check tenant already has a validated card
-    $card_stmt = $pdo->prepare(
-        'SELECT id FROM saas_payment_methods WHERE tenant_id = ? AND is_locked = 1 LIMIT 1'
-    );
-    $card_stmt->execute([$tenant_id]);
-    if ($card_stmt->fetch()) {
-        http_response_code(409);
-        return ['status' => 'error', 'message' => 'You already have a validated payment method. Please choose a plan to subscribe.'];
-    }
-
-    // Rate limit: max 5 validation attempts per tenant per hour
-    $rate_stmt = $pdo->prepare(
-        "SELECT COUNT(*) FROM saas_invoices
-         WHERE tenant_id = ? AND description = 'Card validation' AND created_at > DATE_SUB(NOW(), INTERVAL 1 HOUR)"
-    );
-    $rate_stmt->execute([$tenant_id]);
-    if ((int) $rate_stmt->fetchColumn() >= 5) {
-        http_response_code(429);
-        return ['status' => 'error', 'message' => 'Too many validation attempts. Please try again later.'];
-    }
-
-    $cfg = require '/etc/hoaph-saas/config.php';
-
-    // Create a ₱1 validation invoice (wrap in transaction for invoice number generation)
-    $pdo->beginTransaction();
-    $inv_number = generate_invoice_number($pdo);
-    $pdo->prepare(
-        'INSERT INTO saas_invoices
-         (tenant_id, subscription_id, invoice_number, amount, currency, status,
-          description, billing_period_start, billing_period_end, due_date)
-         VALUES (?, NULL, ?, ?, ?, ?, ?, CURDATE(), CURDATE(), CURDATE())'
-    )->execute([
-        $tenant_id, $inv_number, '1.00', 'PHP', 'pending', 'Card validation',
-    ]);
-    $invoice_id = (int) $pdo->lastInsertId();
-    $pdo->commit();
-
-    // ₱1 = 100 centavos
-    $amount_centavos = 100;
-
-    $checkout_payload = [
-        'data' => [
-            'attributes' => [
-                'send_email_receipt' => false,
-                'show_description'   => true,
-                'show_line_items'    => true,
-                'description'        => 'HOA PH — Card Validation (₱1.00)',
-                'line_items'         => [[
-                    'currency'    => 'PHP',
-                    'amount'      => $amount_centavos,
-                    'description' => 'Card validation — this ₱1.00 charge confirms your payment method.',
-                    'name'        => 'Payment Method Validation',
-                    'quantity'    => 1,
-                ]],
-                'payment_method_types' => ['card', 'gcash', 'grab_pay', 'paymaya', 'qrph'],
-                'success_url' => rtrim($cfg['app_url'], '/') . '/#billing?payment=card_validated',
-                'cancel_url'  => rtrim($cfg['app_url'], '/') . '/#billing?payment=cancelled',
-                'metadata'    => [
-                    'tenant_id'       => $tenant_id,
-                    'invoice_id'      => $invoice_id,
-                    'type'            => 'card_validation',
-                    'plan'            => $plan,
-                    'billing_cycle'   => $cycle,
-                ],
-            ],
-        ],
-    ];
-
-    // Call PayMongo Checkout Sessions API
     $ch = curl_init('https://api.paymongo.com/v1/checkout_sessions');
     curl_setopt_array($ch, [
         CURLOPT_POST           => true,
@@ -1281,127 +1081,45 @@ function handle_saas_validate_card(PDO $pdo, int $tenant_id, array $data): array
             'Accept: application/json',
             'Authorization: Basic ' . base64_encode($secret_key . ':'),
         ],
-        CURLOPT_POSTFIELDS => json_encode($checkout_payload),
+        CURLOPT_POSTFIELDS => json_encode($payload),
         CURLOPT_TIMEOUT    => 30,
     ]);
     $response = curl_exec($ch);
-    $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $curl_error = curl_error($ch);
+    $http     = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $error    = curl_error($ch);
     curl_close($ch);
-
-    if ($curl_error !== '') {
-        error_log('PayMongo curl error (validate_card): ' . $curl_error);
-        http_response_code(502);
-        return ['status' => 'error', 'message' => 'Payment gateway unavailable. Try again later.'];
-    }
-
-    $result = json_decode($response, true);
-    if ($http_code < 200 || $http_code >= 300 || !isset($result['data']['attributes']['checkout_url'])) {
-        error_log('PayMongo validate_card error: HTTP ' . $http_code . ' — ' . $response);
-        http_response_code(502);
-        return ['status' => 'error', 'message' => 'Could not create checkout session. Try again later.'];
-    }
-
-    $checkout_url = $result['data']['attributes']['checkout_url'];
-    $session_id   = $result['data']['id'] ?? '';
-
-    // Store the gateway reference on the invoice
-    $pdo->prepare('UPDATE saas_invoices SET gateway_invoice_id = ?, updated_at = NOW() WHERE id = ?')
-        ->execute([$session_id, $invoice_id]);
-
-    return [
-        'status' => 'success',
-        'data'   => [
-            'checkout_url' => $checkout_url,
-            'session_id'   => $session_id,
-            'invoice_id'   => $invoice_id,
-        ],
-    ];
+    $raw = is_string($response) ? $response : '';
+    return ['http' => $http, 'body' => json_decode($raw, true), 'raw' => $raw, 'error' => $error];
 }
 
 /**
- * Redeem the one-time migration promo code (SWITCH2HOAPH). Grants the tenant
- * SAAS_MIGRATION_CREDIT_MONTHS months of free Community-plan base fee, applied
- * to the next invoice generated via handle_saas_create_checkout.
+ * Create a PayMongo checkout session for the next month of service.
  *
- * Eligibility:
- *   - Tenant must not have already redeemed the credit (one-time per tenant).
- *   - Tenant must have at least SAAS_MIGRATION_CREDIT_MIN_PROPERTIES properties.
- *   - Code must match SAAS_MIGRATION_CODE (case-insensitive).
+ * The bill is always worked out here and never taken from the request: the live property count
+ * (own registry plus linked HOAs) x PHP 5.00. A refused request (count unreadable, no properties,
+ * below the gateway minimum) creates nothing: no subscription, no invoice, no gateway call. Paying
+ * never changes the subscription's status; only the verified payment webhook does that.
  *
  * @param PDO   $pdo
  * @param int   $tenant_id
- * @param array $data  {code: string, csrf_token: string}
- * @return array{status: string, data?: array, message?: string}
- */
-function handle_saas_apply_migration_credit(PDO $pdo, int $tenant_id, array $data): array {
-    $code = strtoupper(trim((string) ($data['code'] ?? '')));
-    if ($code === '' || !hash_equals(SAAS_MIGRATION_CODE, $code)) {
-        http_response_code(400);
-        return ['status' => 'error', 'message' => 'Invalid promo code.'];
-    }
-
-    $property_count = get_actual_property_count($pdo, $tenant_id);
-    if ($property_count < SAAS_MIGRATION_CREDIT_MIN_PROPERTIES) {
-        http_response_code(403);
-        return [
-            'status'  => 'error',
-            'message' => 'Migration credit requires at least '
-                       . SAAS_MIGRATION_CREDIT_MIN_PROPERTIES
-                       . ' properties. You currently have ' . $property_count . '.',
-        ];
-    }
-
-    // Atomic conditional redemption: stamp `migration_credit_used_at` immediately
-    // so a second concurrent call cannot pass eligibility. Two competing requests
-    // race on the same row; only one rowCount() === 1 succeeds.
-    $upd = $pdo->prepare(
-        'UPDATE saas_tenants
-         SET migration_credit_months  = ?,
-             migration_credit_used_at = NOW(),
-             updated_at               = NOW()
-         WHERE id = ?
-           AND migration_credit_months = 0
-           AND migration_credit_used_at IS NULL'
-    );
-    $upd->execute([SAAS_MIGRATION_CREDIT_MONTHS, $tenant_id]);
-    if ($upd->rowCount() === 0) {
-        // Either the tenant doesn't exist, or the credit was already redeemed
-        // (possibly by a concurrent request that won the race).
-        $check = $pdo->prepare('SELECT id FROM saas_tenants WHERE id = ? LIMIT 1');
-        $check->execute([$tenant_id]);
-        if (!$check->fetch()) {
-            http_response_code(404);
-            return ['status' => 'error', 'message' => 'Tenant not found.'];
-        }
-        http_response_code(409);
-        return ['status' => 'error', 'message' => 'Migration credit has already been redeemed for this account.'];
-    }
-
-    return [
-        'status' => 'success',
-        'data'   => [
-            'credit_months'    => SAAS_MIGRATION_CREDIT_MONTHS,
-            'monthly_estimate' => compute_monthly_base_amount($property_count),
-            'message'          => SAAS_MIGRATION_CREDIT_MONTHS
-                                . ' months of Community plan credit applied. It will be deducted from your next invoice.',
-        ],
-    ];
-}
-
-/**
- * Create a PayMongo checkout session for paying an invoice or activating subscription.
- *
- * @param PDO   $pdo
- * @param int   $tenant_id
- * @param array $data {invoice_id?: int, payment_method?: string, csrf_token: string}
- * @return array{status: string, data?: array, message?: string}
+ * @param array $data {invoice_id?: int, csrf_token: string}; plan and billing_cycle are ignored
+ * @return array{status: string, data?: array, message?: string, code?: string}
  */
 function handle_saas_create_checkout(PDO $pdo, int $tenant_id, array $data): array {
+    // 1. What is the bill? Settled before anything that could create a row or call the gateway.
+    $property_count = get_actual_property_count($pdo, $tenant_id);
+    $block = saas_checkout_block($property_count);
+    if ($block !== null) {
+        http_response_code($block['http']);
+        return ['status' => 'error', 'code' => $block['code'], 'message' => $block['message']];
+    }
+    $property_count = (int) $property_count;
+    $amount         = compute_monthly_base_amount($property_count);
+
     $pm = get_paymongo_keys();
     $secret_key = $pm['secret_key'];
 
-    if ($secret_key === '') {
+    if ($secret_key === '' && !saas_paymongo_stubbed()) {
         http_response_code(503);
         return [
             'status'  => 'error',
@@ -1420,262 +1138,105 @@ function handle_saas_create_checkout(PDO $pdo, int $tenant_id, array $data): arr
         return ['status' => 'error', 'message' => 'Too many checkout attempts. Please try again later.'];
     }
 
-    // Determine what we're paying for
-    $invoice_id = (int) ($data['invoice_id'] ?? 0);
     // QR Ph only until DTI/BIR documents are approved for card/ewallet payments
     $payment_types = ['qrph'];
-
-    // Get the subscription
-    // Load config for app_url
     $cfg = require '/etc/hoaph-saas/config.php';
+    $app_url = rtrim((string) ($cfg['app_url'] ?? 'https://hoaph.site'), '/');
 
-    $stmt = $pdo->prepare(
-        'SELECT id, plan, billing_cycle, amount, status, trial_ends_at, current_period_end, property_count
-         FROM saas_subscriptions WHERE tenant_id = ? ORDER BY id DESC LIMIT 1'
-    );
-    $stmt->execute([$tenant_id]);
-    $sub = $stmt->fetch();
-
-    // If no subscription exists, create one from the requested plan + cycle
-    if (!$sub) {
-        $new_plan  = normalize_plan_key($data['plan'] ?? 'community');
-        $new_cycle = $data['billing_cycle'] ?? 'monthly';
-
-        $allowed_cycles = ['monthly', 'quarterly', 'annual'];
-        if (!in_array($new_cycle, $allowed_cycles, true)) {
-            $new_cycle = 'monthly';
-        }
-
-        // Get actual property count from tenant database
-        $property_count = get_actual_property_count($pdo, $tenant_id);
-        if ($property_count === 0) {
-            $property_count = 1; // Minimum for calculation
-        }
-
-        // Create subscription — stays trialing until payment is confirmed via webhook
-        $now = date('Y-m-d H:i:s');
-        $period_end_str = calculate_period_end($now, $new_cycle);
-        $billing_amount = calculate_billing_amount($new_plan, $property_count, $new_cycle);
-
-        $pdo->prepare(
-            'INSERT INTO saas_subscriptions
-             (tenant_id, plan, billing_cycle, status, amount, currency,
-              current_period_start, current_period_end, property_count)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        )->execute([
-            $tenant_id, $new_plan, $new_cycle, 'trialing', $billing_amount, 'PHP',
-            $now, $period_end_str, $property_count,
-        ]);
-
-        // Update tenant plan to match
-        $pdo->prepare('UPDATE saas_tenants SET plan = ?, updated_at = NOW() WHERE id = ?')
-            ->execute([$new_plan, $tenant_id]);
-
-        // Populate $sub so the checkout code below can reference it
-        $sub = [
-            'id'              => (int) $pdo->lastInsertId(),
-            'plan'            => $new_plan,
-            'billing_cycle'   => $new_cycle,
-            'status'          => 'trialing',
-            'amount'          => $billing_amount,
-            'property_count'  => $property_count,
-            'current_period_end' => $period_end_str,
-        ];
-
-        // Fall through to create invoice and redirect to PayMongo checkout.
-        // Subscription only activates after successful payment (webhook).
-    }
-
-    // Get or create invoice
+    // 2. A pending invoice the customer asks to pay again is reused only if it still matches
+    //    today's bill; anything else (void, or priced on an older property count) is replaced.
+    $invoice_id = (int) ($data['invoice_id'] ?? 0);
+    $inv_number = '';
+    $created_invoice = false;
     if ($invoice_id > 0) {
         $stmt = $pdo->prepare(
             'SELECT id, amount, status, invoice_number
              FROM saas_invoices WHERE id = ? AND tenant_id = ? LIMIT 1'
         );
         $stmt->execute([$invoice_id, $tenant_id]);
-        $invoice = $stmt->fetch();
-        if (!$invoice) {
+        $found = $stmt->fetch();
+        if (!$found) {
             http_response_code(404);
             return ['status' => 'error', 'message' => 'Invoice not found.'];
         }
-        if ($invoice['status'] === 'paid') {
+        if ($found['status'] === 'paid') {
             http_response_code(409);
             return ['status' => 'error', 'message' => 'Invoice is already paid.'];
         }
-        $amount = $invoice['amount'];
-        $description = 'HOA PH — Invoice ' . $invoice['invoice_number'];
-    } else {
-        // Create an invoice for the current subscription period
-        // If subscription was in trial, transition it to active and recalculate based on current property count
-        $property_count = $sub['property_count'] ?? get_actual_property_count($pdo, $tenant_id);
-        if ($property_count === 0) {
-            $property_count = 1;
+        if ($found['status'] === 'pending' && bccomp((string) $found['amount'], $amount, 2) === 0) {
+            $inv_number = (string) $found['invoice_number'];
+        } else {
+            $invoice_id = 0;
         }
+    }
 
-        $amount = calculate_billing_amount($sub['plan'], $property_count, $sub['billing_cycle']);
-
-        // ── Migration credit (transactional, race-safe) ────────────────
-        // Wrap the credit read + decrement + invoice insert in a single
-        // transaction. We SELECT … FOR UPDATE the tenant row so two concurrent
-        // checkout attempts cannot both consume the same credit balance, and
-        // we use a conditional UPDATE (WHERE migration_credit_months >= ?) as
-        // a defense-in-depth gate even if the lock is bypassed by an engine
-        // mismatch (e.g., MyISAM table accidentally migrated).
-        $pdo->beginTransaction();
-        $credit_committed = false;
-
+    // 3. Otherwise make this month's invoice (and the subscription row, if the HOA has none yet).
+    if ($invoice_id === 0) {
         try {
-            $credit_stmt = $pdo->prepare(
-                'SELECT migration_credit_months, migration_credit_used_at
-                 FROM saas_tenants WHERE id = ? FOR UPDATE'
+            $pdo->beginTransaction();
+
+            $stmt = $pdo->prepare(
+                'SELECT id FROM saas_subscriptions WHERE tenant_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE'
             );
-            $credit_stmt->execute([$tenant_id]);
-            $credit_row    = $credit_stmt->fetch() ?: ['migration_credit_months' => 0, 'migration_credit_used_at' => null];
-            $credit_months = (int) ($credit_row['migration_credit_months'] ?? 0);
-            $credit_used   = 0;
-            $credit_amount = '0.00';
-
-            if ($credit_months > 0) {
-                $cycle_months  = match ($sub['billing_cycle']) {
-                    'quarterly' => 3,
-                    'annual'    => 12,
-                    default     => 1,
-                };
-                $credit_used   = min($credit_months, $cycle_months);
-                $monthly_base  = compute_monthly_base_amount((int) $property_count);
-                $credit_amount = bcmul((string) $credit_used, $monthly_base, 2);
-                if (bccomp($credit_amount, $amount, 2) > 0) {
-                    $credit_amount = $amount;
-                }
-                $amount = bcsub($amount, $credit_amount, 2);
-                if (bccomp($amount, '0', 2) < 0) {
-                    $amount = '0.00';
-                }
-
-                // Atomic decrement gated on the still-available balance.
-                $first_use_sql = $credit_row['migration_credit_used_at'] === null
-                    ? ', migration_credit_used_at = NOW()'
-                    : '';
-                $dec = $pdo->prepare(
-                    "UPDATE saas_tenants
-                     SET migration_credit_months = migration_credit_months - ?{$first_use_sql},
-                         updated_at = NOW()
-                     WHERE id = ? AND migration_credit_months >= ?"
-                );
-                $dec->execute([$credit_used, $tenant_id, $credit_used]);
-                if ($dec->rowCount() === 0) {
-                    // Lost the race or concurrent decrement happened. Recompute
-                    // amount without credit and proceed without applying any.
-                    $pdo->rollBack();
-                    $pdo->beginTransaction();
-                    $credit_used   = 0;
-                    $credit_amount = '0.00';
-                    $amount = calculate_billing_amount($sub['plan'], $property_count, $sub['billing_cycle']);
-                }
-            }
+            $stmt->execute([$tenant_id]);
+            $sub_id = (int) $stmt->fetchColumn();
 
             $now = date('Y-m-d H:i:s');
-            $period_start = $now;
-            $period_end_str = calculate_period_end($now, $sub['billing_cycle']);
-            $period_end = date('Y-m-d', strtotime($period_end_str));
-            $due_date = date('Y-m-d', strtotime('+7 days'));
-            $inv_number = generate_invoice_number($pdo);
-
-            // Transition subscription from trialing → active if needed
-            if ($sub['status'] === 'trialing') {
+            if ($sub_id === 0) {
+                // Same shape as create_trial_subscription: it stays 'trialing', with the tenant's real
+                // trial dates, until the payment webhook confirms money was received.
+                $tr = $pdo->prepare('SELECT trial_ends_at FROM saas_tenants WHERE id = ? LIMIT 1');
+                $tr->execute([$tenant_id]);
+                $trial_end = (string) ($tr->fetchColumn() ?: $now);
+                $setup_end = date('Y-m-d H:i:s', strtotime($trial_end . ' +' . SAAS_SETUP_GRACE_DAYS . ' days'));
                 $pdo->prepare(
-                    'UPDATE saas_subscriptions 
-                     SET status = ?, amount = ?, property_count = ?, current_period_start = ?, current_period_end = ?, updated_at = NOW()
-                     WHERE id = ? AND tenant_id = ?'
+                    'INSERT INTO saas_subscriptions
+                     (tenant_id, plan, billing_cycle, status, amount, currency, trial_ends_at,
+                      current_period_start, current_period_end, property_count)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
                 )->execute([
-                    'active', $amount, $property_count, $period_start, $period_end_str, $sub['id'], $tenant_id
+                    $tenant_id, 'community', 'monthly', 'trialing', $amount, 'PHP',
+                    $trial_end, $trial_end, $setup_end, $property_count,
                 ]);
+                $sub_id = (int) $pdo->lastInsertId();
+            } else {
+                // Informational only: status and period dates are left alone until payment is confirmed.
+                $pdo->prepare(
+                    'UPDATE saas_subscriptions SET amount = ?, property_count = ?, updated_at = NOW()
+                     WHERE id = ? AND tenant_id = ?'
+                )->execute([$amount, $property_count, $sub_id, $tenant_id]);
             }
 
-            $description_label = ucfirst($sub['plan']) . ' plan — ' . ucfirst($sub['billing_cycle']);
-            if ($credit_used > 0) {
-                $description_label .= ' (migration credit ' . $credit_used . ' mo applied: −₱' . $credit_amount . ')';
-            }
-
-            $invoice_status = bccomp($amount, '0', 2) === 0 ? 'paid' : 'pending';
-
+            $period_end_str = calculate_period_end($now, 'monthly');
+            $inv_number     = generate_invoice_number($pdo);
             $pdo->prepare(
                 'INSERT INTO saas_invoices
                  (tenant_id, subscription_id, invoice_number, amount, currency, status,
                   description, billing_period_start, billing_period_end, due_date, paid_at, property_count)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )->execute([
-                $tenant_id, $sub['id'], $inv_number, $amount, 'PHP', $invoice_status,
-                $description_label,
-                date('Y-m-d', strtotime($period_start)), $period_end, $due_date,
-                $invoice_status === 'paid' ? $now : null,
-                $property_count,
+                $tenant_id, $sub_id, $inv_number, $amount, 'PHP', 'pending',
+                'Community plan — Monthly: ' . $property_count . ' properties × ₱' . SAAS_PRICE_PER_PROPERTY,
+                date('Y-m-d', strtotime($now)), date('Y-m-d', strtotime($period_end_str)),
+                date('Y-m-d', strtotime('+7 days')), null, $property_count,
             ]);
             $invoice_id = (int) $pdo->lastInsertId();
-            $description = 'HOA PH — Invoice ' . $inv_number;
-
-            // If credit covered the entire invoice, record a synthetic payment
-            // (audit-trail integrity), activate subscription, and skip PayMongo.
-            if ($invoice_status === 'paid') {
-                $pdo->prepare(
-                    'INSERT INTO saas_payments
-                     (tenant_id, invoice_id, amount, currency, payment_method, status,
-                      gateway_payment_id, paid_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, NOW())'
-                )->execute([
-                    $tenant_id, $invoice_id, $credit_amount, 'PHP',
-                    'migration_credit', 'paid', 'CREDIT-' . $inv_number,
-                ]);
-
-                $pdo->prepare(
-                    "UPDATE saas_subscriptions
-                     SET status = 'active', current_period_start = ?, current_period_end = ?, updated_at = NOW()
-                     WHERE id = ? AND tenant_id = ?"
-                )->execute([$period_start, $period_end_str, $sub['id'], $tenant_id]);
-
-                $pdo->prepare("UPDATE saas_tenants SET status = 'active', updated_at = NOW() WHERE id = ?")
-                    ->execute([$tenant_id]);
-
-                $pdo->commit();
-                $credit_committed = true;
-
-                error_log(sprintf(
-                    'SaaS migration credit fully covered invoice: tenant=%d invoice=%d months=%d amount=%s',
-                    $tenant_id,
-                    $invoice_id,
-                    $credit_used,
-                    $credit_amount
-                ));
-
-                return [
-                    'status' => 'success',
-                    'data'   => [
-                        'checkout_url'    => null,
-                        'invoice_id'      => $invoice_id,
-                        'paid_by_credit'  => true,
-                        'credit_applied'  => $credit_amount,
-                        'months_credited' => $credit_used,
-                        'message'         => 'Invoice fully paid by migration credit. Subscription activated.',
-                    ],
-                ];
-            }
-
+            $created_invoice = true;
             $pdo->commit();
-            $credit_committed = true;
-        } finally {
-            if (!$credit_committed && $pdo->inTransaction()) {
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
+            error_log('SaaS create_checkout failed: ' . $e->getMessage());
+            http_response_code(500);
+            return ['status' => 'error', 'message' => 'Could not prepare your invoice. Please try again.'];
         }
     }
 
+    $description = 'HOA PH — Invoice ' . $inv_number;
+
     // Amount in centavos (PayMongo uses smallest currency unit)
     $amount_centavos = (int) bcmul($amount, '100', 0);
-
-    // Get tenant info for checkout metadata
-    $stmt = $pdo->prepare('SELECT hoa_name, slug FROM saas_tenants WHERE id = ? LIMIT 1');
-    $stmt->execute([$tenant_id]);
-    $tenant = $stmt->fetch();
 
     $checkout_payload = [
         'data' => [
@@ -1688,48 +1249,40 @@ function handle_saas_create_checkout(PDO $pdo, int $tenant_id, array $data): arr
                     'currency'    => 'PHP',
                     'amount'      => $amount_centavos,
                     'description' => $description,
-                    'name'        => ucfirst($sub['plan']) . ' Plan — ' . ucfirst($sub['billing_cycle']),
+                    'name'        => 'Community plan — Monthly (' . $property_count . ' properties × ₱' . SAAS_PRICE_PER_PROPERTY . ')',
                     'quantity'    => 1,
                 ]],
                 'payment_method_types' => $payment_types,
-                'success_url' => rtrim($cfg['app_url'], '/') . '/#billing?payment=success',
-                'cancel_url'  => rtrim($cfg['app_url'], '/') . '/#billing?payment=cancelled',
+                'success_url' => $app_url . '/#billing?payment=success',
+                'cancel_url'  => $app_url . '/#billing?payment=cancelled',
                 'metadata'    => [
                     'tenant_id'  => $tenant_id,
                     'invoice_id' => $invoice_id,
-                    'plan'       => $sub['plan'],
+                    'plan'       => 'community',
                 ],
             ],
         ],
     ];
 
-    // Call PayMongo Checkout Sessions API
-    $ch = curl_init('https://api.paymongo.com/v1/checkout_sessions');
-    curl_setopt_array($ch, [
-        CURLOPT_POST           => true,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_HTTPHEADER     => [
-            'Content-Type: application/json',
-            'Accept: application/json',
-            'Authorization: Basic ' . base64_encode($secret_key . ':'),
-        ],
-        CURLOPT_POSTFIELDS => json_encode($checkout_payload),
-        CURLOPT_TIMEOUT    => 30,
-    ]);
-    $response = curl_exec($ch);
-    $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    $curl_error = curl_error($ch);
-    curl_close($ch);
+    $gw = saas_paymongo_create_checkout_session($secret_key, $checkout_payload);
+    $void_new_invoice = function () use ($pdo, $created_invoice, $invoice_id, $tenant_id): void {
+        if ($created_invoice) {
+            $pdo->prepare("UPDATE saas_invoices SET status = 'void', updated_at = NOW() WHERE id = ? AND tenant_id = ? AND status = 'pending'")
+                ->execute([$invoice_id, $tenant_id]);
+        }
+    };
 
-    if ($curl_error !== '') {
-        error_log('PayMongo curl error: ' . $curl_error);
+    if ($gw['error'] !== '') {
+        error_log('PayMongo curl error: ' . $gw['error']);
+        $void_new_invoice();
         http_response_code(502);
         return ['status' => 'error', 'message' => 'Payment gateway unavailable. Try again later.'];
     }
 
-    $result = json_decode($response, true);
-    if ($http_code < 200 || $http_code >= 300 || !isset($result['data']['attributes']['checkout_url'])) {
-        error_log('PayMongo checkout error: HTTP ' . $http_code . ' — ' . $response);
+    $result = $gw['body'];
+    if ($gw['http'] < 200 || $gw['http'] >= 300 || !isset($result['data']['attributes']['checkout_url'])) {
+        error_log('PayMongo checkout error: HTTP ' . $gw['http'] . ' — ' . $gw['raw']);
+        $void_new_invoice();
         http_response_code(502);
         return ['status' => 'error', 'message' => 'Could not create checkout session. Try again later.'];
     }
@@ -1744,9 +1297,11 @@ function handle_saas_create_checkout(PDO $pdo, int $tenant_id, array $data): arr
     return [
         'status' => 'success',
         'data'   => [
-            'checkout_url' => $checkout_url,
-            'session_id'   => $session_id,
-            'invoice_id'   => $invoice_id,
+            'checkout_url'   => $checkout_url,
+            'session_id'     => $session_id,
+            'invoice_id'     => $invoice_id,
+            'amount'         => $amount,
+            'property_count' => $property_count,
         ],
     ];
 }
@@ -1917,10 +1472,6 @@ function process_payment_success(PDO $pdo, array $resource): array {
         return ['status' => 'success', 'message' => 'Missing metadata — logged.'];
     }
 
-    // ── Card validation flow — save card + create subscription ────────────
-    if (($metadata['type'] ?? '') === 'card_validation') {
-        return process_card_validation($pdo, $resource, $metadata);
-    }
 
     $payment_id     = $resource['id'] ?? '';
     $payment_intent = $resource['attributes']['payment_intent']['id'] ?? '';
@@ -2092,19 +1643,13 @@ function process_payment_success(PDO $pdo, array $resource): array {
             }
         }
 
-        // Ensure tenant is active
-        $pdo->prepare("UPDATE saas_tenants SET status = 'active', updated_at = NOW() WHERE id = ?")
+        // Ensure tenant is active (and on the Community plan once money has actually arrived)
+        $pdo->prepare("UPDATE saas_tenants SET status = 'active', plan = 'community', updated_at = NOW() WHERE id = ?")
             ->execute([$tenant_id]);
 
-        // Extend trial by +15 days on first payment (subscription was trialing → active)
+        // First payment: the subscription has just gone from trialing to active. The tenant's own trial
+        // dates are left exactly as they were (no bonus days).
         if ($sub && $sub['status'] === 'trialing') {
-            $pdo->prepare(
-                'UPDATE saas_tenants
-                 SET trial_ends_at = DATE_ADD(GREATEST(COALESCE(trial_ends_at, NOW()), NOW()), INTERVAL 15 DAY),
-                     updated_at = NOW()
-                 WHERE id = ?'
-            )->execute([$tenant_id]);
-
             // Clear subscription cache so tenant resolver picks up new state
             $slug_stmt = $pdo->prepare('SELECT slug FROM saas_tenants WHERE id = ? LIMIT 1');
             $slug_stmt->execute([$tenant_id]);
@@ -2169,152 +1714,6 @@ function process_payment_failed(PDO $pdo, array $resource): array {
     )->execute([$tenant_id]);
 
     return ['status' => 'success', 'message' => 'Failure recorded.'];
-}
-
-/**
- * Process a successful card validation payment (₱1 charge).
- * Saves card details, creates a trialing subscription, and locks the card.
- *
- * @param PDO   $pdo
- * @param array $resource  The checkout session resource
- * @param array $metadata  Webhook metadata with plan, billing_cycle, tenant_id, invoice_id
- * @return array{status: string, message: string}
- */
-function process_card_validation(PDO $pdo, array $resource, array $metadata): array {
-    $tenant_id  = (int) ($metadata['tenant_id'] ?? 0);
-    $invoice_id = (int) ($metadata['invoice_id'] ?? 0);
-    $plan       = normalize_plan_key($metadata['plan'] ?? 'community');
-    $cycle      = $metadata['billing_cycle'] ?? 'monthly';
-
-    // Validate cycle
-    $allowed_cycles = ['monthly', 'quarterly', 'annual'];
-    if (!in_array($cycle, $allowed_cycles, true)) {
-        $cycle = 'monthly';
-    }
-
-    // Extract payment details
-    $payments_arr = $resource['attributes']['payments'] ?? [];
-    $first_pay    = $payments_arr[0] ?? [];
-    $gateway_pay_id = '';
-    if (!empty($first_pay['id']) && str_starts_with($first_pay['id'], 'pay_')) {
-        $gateway_pay_id = $first_pay['id'];
-    }
-    if ($gateway_pay_id === '') {
-        $gateway_pay_id = $resource['id'] ?? '';
-    }
-
-    try {
-        $pdo->beginTransaction();
-
-        // Race condition guard: check if subscription already exists (concurrent webhook retries)
-        $existing_sub = $pdo->prepare(
-            "SELECT id FROM saas_subscriptions WHERE tenant_id = ? AND status NOT IN ('cancelled','expired') LIMIT 1 FOR UPDATE"
-        );
-        $existing_sub->execute([$tenant_id]);
-        if ($existing_sub->fetch()) {
-            $pdo->commit();
-            return ['status' => 'success', 'message' => 'Subscription already exists.'];
-        }
-
-        // Record the ₱1 payment
-        $pdo->prepare(
-            'INSERT INTO saas_payments
-             (tenant_id, invoice_id, amount, currency, payment_method, status,
-              gateway_payment_id, paid_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, NOW())'
-        )->execute([$tenant_id, $invoice_id, '1.00', 'PHP', 'card', 'paid', $gateway_pay_id]);
-
-        // Mark validation invoice as paid
-        $pdo->prepare(
-            "UPDATE saas_invoices SET status = 'paid', paid_at = NOW(), updated_at = NOW() WHERE id = ? AND tenant_id = ?"
-        )->execute([$invoice_id, $tenant_id]);
-
-        // ── Save card details ────────────────────────────────────────────
-        $source     = $first_pay['attributes']['source'] ?? [];
-        $card_last4 = $source['last4'] ?? null;
-        $card_brand = $source['brand'] ?? null;
-        $card_exp_m = isset($source['exp_month']) ? (int) $source['exp_month'] : null;
-        $card_exp_y = isset($source['exp_year'])  ? (int) $source['exp_year']  : null;
-
-        // PayMongo may nest card details inside a 'details' key
-        if ($card_last4 === null && isset($source['details'])) {
-            $details    = $source['details'];
-            $card_last4 = $details['last4'] ?? null;
-            $card_brand = $details['brand'] ?? $card_brand;
-            $card_exp_m = isset($details['exp_month']) ? (int) $details['exp_month'] : $card_exp_m;
-            $card_exp_y = isset($details['exp_year'])  ? (int) $details['exp_year']  : $card_exp_y;
-        }
-
-        $pm_id = null;
-        if ($card_last4 !== null) {
-            // Check for duplicate card
-            $dup_stmt = $pdo->prepare(
-                'SELECT id FROM saas_payment_methods
-                 WHERE tenant_id = ? AND last4 = ? AND brand <=> ? AND type = ?
-                 LIMIT 1'
-            );
-            $dup_stmt->execute([$tenant_id, $card_last4, $card_brand, 'card']);
-            $existing = $dup_stmt->fetch();
-
-            if ($existing) {
-                $pm_id = (int) $existing['id'];
-                $pdo->prepare('UPDATE saas_payment_methods SET is_default = 0 WHERE tenant_id = ?')
-                    ->execute([$tenant_id]);
-                $pdo->prepare(
-                    'UPDATE saas_payment_methods SET is_default = 1, is_locked = 1, updated_at = NOW() WHERE id = ?'
-                )->execute([$pm_id]);
-            } else {
-                $pdo->prepare('UPDATE saas_payment_methods SET is_default = 0 WHERE tenant_id = ?')
-                    ->execute([$tenant_id]);
-
-                $label = ucfirst($card_brand ?? 'Card') . ' ending ' . $card_last4;
-                $gateway_method_ref = $source['id'] ?? ($first_pay['id'] ?? null);
-
-                $pdo->prepare(
-                    'INSERT INTO saas_payment_methods
-                     (tenant_id, type, label, last4, brand, exp_month, exp_year,
-                      is_default, is_locked, gateway_method_id)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, ?)'
-                )->execute([
-                    $tenant_id, 'card', $label, $card_last4, $card_brand,
-                    $card_exp_m, $card_exp_y, $gateway_method_ref,
-                ]);
-                $pm_id = (int) $pdo->lastInsertId();
-            }
-        }
-
-        // ── Create trialing subscription with the selected plan ──────────
-        $tenant_stmt = $pdo->prepare('SELECT trial_ends_at FROM saas_tenants WHERE id = ? LIMIT 1');
-        $tenant_stmt->execute([$tenant_id]);
-        $tenant_row = $tenant_stmt->fetch();
-
-        $trial_end = $tenant_row['trial_ends_at'] ?? date('Y-m-d H:i:s', strtotime('+14 days'));
-        $setup_end = date('Y-m-d H:i:s', strtotime($trial_end . ' +' . SAAS_SETUP_GRACE_DAYS . ' days'));
-
-        $sub_stmt = $pdo->prepare(
-            'INSERT INTO saas_subscriptions
-             (tenant_id, plan, billing_cycle, status, amount, currency, trial_ends_at,
-              current_period_start, current_period_end, property_count, payment_method_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        );
-        $sub_stmt->execute([
-            $tenant_id, $plan, $cycle, 'trialing', $billing_amount, 'PHP',
-            $trial_end, $trial_end, $setup_end, $property_count, $pm_id,
-        ]);
-
-        // Update tenant plan
-        $pdo->prepare('UPDATE saas_tenants SET plan = ?, updated_at = NOW() WHERE id = ?')
-            ->execute([$plan, $tenant_id]);
-
-        $pdo->commit();
-    } catch (\Throwable $e) {
-        $pdo->rollBack();
-        error_log('Card validation processing failed: ' . $e->getMessage());
-        http_response_code(500);
-        return ['status' => 'error', 'message' => 'Card validation processing error.'];
-    }
-
-    return ['status' => 'success', 'message' => 'Card validated and subscription created.'];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

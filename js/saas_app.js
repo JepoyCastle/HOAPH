@@ -1307,26 +1307,26 @@ const SaasApp = (() => {
                 <div><strong>Account Cancelled</strong> — Your subscription has been cancelled.
                     ${sub ? ` Access continues until ${formatDate(sub.current_period_end)}.` : ''}</div>
             </div>`;
-        } else if (!sub) {
+        } else if (!sub || sub.status === 'trialing') {
             const trialDays = Number.parseInt(dd.trial_days_left) || 0;
             if (trialDays > 0) {
                 alertBanner = `<div class="alert alert-info border-0 d-flex align-items-center justify-content-between gap-2 mb-4">
                     <div>
                         <i class="bi bi-clock-history fs-5 me-1"></i>
-                        <strong>Free Trial — ${trialDays} day${trialDays === 1 ? '' : 's'} remaining</strong> — Subscribe to a plan to extend access by 15 days.
+                        <strong>Free trial — ${trialDays} day${trialDays === 1 ? '' : 's'} left.</strong> After your trial, ₱5 per property per month.
                     </div>
                     <a href="#billing" class="btn btn-primary btn-sm fw-semibold">
-                        <i class="bi bi-credit-card me-1"></i>View Plans
+                        <i class="bi bi-credit-card me-1"></i>See billing
                     </a>
                 </div>`;
             } else {
                 alertBanner = `<div class="alert alert-warning border-0 d-flex align-items-center justify-content-between gap-2 mb-4">
                     <div>
                         <i class="bi bi-exclamation-triangle fs-5 me-1"></i>
-                        <strong>Trial Expired</strong> — Subscribe to a plan to restore access to your HOA system.
+                        <strong>Your free trial has ended.</strong> Subscribe at ₱5 per property per month to keep using your HOA system.
                     </div>
                     <a href="#billing" class="btn btn-warning btn-sm fw-semibold">
-                        <i class="bi bi-credit-card me-1"></i>Subscribe Now
+                        <i class="bi bi-credit-card me-1"></i>Subscribe
                     </a>
                 </div>`;
             }
@@ -1357,7 +1357,7 @@ const SaasApp = (() => {
         let trialHTML;
         if (isOnTrial) {
             const dangerClass = trialDaysLeft <= 3 ? 'text-danger' : '';
-            const trialMsg = sub ? 'Subscribe to extend +15 days' : '14-day free trial';
+            const trialMsg = 'Then ₱5 per property per month';
             trialHTML = `<div class="dash-stat-label">Trial remaining</div>
                <div class="dash-stat-value ${dangerClass}">${trialDaysLeft}<small class="fs-6 fw-normal text-muted ms-1">days</small></div>
                <div class="text-muted small">${trialMsg}</div>`;
@@ -1366,12 +1366,12 @@ const SaasApp = (() => {
                <div class="dash-stat-value">${subDaysLeft}<small class="fs-6 fw-normal text-muted ms-1">days</small></div>`;
         }
 
-        const propCount = stats.property_count || 0;
-        const maxProp = stats.max_properties || 0;
-        const propPct = maxProp > 0 ? Math.min(100, Math.round((propCount / maxProp) * 100)) : 0;
-        let propBarColor = '#22c55e';
-        if (propPct >= 90) propBarColor = '#ef4444';
-        else if (propPct >= 70) propBarColor = '#f59e0b';
+        // The true property count (own registry + linked HOAs); null means it could not be read just now.
+        const propCountKnown = stats.property_count !== null && stats.property_count !== undefined;
+        const propCount = propCountKnown ? Number(stats.property_count) : 0;
+        const billingInfo = dd.billing || null;
+        const estMonthly = billingInfo && billingInfo.estimated_monthly !== null && billingInfo.estimated_monthly !== undefined
+            ? billingInfo.estimated_monthly : null;
 
         const totalPaid = Number.parseFloat(stats.total_paid || 0);
         const payCount = stats.payment_count || 0;
@@ -1514,12 +1514,10 @@ const SaasApp = (() => {
                                 </div>
                             </div>
                             <div class="dash-stat-label">Properties</div>
-                            <div class="dash-stat-value">${propCount}<small class="fs-6 fw-normal text-muted ms-1">/ ${maxProp || '∞'}</small></div>
-                            <p class="text-muted small mb-0 mt-1">Community includes 500 properties at the flat price. Above that, the per-property add-on applies. 999,999 is the system maximum, not your bill.</p>
-                            ${maxProp > 0 ? `
-                            <div class="property-usage-bar">
-                                <div class="bar" style="width:${propPct}%;background:${propBarColor}"></div>
-                            </div>` : ''}
+                            <div class="dash-stat-value">${propCountKnown ? propCount.toLocaleString() : '—'}</div>
+                            <p class="text-muted small mb-0 mt-1">${propCountKnown
+                                ? 'Every property in your registry. No limit; you pay ₱5 per property per month.'
+                                : 'We could not count your properties just now. Please refresh in a moment.'}</p>
                         </div>
                     </div>
                     <div class="col-6 col-lg-3">
@@ -1530,8 +1528,8 @@ const SaasApp = (() => {
                                 </div>
                             </div>
                             <div class="dash-stat-label">Rate</div>
-                            <div class="dash-stat-value" style="font-size:1.4rem">${sub ? formatCurrency((() => { const m = {'quarterly':3,'annual':12}; const mo = m[sub.billing_cycle]||1; const mp = maxProp || 100; return (Number.parseFloat(sub.amount)/(mp*mo)).toFixed(2); })()) : '—'}</div>
-                            <div class="text-muted small">per property / mo</div>
+                            <div class="dash-stat-value" style="font-size:1.4rem">${formatCurrency(billingInfo?.price_per_property || '5.00')}</div>
+                            <div class="text-muted small">per property / mo${estMonthly !== null ? ` &middot; about ${formatCurrency(estMonthly)} a month now` : ''}</div>
                         </div>
                     </div>
                     <div class="col-6 col-lg-3">
@@ -1651,12 +1649,12 @@ const SaasApp = (() => {
                                     <span class="value text-capitalize">${sanitizeHTML(sub.plan)}</span>
                                 </div>
                                 <div class="dash-info-row">
-                                    <span class="label">Cycle</span>
-                                    <span class="value text-capitalize">${sanitizeHTML(sub.billing_cycle)}</span>
+                                    <span class="label">Billing</span>
+                                    <span class="value">Monthly</span>
                                 </div>
                                 <div class="dash-info-row">
                                     <span class="label">Rate</span>
-                                    <span class="value">${(() => { const m = {'quarterly':3,'annual':12}; const mo = m[sub.billing_cycle]||1; const mp = maxProp || 100; return formatCurrency((Number.parseFloat(sub.amount)/(mp*mo)).toFixed(2)); })()}/prop/mo</span>
+                                    <span class="value">${formatCurrency(billingInfo?.price_per_property || '5.00')}/property/month</span>
                                 </div>
                                 <div class="dash-info-row">
                                     <span class="label">Renews</span>
@@ -1671,7 +1669,7 @@ const SaasApp = (() => {
                             <div class="dash-card-body text-center py-4">
                                 <i class="bi bi-credit-card-2-front fs-1 text-muted mb-2 d-block"></i>
                                 <p class="text-muted small mb-3">No active subscription</p>
-                                <a href="#billing" class="btn btn-primary btn-sm">View Plans</a>
+                                <a href="#billing" class="btn btn-primary btn-sm">See billing</a>
                             </div>
                         </div>`}
                     </div>
@@ -1754,323 +1752,13 @@ const SaasApp = (() => {
 
     function renderSubscriptionCard(el, data) {
         const sub = data.subscription;
-        const options = data.billing_options || [];
 
-        if (!sub) {
-            // No subscription — Community plan, server-driven flat-fee + tail-tier breakdown.
-            const trialDaysLeft = data.trial_days_left || 0;
-            const propertyCount = Math.max(1, data.actual_property_count || 1);
-            const breakdown = data.pricing_breakdown || { rows: [], monthly_total: '0.00', effective_per_property: '0.00' };
-            const migrationCredit = data.migration_credit || { months_available: 0, eligible: false, min_properties: 100, redeemed_at: null };
-
-            // Build trial banner
-            let trialBannerHTML = '';
-            if (trialDaysLeft > 0) {
-                trialBannerHTML = `
-                <div class="alert alert-info border-0 mb-4" role="status">
-                    <div class="d-flex align-items-center">
-                        <div>
-                            <i class="bi bi-gift me-1" aria-hidden="true"></i>
-                            <strong>Free Trial</strong> — You have <strong>${trialDaysLeft} day${trialDaysLeft !== 1 ? 's' : ''}</strong> remaining.
-                            Subscribe to the Community plan any time to lock in your rate.
-                        </div>
-                    </div>
-                </div>`;
-            } else {
-                trialBannerHTML = `
-                <div class="alert alert-warning border-0 mb-4" role="alert">
-                    <i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>
-                    <strong>Trial Expired</strong> — Subscribe to continue using HOA PH.
-                </div>`;
-            }
-
-            const COMMUNITY_PLAN = {
-                label: 'Community',
-                tagline: 'One simple plan. Every feature included.',
-                features: [
-                    'Property & owner management',
-                    'Billing, invoicing & POS',
-                    'Statement of Account (SOA)',
-                    'Automated late penalties & arrears',
-                    'Homeowner Portal',
-                    'Guard Gate Portal with QR Ph passes',
-                    'Concerns, violations & expense tracking',
-                    'Vehicle stickers & gate passes',
-                    'Construction permits, bonds & refunds',
-                    'Full accounting suite (COA, journals, fund transfers)',
-                    'Budget, P&L, Balance Sheet & Cash Flow',
-                    'Facility bookings & maintenance dashboard',
-                    'DHSUD regulatory reports',
-                    'Up to 5 linked HOAs under one account',
-                    'Cloud hosting, SSL & daily backups',
-                    'PayMongo QR Ph payments',
-                    'Priority support',
-                ],
-            };
-            const CYCLE_META = {
-                monthly:   { label: 'Monthly',   note: '',           desc: 'Pay month to month. Flexible — cancel any time.' },
-                quarterly: { label: 'Quarterly', note: ' (10% off)', desc: 'Pay every 3 months and save 10% versus monthly billing.' },
-                annual:    { label: 'Annual',    note: ' (20% off)', desc: 'Pay once a year. Best value — save 20% versus monthly billing.' },
-            };
-
-            const state = { cycle: 'monthly', migrationApplied: migrationCredit.months_available > 0 };
-
-            // Resolve cycle pricing from the server-provided options
-            function resolveCyclePricing(cycle) {
-                const opt = options.find(o => o.plan === 'community' && o.billing_cycle === cycle);
-                const monthlyTotal = breakdown.monthly_total;
-                const cycleMonthsMap = { quarterly: 3, annual: 12 };
-                const months = cycleMonthsMap[cycle] || 1;
-                const cycleDiscountsMap = { monthly: 0, quarterly: 10, annual: 20 };
-                const discountPct = cycleDiscountsMap[cycle];
-                const grossCycle = (Number.parseFloat(monthlyTotal) * months);
-                const discountAmount = grossCycle * (discountPct / 100);
-                const finalAmount = (grossCycle - discountAmount).toFixed(2);
-                return {
-                    monthlyTotal,
-                    grossCycle: grossCycle.toFixed(2),
-                    finalAmount,
-                    discountPct,
-                    cycleLabel: CYCLE_META[cycle]?.label || cycle,
-                    flatBaseFee: opt?.flat_base_fee || '349.00',
-                    flatBaseProperties: opt?.flat_base_properties || 500,
-                };
-            }
-
-            function buildBreakdownHTML() {
-                const rows = breakdown.rows || [];
-                if (!rows.length) return '';
-                return `<div class="alert alert-light mb-3 border" role="region" aria-label="Pricing breakdown">
-                    <p class="mb-2 fw-semibold small text-muted"><i class="bi bi-calculator me-1" aria-hidden="true"></i>Pricing breakdown for ${propertyCount.toLocaleString()} propert${propertyCount === 1 ? 'y' : 'ies'}</p>
-                    <ul class="list-unstyled mb-2 small">
-                        ${rows.map(r => `
-                            <li class="d-flex justify-content-between align-items-center border-bottom py-1">
-                                <span>${sanitizeHTML(r.label)} <span class="text-muted">(${Number(r.count).toLocaleString()} ${r.count === 1 ? 'unit' : 'units'}${r.rate === 'flat' ? '' : ` × ${formatCurrency(r.rate)}`})</span></span>
-                                <span class="fw-semibold">${formatCurrency(r.amount)}</span>
-                            </li>`).join('')}
-                    </ul>
-                    <div class="d-flex justify-content-between fw-bold pt-1 small">
-                        <span>Monthly total</span>
-                        <span class="text-primary">${formatCurrency(breakdown.monthly_total)}</span>
-                    </div>
-                    <div class="text-muted mt-1" style="font-size:0.78rem">
-                        <i class="bi bi-info-circle me-1" aria-hidden="true"></i>Effective rate: ${formatCurrency(breakdown.effective_per_property)}/property/month before cycle discount
-                    </div>
-                </div>`;
-            }
-
-            function buildSummaryHTML(p) {
-                let creditNote = '';
-                if (migrationCredit.months_available > 0) {
-                    const creditMonths = migrationCredit.months_available;
-                    const cycleMonthsMap = { quarterly: 3, annual: 12 };
-                    const months = cycleMonthsMap[state.cycle] || 1;
-                    const used = Math.min(creditMonths, months);
-                    const monthlyBase = Number.parseFloat(breakdown.monthly_total);
-                    const creditAmount = (used * monthlyBase).toFixed(2);
-                    const finalAfterCredit = Math.max(0, Number.parseFloat(p.finalAmount) - Number.parseFloat(creditAmount)).toFixed(2);
-                    creditNote = `
-                        <div class="alert alert-success py-2 px-3 mb-0 small mt-2" role="status">
-                            <i class="bi bi-stars me-1" aria-hidden="true"></i>
-                            <strong>Migration credit:</strong> ${used} month${used !== 1 ? 's' : ''} (−${formatCurrency(creditAmount)}) will be applied at checkout.
-                            <strong class="ms-2">You pay: ${formatCurrency(finalAfterCredit)}</strong>
-                            ${creditMonths > used ? `<div class="mt-1 text-muted">${creditMonths - used} month${creditMonths - used !== 1 ? 's' : ''} of credit will roll over to your next invoice.</div>` : ''}
-                        </div>`;
-                }
-                return `<div class="card bg-light border-0 mb-4">
-                    <div class="card-body p-3">
-                        <div class="row g-3">
-                            <div class="col-md-6">
-                                <div class="text-muted small">Monthly Cost</div>
-                                <div class="fs-5 fw-bold text-primary">${formatCurrency(p.monthlyTotal)}</div>
-                                <div class="text-muted small">${propertyCount.toLocaleString()} propert${propertyCount === 1 ? 'y' : 'ies'} · all features included</div>
-                            </div>
-                            <div class="col-md-6">
-                                <div class="text-muted small">${p.cycleLabel} Cost</div>
-                                <div class="fs-5 fw-bold text-primary">${formatCurrency(p.finalAmount)}</div>
-                                ${p.discountPct ? `<div class="text-muted small"><s>${formatCurrency(p.grossCycle)}</s> <span class="badge bg-success">${p.discountPct}% off</span></div>` : ''}
-                            </div>
-                        </div>
-                        ${creditNote}
-                    </div>
-                </div>`;
-            }
-
-            function buildMigrationCreditHTML() {
-                if (migrationCredit.months_available > 0) {
-                    return `<div class="alert alert-success border-0 mb-4 d-flex align-items-center" role="status">
-                        <i class="bi bi-check-circle-fill me-2 fs-5" aria-hidden="true"></i>
-                        <div>
-                            <strong>Migration credit applied!</strong> ${migrationCredit.months_available} month${migrationCredit.months_available !== 1 ? 's' : ''} of free Community plan service will be deducted at checkout.
-                        </div>
-                    </div>`;
-                }
-                if (migrationCredit.redeemed_at) {
-                    return ''; // already used
-                }
-                const eligible = migrationCredit.eligible;
-                const minProps = migrationCredit.min_properties || 100;
-                return `<div class="border rounded-3 p-3 mb-4" id="migration-credit-block">
-                    <div class="d-flex justify-content-between align-items-start mb-2">
-                        <div>
-                            <strong><i class="bi bi-arrow-left-right me-1" aria-hidden="true"></i>Switching from another platform?</strong>
-                            <div class="text-muted small">Get <strong>3 months free</strong> with code <code>SWITCH2HOAPH</code>. Requires ${minProps}+ properties (you have ${propertyCount.toLocaleString()}).</div>
-                        </div>
-                        <button type="button" class="btn btn-link btn-sm p-0 ms-2" id="btn-toggle-migration-input" aria-expanded="false" aria-controls="migration-input-wrap">
-                            Have a code?
-                        </button>
-                    </div>
-                    <div id="migration-input-wrap" class="d-none">
-                        <div class="input-group input-group-sm">
-                            <input type="text" class="form-control text-uppercase" id="migration-code-input"
-                                   placeholder="SWITCH2HOAPH" maxlength="32"
-                                   aria-label="Promo code"
-                                   ${eligible ? '' : 'disabled'}>
-                            <button class="btn btn-outline-success" type="button" id="btn-apply-migration-code" ${eligible ? '' : 'disabled'}>
-                                Apply
-                            </button>
-                        </div>
-                        ${!eligible ? `<div class="text-muted small mt-2"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>You need at least ${minProps} properties to redeem this code.</div>` : ''}
-                        <div id="migration-code-feedback" class="small mt-2" aria-live="polite"></div>
-                    </div>
-                </div>`;
-            }
-
-            function renderPlanSelection() {
-                const cm = CYCLE_META[state.cycle];
-                const p  = resolveCyclePricing(state.cycle);
-
-                el.innerHTML = `
-                ${trialBannerHTML}
-                <div class="card border-0 shadow-sm">
-                    <div class="card-body p-4">
-                        <div class="d-flex align-items-center justify-content-between mb-1">
-                            <h5 class="fw-semibold mb-0">Subscribe to the Community Plan</h5>
-                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle">${formatCurrency(p.flatBaseFee)} base · up to ${Number(p.flatBaseProperties).toLocaleString()} properties</span>
-                        </div>
-                        <p class="text-muted small mb-4">${COMMUNITY_PLAN.tagline}</p>
-
-                        <!-- Features grid -->
-                        <div class="rounded-3 border px-3 py-2 mb-4 small bg-light">
-                            <div class="row g-1">
-                                ${COMMUNITY_PLAN.features.map(f => `<div class="col-md-6 d-flex align-items-start gap-1"><i class="bi bi-check-circle-fill text-success flex-shrink-0" style="margin-top:2px" aria-hidden="true"></i><span class="text-dark">${sanitizeHTML(f)}</span></div>`).join('')}
-                            </div>
-                        </div>
-
-                        <!-- Billing cycle selector -->
-                        <fieldset class="mb-4">
-                            <legend class="form-label fw-semibold mb-2 fs-6">Billing Cycle</legend>
-                            <div class="btn-group d-flex gap-2 mb-2" role="group" aria-label="Billing cycle">
-                                ${Object.entries(CYCLE_META).map(([key, meta]) =>
-                                    `<button type="button" class="btn ${key === state.cycle ? 'btn-primary' : 'btn-outline-primary'} btn-cycle-sel flex-grow-1" data-cycle="${key}" aria-pressed="${key === state.cycle}">${meta.label}${meta.note}</button>`
-                                ).join('')}
-                            </div>
-                            <div class="rounded-3 border px-3 py-2 small bg-light text-secondary">${cm.desc}</div>
-                        </fieldset>
-
-                        <!-- Property count + breakdown -->
-                        <div class="mb-3">
-                            <label class="form-label fw-semibold mb-2">
-                                Properties in your HOA: <span class="text-primary">${propertyCount.toLocaleString()}</span>
-                            </label>
-                            <div class="text-muted small mb-2">
-                                <i class="bi bi-info-circle me-1" aria-hidden="true"></i>Counted from your registered properties. Your billing reflects current property count at checkout.
-                            </div>
-                        </div>
-
-                        ${buildBreakdownHTML()}
-                        ${buildSummaryHTML(p)}
-                        ${buildMigrationCreditHTML()}
-
-                        <button class="btn btn-primary btn-lg w-100 fw-semibold btn-subscribe-now" type="button" data-cycle="${state.cycle}">
-                            <i class="bi bi-qr-code me-1" aria-hidden="true"></i>Subscribe & Pay via QR Ph
-                        </button>
-                        <div class="text-center text-muted small mt-3">
-                            <i class="bi bi-shield-lock me-1" aria-hidden="true"></i>Secure payment via PayMongo · Cancel anytime
-                        </div>
-                    </div>
-                </div>`;
-
-                // Cycle buttons
-                el.querySelectorAll('.btn-cycle-sel').forEach(btn => {
-                    btn.addEventListener('click', () => {
-                        state.cycle = btn.dataset.cycle;
-                        renderPlanSelection();
-                    });
-                });
-
-                // Migration code toggle + apply
-                const toggleBtn = el.querySelector('#btn-toggle-migration-input');
-                const wrap      = el.querySelector('#migration-input-wrap');
-                if (toggleBtn && wrap) {
-                    toggleBtn.addEventListener('click', () => {
-                        const isHidden = wrap.classList.contains('d-none');
-                        wrap.classList.toggle('d-none');
-                        toggleBtn.setAttribute('aria-expanded', String(isHidden));
-                        if (isHidden) {
-                            const input = el.querySelector('#migration-code-input');
-                            if (input && !input.disabled) input.focus();
-                        }
-                    });
-                }
-
-                const applyBtn = el.querySelector('#btn-apply-migration-code');
-                if (applyBtn) {
-                    applyBtn.addEventListener('click', async () => {
-                        const input    = el.querySelector('#migration-code-input');
-                        const feedback = el.querySelector('#migration-code-feedback');
-                        const code = (input?.value || '').trim().toUpperCase();
-                        if (!code) {
-                            feedback.innerHTML = '<span class="text-danger"><i class="bi bi-exclamation-circle me-1" aria-hidden="true"></i>Please enter a promo code.</span>';
-                            return;
-                        }
-                        feedback.innerHTML = '<span class="text-muted"><span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>Applying…</span>';
-                        setLoading(applyBtn, true);
-                        const result = await apiApplyMigrationCredit(code);
-                        setLoading(applyBtn, false);
-                        if (result?.status === 'success') {
-                            feedback.innerHTML = `<span class="text-success"><i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i>${sanitizeHTML(result.data?.message || 'Credit applied!')}</span>`;
-                            showToast('Migration credit applied successfully!', 'success');
-                            // Refresh from server so the breakdown shows the credit
-                            const fresh = await apiGetSubscription();
-                            if (fresh?.status === 'success') {
-                                renderSubscriptionCard(el, fresh.data);
-                            }
-                        } else {
-                            feedback.innerHTML = `<span class="text-danger"><i class="bi bi-exclamation-circle me-1" aria-hidden="true"></i>${sanitizeHTML(result?.message || 'Could not apply code.')}</span>`;
-                        }
-                    });
-
-                    // Allow Enter key in input to trigger apply
-                    const codeInput = el.querySelector('#migration-code-input');
-                    if (codeInput) {
-                        codeInput.addEventListener('keydown', (e) => {
-                            if (e.key === 'Enter') {
-                                e.preventDefault();
-                                applyBtn.click();
-                            }
-                        });
-                    }
-                }
-
-                // Subscribe button — direct checkout via QR Ph
-                const subBtn = el.querySelector('.btn-subscribe-now');
-                if (subBtn) {
-                    subBtn.addEventListener('click', async () => {
-                        const pricing = resolveCyclePricing(state.cycle);
-                        if (!confirm(`Subscribe to the Community plan (${pricing.cycleLabel})?\n\nYou will be charged ${formatCurrency(pricing.finalAmount)} and redirected to PayMongo to pay via QR Ph.`)) return;
-                        setLoading(subBtn, true);
-                        await startCheckout(0, 'community', state.cycle);
-                        setLoading(subBtn, false);
-                    });
-                }
-            }
-
-            renderPlanSelection();
+        if (!sub || sub.status === 'trialing') {
+            // Still on the free trial (or no subscription row yet): nothing has been paid, so show the bill.
+            renderPricingCard(el, data);
             return;
         }
 
-        const trialDaysLeft = sub.free_days_left || sub.days_remaining || 0;
         const statusBadges = {
             trialing: '<span class="badge bg-info text-dark">Free Trial</span>',
             active:   '<span class="badge bg-success">Active</span>',
@@ -2078,19 +1766,6 @@ const SaasApp = (() => {
             cancelled: '<span class="badge bg-secondary">Cancelled</span>',
             expired:  '<span class="badge bg-dark">Expired</span>',
         };
-
-        const trialHTML = sub.status === 'trialing' ? `
-            <div class="alert alert-info border-0 mb-4">
-                <div class="d-flex align-items-center justify-content-between">
-                    <div>
-                        <i class="bi bi-gift me-1"></i>
-                        <strong>Free Trial</strong> — You have <strong>${trialDaysLeft} day${trialDaysLeft !== 1 ? 's' : ''}</strong> remaining before your first payment is due. No charge until your trial ends.
-                    </div>
-                    <button class="btn btn-outline-primary btn-sm" id="btn-pay-now">
-                        <i class="bi bi-arrow-up-circle me-1"></i>Upgrade Early
-                    </button>
-                </div>
-            </div>` : '';
 
         const pastDueHTML = sub.status === 'past_due' ? `
             <div class="alert alert-danger border-0 mb-4">
@@ -2101,7 +1776,7 @@ const SaasApp = (() => {
 
         // Single Community plan — every feature is included.
         const PLAN_DISPLAY = {
-            community: { label: 'Community', color: 'primary', from: '₱349', props: 'Up to 500 properties · then ₱4/₱3 per extra property' },
+            community: { label: 'Community', color: 'primary' },
         };
         const PLAN_FEATURES = {
             community: [
@@ -2119,31 +1794,10 @@ const SaasApp = (() => {
         const planKey = 'community';
         const currentPlanDisplay = PLAN_DISPLAY[planKey];
 
-        // Effective monthly base for the current property count (server-computed).
-        const monthlyBase = data.pricing_breakdown?.monthly_total || sub.amount || '0.00';
-        const effectivePerProp = data.pricing_breakdown?.effective_per_property || '0.00';
-
-        // Per-cycle preview using the server-computed monthly base
-        const getCycleAmount = (cycle) => {
-            const months = { monthly: 1, quarterly: 3, annual: 12 }[cycle] || 1;
-            const discountPct = { monthly: 0, quarterly: 10, annual: 20 }[cycle] || 0;
-            const gross = Number.parseFloat(monthlyBase) * months;
-            return (gross * (1 - discountPct / 100)).toFixed(2);
-        };
-
-        // Migration credit balance
-        const migrationCredit = data.migration_credit || { months_available: 0, eligible: false, redeemed_at: null, min_properties: 100 };
-        const migrationCreditHTML = (() => {
-            if (migrationCredit.months_available > 0) {
-                return `<div class="alert alert-success border-0 mb-3 d-flex align-items-center" role="status">
-                    <i class="bi bi-stars me-2 fs-5" aria-hidden="true"></i>
-                    <div>
-                        <strong>${migrationCredit.months_available} month${migrationCredit.months_available !== 1 ? 's' : ''} of migration credit</strong> remaining — automatically applied to your next invoice.
-                    </div>
-                </div>`;
-            }
-            return '';
-        })();
+        // What the next payment will be: the live property count x the flat rate (server-computed).
+        const monthlyBase = data.billing?.estimated_monthly ?? data.pricing_breakdown?.monthly_total ?? '0.00';
+        const ratePerProperty = data.billing?.price_per_property || '5.00';
+        const liveCount = data.actual_property_count;
 
         // Current plan features block
         const currentFeatures = PLAN_FEATURES[planKey];
@@ -2154,22 +1808,6 @@ const SaasApp = (() => {
                     ${currentFeatures.map(f => `<div class="col-sm-6 small"><i class="bi bi-check-circle-fill text-success me-1" aria-hidden="true"></i>${sanitizeHTML(f)}</div>`).join('')}
                 </div>
             </div>`;
-
-        // Billing cycle options — show projected total at current property count
-        const cycleOptions = ['monthly', 'quarterly', 'annual'].map(c => {
-            const isActive = c === sub.billing_cycle;
-            const cycleLabels = { monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual' };
-            const cycleDiscounts = { monthly: 0, quarterly: 10, annual: 20 };
-            const label = cycleLabels[c] || c;
-            const discount = cycleDiscounts[c];
-            const saveBadge = discount > 0 ? `<span class="badge bg-success-subtle text-success border border-success-subtle ms-1" style="font-size:0.65rem">Save ${discount}%</span>` : '';
-            const projectedAmount = getCycleAmount(c);
-            return `<button type="button" class="btn btn-sm ${isActive ? 'btn-primary' : 'btn-outline-secondary'} me-2 mb-2 btn-cycle-opt"
-                            data-cycle="${c}" ${isActive ? 'disabled aria-pressed="true"' : 'aria-pressed="false"'}>
-                        ${label}${saveBadge}
-                        <br><span class="fw-normal" style="font-size:0.72rem">${formatCurrency(projectedAmount)} per ${c === 'monthly' ? 'month' : (c === 'quarterly' ? 'quarter' : 'year')}</span>
-                    </button>`;
-        }).join('');
 
         const cancelledNote = sub.status === 'cancelled'
             ? `<div class="alert alert-secondary border-0 mt-3" role="status">
@@ -2240,7 +1878,7 @@ const SaasApp = (() => {
                     ${statusBadges[sub.status] || ''}
                 </div>
 
-                ${trialHTML}${pastDueHTML}
+                ${pastDueHTML}
 
                 <div class="row mb-4">
                     <div class="col-sm-4">
@@ -2248,12 +1886,12 @@ const SaasApp = (() => {
                         <div class="fw-semibold"><span class="badge bg-${currentPlanDisplay.color}">${currentPlanDisplay.label}</span></div>
                     </div>
                     <div class="col-sm-4">
-                        <div class="text-muted small">Billing Cycle</div>
-                        <div class="fw-semibold text-capitalize">${sanitizeHTML(sub.billing_cycle)}</div>
+                        <div class="text-muted small">Billing</div>
+                        <div class="fw-semibold">Monthly</div>
                     </div>
                     <div class="col-sm-4">
                         <div class="text-muted small">Rate</div>
-                        <div class="fw-semibold">${sub.status === 'trialing' ? '<span class="text-success">Free (Trial)</span>' : `${formatCurrency(monthlyBase)} / mo<br><span class="text-muted small fw-normal">~${formatCurrency(effectivePerProp)}/property</span>`}</div>
+                        <div class="fw-semibold">${formatCurrency(monthlyBase)} / mo<br><span class="text-muted small fw-normal">${liveCount === null || liveCount === undefined ? 'property count unavailable' : Number(liveCount).toLocaleString() + ' propert' + (Number(liveCount) === 1 ? 'y' : 'ies') + ' × ' + formatCurrency(ratePerProperty)}</span></div>
                     </div>
                 </div>
                 <div class="row mb-4">
@@ -2268,12 +1906,8 @@ const SaasApp = (() => {
                 </div>
 
                 ${['cancelled', 'expired'].includes(sub.status) ? cancelledNote : `
-                ${migrationCreditHTML}
                 ${featuresHTML}
                 <hr>
-                <h6 class="fw-semibold mb-3">Change Billing Cycle</h6>
-                <p class="text-muted small mb-3">Switch to a longer billing cycle to save more. Your new rate applies at next renewal.</p>
-                <div class="mb-4" role="group" aria-label="Billing cycle options">${cycleOptions}</div>
 
                     ${linkedHoasHTML}
 
@@ -2302,22 +1936,6 @@ const SaasApp = (() => {
         }
 
         // Bind actions
-        el.querySelectorAll('.btn-cycle-opt:not([disabled])').forEach(btn => {
-            btn.addEventListener('click', async () => {
-                const cycle = btn.dataset.cycle;
-                if (!confirm(`Change billing cycle to ${cycle}? The new rate will apply at your next renewal.`)) return;
-                setLoading(btn, true);
-                const result = await apiChangeBillingCycle(cycle);
-                setLoading(btn, false);
-                if (result?.status === 'success') {
-                    showToast(result.message, 'success');
-                    await refreshSubscriptionCard();
-                } else {
-                    showToast(result?.message || 'Failed to change billing cycle.', 'danger');
-                }
-            });
-        });
-
         document.getElementById('btn-pay-now')?.addEventListener('click', () => startCheckout());
 
         document.getElementById('btn-cancel-sub')?.addEventListener('click', async () => {
@@ -2406,25 +2024,111 @@ const SaasApp = (() => {
             });
     }
 
-    async function startCheckout(invoiceId = 0, plan = '', cycle = '') {
-        showToast('Preparing your subscription…', 'warning');
-        const result = await apiCreateCheckout(invoiceId, plan, cycle);
-        if (result?.status === 'success') {
-            // Migration credit fully covered the subscription — no checkout needed.
-            if (result.data?.paid_by_credit) {
-                showToast(result.data?.message || 'Subscription activated using your migration credit!', 'success');
-                globalThis.setTimeout(() => {
-                    globalThis.location.hash = '#billing';
-                    globalThis.location.reload();
-                }, 1500);
-                return;
-            }
-            // Standard path — redirect to PayMongo for QR Ph payment.
-            if (result.data?.checkout_url) {
-                globalThis.location.href = result.data.checkout_url;
-                return;
-            }
+    // The bill in plain words. Before a first payment this is the whole billing page; the active view
+    // shows the same numbers. The property count and the total come from the server (the same counter
+    // the checkout uses), so what is shown here is what will be charged.
+    function renderPricingCard(el, data) {
+        const trialDaysLeft = Number.parseInt(data.trial_days_left ?? data.subscription?.trial_days_left, 10) || 0;
+        const graceDaysLeft = Number.parseInt(data.setup_grace_days_left ?? data.subscription?.setup_grace_days_left, 10) || 0;
+        const billing = data.billing || {};
+        const rate = billing.price_per_property || '5.00';
+        const countKnown = data.actual_property_count !== null && data.actual_property_count !== undefined;
+        const count = countKnown ? Number(data.actual_property_count) : 0;
+        const total = billing.estimated_monthly;
+        const canSubscribe = billing.can_subscribe === true;
+
+        const trialBanner = trialDaysLeft > 0
+            ? `<div class="alert alert-info border-0 mb-4" role="status">
+                   <i class="bi bi-gift me-1" aria-hidden="true"></i>
+                   <strong>Free trial</strong>: ${trialDaysLeft} day${trialDaysLeft !== 1 ? 's' : ''} left. You pay nothing until it ends.
+               </div>`
+            : `<div class="alert alert-warning border-0 mb-4" role="alert">
+                   <i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>
+                   <strong>Your free trial has ended.</strong> Subscribe to keep using HOA PH${graceDaysLeft > 0
+                       ? `; you have ${graceDaysLeft} more day${graceDaysLeft !== 1 ? 's' : ''} before access is paused`
+                       : ''}.
+               </div>`;
+
+        let yourBill;
+        if (!countKnown) {
+            yourBill = `<p class="text-muted mb-0">We could not count your properties just now, so we cannot show your total. Please refresh in a moment.</p>`;
+        } else if (count === 0) {
+            yourBill = `<p class="text-muted mb-0">There are no properties in your registry yet. Add them first: you are billed ${formatCurrency(rate)} for each property in your registry.</p>`;
+        } else {
+            yourBill = `<div class="d-flex flex-wrap align-items-baseline gap-2">
+                    <span class="fs-3 fw-bold">${formatCurrency(total)}</span><span class="text-muted">a month</span>
+                </div>
+                <div class="text-muted">${count.toLocaleString()} propert${count === 1 ? 'y' : 'ies'} × ${formatCurrency(rate)}</div>`;
         }
+        const blocked = !canSubscribe && billing.blocked_message
+            ? `<div class="alert alert-secondary border-0 mt-3 mb-0" role="status">${sanitizeHTML(billing.blocked_message)}</div>` : '';
+
+        const features = [
+            'Property & owner management',
+            'Billing, invoicing & POS, Statement of Account',
+            'Automated late penalties & arrears',
+            'Homeowner Portal and Guard Gate Portal',
+            'Concerns, violations & expense tracking',
+            'Construction permits, bonds & refunds',
+            'Accounting suite and financial reports',
+            'Facility bookings & maintenance dashboard',
+            'DHSUD regulatory reports',
+            'Up to 5 linked HOAs under one account',
+            'Cloud hosting, SSL & daily backups',
+        ];
+
+        el.innerHTML = `
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-4">
+                <div class="d-flex align-items-center justify-content-between mb-3">
+                    <h5 class="fw-semibold mb-0">Community plan</h5>
+                    <span class="badge ${trialDaysLeft > 0 ? 'bg-info text-dark' : 'bg-warning text-dark'}">${trialDaysLeft > 0 ? 'Free trial' : 'Trial ended'}</span>
+                </div>
+                ${trialBanner}
+                <div class="p-3 rounded-3 border mb-4">
+                    <div class="text-muted small mb-1">Pricing</div>
+                    <div class="fs-4 fw-bold">${formatCurrency(rate)} <span class="fs-6 fw-normal text-muted">per property per month</span></div>
+                    <div class="text-muted small">Every feature included. No setup fee, no minimum, no cap on properties.</div>
+                </div>
+                <div class="mb-4">
+                    <div class="fw-semibold small mb-2">Your HOA today</div>
+                    ${yourBill}
+                    ${blocked}
+                </div>
+                <div class="mb-4 p-3 rounded-3 border bg-light">
+                    <div class="fw-semibold small mb-2"><i class="bi bi-star-fill text-warning me-1" aria-hidden="true"></i>Everything is included:</div>
+                    <div class="row g-1">
+                        ${features.map(f => `<div class="col-sm-6 small"><i class="bi bi-check-circle-fill text-success me-1" aria-hidden="true"></i>${sanitizeHTML(f)}</div>`).join('')}
+                    </div>
+                </div>
+                <button type="button" class="btn btn-primary btn-lg w-100 fw-semibold" id="btn-subscribe-now" ${canSubscribe ? '' : 'disabled'}>
+                    <i class="bi bi-qr-code me-1" aria-hidden="true"></i>Subscribe${canSubscribe && total ? ` — ${formatCurrency(total)} / month` : ''}
+                </button>
+                <p class="text-muted small text-center mt-2 mb-0">Paid monthly by QR Ph. The property count is read again each time you pay, so the bill follows your registry.</p>
+            </div>
+        </div>`;
+
+        const subBtn = el.querySelector('#btn-subscribe-now');
+        if (subBtn && canSubscribe) {
+            subBtn.addEventListener('click', async () => {
+                const ok = confirm(`Subscribe to the Community plan?\n\nYou will pay ${formatCurrency(total)} now (${count} propert${count === 1 ? 'y' : 'ies'} × ${formatCurrency(rate)}) through QR Ph, and the same each month while your registry stays the same.`);
+                if (!ok) return;
+                setLoading(subBtn, true);
+                await startCheckout();
+                setLoading(subBtn, false);
+            });
+        }
+    }
+
+    async function startCheckout(invoiceId = 0) {
+        showToast('Preparing your payment…', 'warning');
+        const result = await apiCreateCheckout(invoiceId);
+        if (result?.status === 'success' && result.data?.checkout_url) {
+            // Pay by QR Ph on PayMongo; the payment webhook is what activates the subscription.
+            globalThis.location.href = result.data.checkout_url;
+            return;
+        }
+        // A refused checkout (no properties yet, count unavailable, below the minimum) says why, in words.
         showToast(result?.message || 'Could not create checkout session.', 'danger');
     }
 
@@ -2855,20 +2559,13 @@ const SaasApp = (() => {
     async function apiGetPaymentMethods()        { return apiCall('get_payment_methods', {}, 'GET'); }
     async function apiRemovePaymentMethod(id)     { return apiCall('remove_payment_method', { payment_method_id: id }, 'POST'); }
     async function apiSetDefaultPaymentMethod(id) { return apiCall('set_default_payment_method', { payment_method_id: id }, 'POST'); }
-    async function apiChangeBillingCycle(cycle)  { return apiCall('change_billing_cycle', { billing_cycle: cycle }, 'POST'); }
     async function apiCancelSubscription(reason) { return apiCall('cancel_subscription', { reason }, 'POST'); }
-    async function apiApplyMigrationCredit(code) { return apiCall('apply_migration_credit', { code }, 'POST'); }
         async function apiRequestLinkedHoa(hoaName, contactName, contactEmail) {
             return apiCall('request_linked_hoa', { hoa_name: hoaName, contact_name: contactName, contact_email: contactEmail }, 'POST');
         }
-    async function apiCreateCheckout(invoiceId, plan, cycle) {
-        const params = { invoice_id: invoiceId || 0 };
-        if (plan)  params.plan = plan;
-        if (cycle) params.billing_cycle = cycle;
-        return apiCall('create_checkout', params, 'POST');
-    }
-    async function apiValidateCard(plan, cycle) {
-        return apiCall('validate_card', { plan, billing_cycle: cycle }, 'POST');
+    // The bill is worked out on the server from the live property count; the client sends nothing about price.
+    async function apiCreateCheckout(invoiceId) {
+        return apiCall('create_checkout', { invoice_id: invoiceId || 0 }, 'POST');
     }
     async function apiGetRefundEstimate(invoiceId) { return apiCall('get_refund_estimate', { invoice_id: invoiceId }, 'GET'); }
     async function apiRequestRefund(invoiceId, reason, notes) {

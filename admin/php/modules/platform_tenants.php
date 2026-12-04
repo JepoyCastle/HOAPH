@@ -393,9 +393,10 @@ function handle_update_tenant(PDO $pdo, array $data): array
 
     // If plan changed, also update max_properties in the tenant's own DB
     if (isset($data['plan'])) {
-        // Single Community plan grants the platform-wide max; trial keeps a small cap.
+        // There is no property cap on any plan: 999999 is the "unlimited" marker stored in the tenant's settings.
+        // (Trial tenants used to be silently limited to 50 here; that hidden cap is gone.)
         $plan_limits = [
-            'trial'     => 50,
+            'trial'     => 999999,
             'community' => 999999,
         ];
         $max = $plan_limits[$data['plan']] ?? 999999;

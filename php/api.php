@@ -126,14 +126,14 @@ if ($method === 'POST' && !in_array($action, $csrf_exempt, true)) {
 
 // ── Enforce POST for state-changing actions ──────────────────────────────────
 $post_only_actions = ['delete_account', 'toggle_portal', 'cancel_subscription',
-                      'change_plan', 'change_billing_cycle', 'create_checkout',
-                      'validate_card', 'request_refund', 'cancel_pending_checkout',
+                      'change_plan', 'create_checkout',
+                      'request_refund', 'cancel_pending_checkout',
                       'remove_payment_method', 'set_default_payment_method',
                       'save_wizard', 'test_wizard_smtp',
                       'save_wizard_officer', 'delete_wizard_officer',
                       'save_wizard_team', 'delete_wizard_team',
                       'save_wizard_properties', 'launch_hoa',
-                      'request_linked_hoa', 'apply_migration_credit',
+                      'request_linked_hoa',
                       'change_password', 'update_profile', 'request_email_change'];
 if (in_array($action, $post_only_actions, true) && $method !== 'POST') {
     http_response_code(405);
@@ -223,14 +223,6 @@ try {
             $response = handle_saas_change_plan($pdo, $tenant_id, $input);
             break;
 
-        case 'apply_migration_credit':
-            $response = handle_saas_apply_migration_credit($pdo, $tenant_id, $input);
-            break;
-
-        case 'change_billing_cycle':
-            $response = handle_saas_change_billing_cycle($pdo, $tenant_id, $input);
-            break;
-
         case 'get_linked_hoas':
             $response = ['status' => 'success', 'data' => [
                 'linked_hoas'     => get_linked_hoas($pdo, $tenant_id),
@@ -253,10 +245,6 @@ try {
 
         case 'create_checkout':
             $response = handle_saas_create_checkout($pdo, $tenant_id, $input);
-            break;
-
-        case 'validate_card':
-            $response = handle_saas_validate_card($pdo, $tenant_id, $input);
             break;
 
         case 'cancel_pending_checkout':
