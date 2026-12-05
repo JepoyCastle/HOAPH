@@ -5383,6 +5383,8 @@
 
             hideGuideTip() {
                 document.querySelectorAll('.guide-tip-target').forEach((el) => el.classList.remove('guide-tip-target'));
+                this._guideTipCleanup?.();
+                this._guideTipCleanup = null;
                 this._guideTip?.remove();
                 this._guideTip = null;
             },
@@ -5413,25 +5415,49 @@
                 document.body.appendChild(tip);
                 this._guideTip = tip;
 
+                // The bubble is position:fixed, so it has to be re-placed whenever the
+                // target moves on screen: the smooth scroll above is still running when
+                // we first measure, and the page can also scroll/resize afterwards.
                 const place = () => {
+                    if (this._guideTip !== tip) return;
                     const r = el.getBoundingClientRect();
                     const t = tip.getBoundingClientRect();
                     const gap = 12;
-                    let top = r.bottom + gap;
+                    const margin = 8;
+                    const vh = window.innerHeight;
+                    const spaceBelow = vh - r.bottom - gap - margin;
+                    const spaceAbove = r.top - gap - margin;
+                    const below = spaceBelow >= t.height || spaceBelow >= spaceAbove;
+                    let top = below ? r.bottom + gap : r.top - t.height - gap;
+                    // Keep the whole bubble on screen no matter what.
+                    top = Math.max(margin, Math.min(top, vh - t.height - margin));
                     let left = r.left + (r.width / 2) - (t.width / 2);
-                    let caretTop = -5;
-                    if (top + t.height > window.innerHeight - 8) {
-                        top = r.top - t.height - gap;
-                        caretTop = t.height - 5;
-                    }
                     left = Math.max(12, Math.min(left, window.innerWidth - t.width - 12));
-                    tip.style.top = `${Math.max(8, top)}px`;
+                    tip.style.top = `${top}px`;
                     tip.style.left = `${left}px`;
                     const caret = tip.querySelector('.guide-tip-caret');
                     if (caret) {
-                        caret.style.top = `${caretTop}px`;
+                        // Only show the caret while the bubble really sits beside the target.
+                        const attached = below ? (top >= r.bottom) : (top + t.height <= r.top);
+                        caret.style.display = attached ? '' : 'none';
+                        caret.style.top = `${below ? -5 : t.height - 5}px`;
                         caret.style.left = `${Math.max(12, Math.min(r.left + r.width / 2 - left - 5, t.width - 18))}px`;
                     }
+                };
+                let raf = 0;
+                const schedule = () => {
+                    if (raf) return;
+                    raf = requestAnimationFrame(() => { raf = 0; place(); });
+                };
+                window.addEventListener('scroll', schedule, true);
+                window.addEventListener('resize', schedule);
+                // Safety net for engines without scroll events at the very end of a smooth scroll.
+                const settleTimers = [150, 400, 800].map((ms) => setTimeout(schedule, ms));
+                this._guideTipCleanup = () => {
+                    window.removeEventListener('scroll', schedule, true);
+                    window.removeEventListener('resize', schedule);
+                    settleTimers.forEach(clearTimeout);
+                    if (raf) cancelAnimationFrame(raf);
                 };
                 requestAnimationFrame(place);
 
