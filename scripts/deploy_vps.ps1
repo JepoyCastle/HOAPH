@@ -238,11 +238,11 @@ function Resolve-FileTarget {
         throw "Refusing path '$RelPath' (letters, digits and . _ - / only; no '..')."
     }
     if ($RelPath -match '^app/(.+)$') { return "/var/www/hoaph-app/$($Matches[1])" }
-    if ($RelPath -match '^(admin|php|js)/.+$') { return "/var/www/hoaph/$RelPath" }
+    if ($RelPath -match '^(admin|php|js|img)/.+$') { return "/var/www/hoaph/$RelPath" }
     if ($RelPath -match '^[A-Za-z0-9_-]+\.(html|css)$' -or $RelPath -eq '.htaccess' -or $RelPath -in @('robots.txt', 'sitemap.xml', 'favicon.ico')) {
         return "/var/www/hoaph/$RelPath"
     }
-    throw "Refusing '$RelPath': not a deployable path. Allowed: app/*, admin/*, php/*, js/*, root *.html / *.css / .htaccess / robots.txt / sitemap.xml / favicon.ico."
+    throw "Refusing '$RelPath': not a deployable path. Allowed: app/*, admin/*, php/*, js/*, img/*, root *.html / *.css / .htaccess / robots.txt / sitemap.xml / favicon.ico."
 }
 
 function Assert-FileCommitted {
