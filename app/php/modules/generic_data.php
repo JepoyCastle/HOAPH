@@ -41,6 +41,17 @@ function handle_get_data(PDO $pdo, array $data, int $user_id, string $role, bool
             ");
             return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
 
+        case 'lots_without_owner':
+            // The lot picker on Add Owner: lots that can still take an owner, with what the dues preview needs.
+            $stmt = $pdo->query("
+                SELECT p.id, p.block, p.lot, p.lot_area, p.status, p.buyers_acceptance_date
+                FROM properties p
+                WHERE p.owner_id IS NULL AND p.consolidated_with_id IS NULL
+                  AND (p.model IS NULL OR p.model NOT LIKE '%CONSOLIDATED%')
+                ORDER BY CAST(p.block AS UNSIGNED), CAST(p.lot AS UNSIGNED)
+            ");
+            return ['status' => 'success', 'data' => $stmt->fetchAll(PDO::FETCH_ASSOC)];
+
         case 'owners':
             $stmt = $pdo->query("
                 SELECT o.*, (SELECT COUNT(*) FROM properties p WHERE p.owner_id = o.id) AS property_count

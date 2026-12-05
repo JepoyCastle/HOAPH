@@ -95,7 +95,98 @@ App.showOwnerOverviewModal = function (ownerId) {
 				});
 			};
 
-App.handleSaveOwner = async function (e) { return this.handleGenericFormSubmit(e, 'save_owner', 'owners-modal', 'owners'); };
+App.handleSaveOwner = async function (e) {
+	e.preventDefault();
+	// One save at a time: a second submit while the first is still in flight (double click, Enter then click) would
+	// add the owner twice, or with a lot, fail the second one loudly. (app.js also disables the button for 3 s;
+	// its page-wide delegate never matches #owners-form, because the hidden name="id" input shadows form.id.)
+	if (this._ownerSaving) return;
+	const form = e.target;
+	const payload = Object.fromEntries(new FormData(form).entries());
+	if (!payload.property_id) { delete payload.property_id; delete payload.buyers_acceptance_date; }
+	this._ownerSaving = true;
+	let result = null;
+	try {
+		result = await this.api('save_owner', payload, 'POST');
+	} finally {
+		this._ownerSaving = false;
+	}
+	if (result) this.hideModalAndRefresh('owners-modal', result.message, 'owners');
+};
+
+/** Fill the lot picker on Add Owner with the lots that can still take an owner. */
+App._ownerLotLoadChoices = async function () {
+	const sel = document.getElementById('owner-lot-select');
+	const hint = document.getElementById('owner-lot-hint');
+	if (!sel || !hint) return;
+	sel.innerHTML = '<option value="">No lot yet</option>';
+	hint.textContent = 'Loading lots\u2026';
+	const res = await this.api('get_data', { type: 'lots_without_owner' }, 'GET', false);
+	if (!res) {
+		hint.textContent = 'Could not load the lots. You can still add the owner and assign a lot later from Properties.';
+		return;
+	}
+	const lots = res.data || [];
+	sel.innerHTML = '<option value="">No lot yet</option>' + lots.map(l =>
+		`<option value="${this.sanitizeHTML(String(l.id))}" data-area="${this.sanitizeHTML(String(l.lot_area || 0))}" data-date="${this.sanitizeHTML(String(l.buyers_acceptance_date || ''))}">Block ${this.sanitizeHTML(String(l.block))} Lot ${this.sanitizeHTML(String(l.lot))}${l.lot_area ? ` \u2014 ${this.sanitizeHTML(String(l.lot_area))} sqm` : ''}</option>`
+	).join('');
+	hint.textContent = lots.length
+		? `${lots.length} lot${lots.length === 1 ? '' : 's'} without an owner.`
+		: 'Every lot already has an owner. Add the lot from Properties first, or add this owner without a lot.';
+};
+
+/** Say what the chosen acceptance date will bill, before anything is saved. */
+App._ownerLotRefreshPreview = async function () {
+	const sel = document.getElementById('owner-lot-select');
+	const dateEl = document.getElementById('owner-accept-date');
+	const out = document.getElementById('owner-dues-preview');
+	if (!sel || !dateEl || !out) return;
+	out.textContent = '';
+	if (!sel.value || !dateEl.value) return;
+	const area = parseFloat((sel.selectedOptions[0] && sel.selectedOptions[0].dataset.area) || '0');
+	const seq = (this._ownerPreviewSeq = (this._ownerPreviewSeq || 0) + 1);
+	out.textContent = 'Calculating the dues\u2026';
+	const res = await this.api('preview_property_arrears', { lot_area: area, buyers_acceptance_date: dateEl.value }, 'POST', false);
+	if (seq !== this._ownerPreviewSeq) return;   // a newer choice replaced this one
+	const d = res && res.status === 'success' ? res.data : null;
+	if (!d) { out.textContent = ''; return; }
+	if (!d.month_count) {
+		out.textContent = 'No dues will be generated for that date (it is in the future or before the HOA\'s billing start).';
+	} else {
+		out.innerHTML = `Saving will generate <strong>${d.month_count} month${d.month_count > 1 ? 's' : ''}</strong> of dues, total <strong>\u20b1${parseFloat(d.total_amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })}</strong>.`;
+	}
+};
+
+/** Open the Add Owner dialog fresh, optionally with one lot already chosen. */
+App._openAddOwnerModal = async function (preselectLotId) {
+	const form = document.getElementById('owners-form');
+	if (!form) return;
+	// @ts-ignore
+	form.reset();
+	// @ts-ignore
+	form.querySelector('input[name="id"]').value = '';
+	document.getElementById('owners-modal-title').textContent = 'Add Owner';
+	const dateEl = document.getElementById('owner-accept-date');
+	if (dateEl) { dateEl.disabled = true; }
+	const prev = document.getElementById('owner-dues-preview');
+	if (prev) prev.textContent = '';
+	if (this.hasAccess('properties_edit')) {
+		await this._ownerLotLoadChoices();
+		const sel = document.getElementById('owner-lot-select');
+		if (sel && preselectLotId && Array.from(sel.options).some(o => o.value === String(preselectLotId))) {
+			// @ts-ignore
+			sel.value = String(preselectLotId);
+			sel.dispatchEvent(new Event('change'));
+		}
+	}
+	new bootstrap.Modal(document.getElementById('owners-modal')).show();
+};
+
+/** The green "register owner" button on an empty row in Properties: open Add Owner with that lot chosen. */
+App.showRegisterOwnerWizard = function (propertyId) {
+	this._pendingOwnerLot = String(propertyId);
+	if (window.location.hash === '#/owners') { this.router(); } else { window.location.hash = '#/owners'; }
+};
 
 App.renderOwnersPage = async function (container) {
                 if (!this.isModuleEnabled('owners')) return this.renderModuleDisabled(container, 'owners');
@@ -174,20 +265,44 @@ App.renderOwnersPage = async function (container) {
                     actionColumnRenderer: o => { let b = ''; if (this.hasAccess('owners_edit')) b += `<button class="btn btn-sm btn-outline-primary edit-btn me-1" title="Edit"><i class="bi bi-pencil"></i></button>`; if (this.hasAccess('owners_delete')) b += `<button class="btn btn-sm btn-outline-danger delete-btn" title="Delete"><i class="bi bi-trash"></i></button>`; return b || '<span class="text-muted small">View only</span>'; }, 
                     modalRenderer: async () => { 
                         if (document.getElementById('owners-modal')) return;
-                        document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="owners-modal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="owners-modal-title">Owner Details</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><form id="owners-form"><div class="modal-body"><input type="hidden" name="id"><div class="mb-3"><label class="form-label">First Name</label><input type="text" class="form-control" name="first_name" required></div><div class="mb-3"><label class="form-label">Last Name</label><input type="text" class="form-control" name="last_name" required></div><div class="mb-3"><label class="form-label">Email</label><input type="email" class="form-control" name="email"></div><div class="mb-3"><label class="form-label">Phone</label><input type="tel" class="form-control" name="phone"></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save</button></div></form></div></div></div>`; 
+                        document.getElementById('modal-container').innerHTML += `<div class="modal fade" id="owners-modal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="owners-modal-title">Owner Details</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><form id="owners-form"><div class="modal-body"><input type="hidden" name="id"><div class="mb-3"><label class="form-label">First Name</label><input type="text" class="form-control" name="first_name" required></div><div class="mb-3"><label class="form-label">Last Name</label><input type="text" class="form-control" name="last_name" required></div><div class="mb-3"><label class="form-label">Email</label><input type="email" class="form-control" name="email"></div><div class="mb-3"><label class="form-label">Phone</label><input type="tel" class="form-control" name="phone"></div><div id="owner-lot-section" class="border-top pt-3 mt-1" hidden><p class="small text-muted mb-2">Optional: assign a lot now.</p><div class="mb-3"><label class="form-label" for="owner-lot-select">Lot</label><select class="form-select" id="owner-lot-select" name="property_id"><option value="">No lot yet</option></select><div class="form-text" id="owner-lot-hint"></div></div><div class="mb-2"><label class="form-label" for="owner-accept-date">Buyer's acceptance date</label><input type="date" class="form-control" id="owner-accept-date" name="buyers_acceptance_date" disabled></div><div id="owner-dues-preview" class="small text-muted" role="status" aria-live="polite"></div></div></div><div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save</button></div></form></div></div></div>`; 
                     }, 
                     formSubmitHandler: this.handleSaveOwner.bind(this) 
                 });
                 
-                container.querySelector('.add-btn').addEventListener('click', () => {
-                    const form = document.getElementById('owners-form');
-                    if (form) {
+                container.querySelector('.add-btn').addEventListener('click', () => this._openAddOwnerModal());
+
+                // Lot picker wiring (once: the modal outlives page re-renders).
+                const ownersModal = document.getElementById('owners-modal');
+                if (ownersModal && !ownersModal.dataset.lotWired) {
+                    ownersModal.dataset.lotWired = '1';
+                    ownersModal.addEventListener('show.bs.modal', () => {
+                        const f = document.getElementById('owners-form');
                         // @ts-ignore
-                        form.reset();
-                        // @ts-ignore
-                        form.querySelector('input[name="id"]').value = '';
-                        document.getElementById('owners-modal-title').textContent = 'Add Owner';
-                        new bootstrap.Modal(document.getElementById('owners-modal')).show();
+                        const adding = !!f && !f.elements.id.value;
+                        const section = document.getElementById('owner-lot-section');
+                        // Only when ADDING, and only for someone who may also edit properties (the server checks too).
+                        if (section) section.hidden = !(adding && this.hasAccess('properties_edit'));
+                    });
+                    const sel = document.getElementById('owner-lot-select');
+                    const dateEl = document.getElementById('owner-accept-date');
+                    let previewTimer = null;
+                    const queuePreview = () => { clearTimeout(previewTimer); previewTimer = setTimeout(() => this._ownerLotRefreshPreview(), 300); };
+                    if (sel && dateEl) {
+                        sel.addEventListener('change', () => {
+                            // @ts-ignore
+                            dateEl.disabled = !sel.value;
+                            // @ts-ignore
+                            if (!sel.value) { dateEl.value = ''; } else if (!dateEl.value && sel.selectedOptions[0] && sel.selectedOptions[0].dataset.date) { dateEl.value = sel.selectedOptions[0].dataset.date; }
+                            queuePreview();
+                        });
+                        dateEl.addEventListener('change', queuePreview);
                     }
-                });
+                }
+
+                if (this._pendingOwnerLot) {
+                    const lotId = this._pendingOwnerLot;
+                    this._pendingOwnerLot = null;
+                    await this._openAddOwnerModal(lotId);
+                }
             };
