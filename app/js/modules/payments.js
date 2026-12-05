@@ -210,19 +210,47 @@ App.showPaymentSummaryModal = async function (payload) {
 						}
 					}
 				}
+				let membershipFull = 0;
+				let tenderAtMembership = 0;
+				const notesBeforeMembership = allocationNotes.length;
 				if (payload.pay_membership) {
 					const membershipCheckbox = document.getElementById('pay-membership-checkbox');
 					if (membershipCheckbox) {
-						const full = money(membershipCheckbox.dataset.cost);
-						const applied = Math.min(remainingTender, full);
-						remainingTender = money(remainingTender - applied);
-						if (applied > 0) {
-							breakdownHtml += `<tr><td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>Membership Fee</td><td class="text-end">${this.formatCurrency(applied)}</td></tr>`;
-						}
-						if (full - applied > 0.009) {
-							allocationNotes.push(`This amount covers ${this.formatCurrency(applied)} of the ${this.formatCurrency(full)} membership fee. Increase the amount to pay membership in full before association dues are included.`);
-						}
+						membershipFull = money(membershipCheckbox.dataset.cost);
+						tenderAtMembership = remainingTender;
 					}
+				}
+				// Membership fee and association dues share what is left after bond/sticker. When the amount cannot cover both,
+				// the officer picks which one is settled first (membership first unless they change it).
+				const duesOwed = money(Array.from(document.querySelectorAll('.soa-item')).reduce((sum, el) => sum + (parseFloat(el.dataset.amount) || 0), 0));
+				const canChooseSplit = !!(payload.pay_membership && payload.pay_dues && !payload.service_product_id
+					&& membershipFull > 0 && duesOwed > 0 && tenderAtMembership > 0
+					&& tenderAtMembership + 0.009 < membershipFull + duesOwed);
+				let splitChoice = 'membership_first';
+				const splitFor = (choice) => {
+					const toMembership = choice === 'dues_first'
+						? Math.min(Math.max(money(tenderAtMembership - duesOwed), 0), membershipFull)
+						: Math.min(tenderAtMembership, membershipFull);
+					const membership = money(toMembership);
+					return { membership, afterMembership: money(tenderAtMembership - membership) };
+				};
+				const membershipNote = (choice, applied) => {
+					if (membershipFull - applied <= 0.009) return '';
+					if (choice === 'dues_first') {
+						return applied > 0
+							? `Association dues are settled first. This amount covers ${this.formatCurrency(applied)} of the ${this.formatCurrency(membershipFull)} membership fee; the rest stays due.`
+							: `Association dues are settled first. The ${this.formatCurrency(membershipFull)} membership fee is not included and stays due.`;
+					}
+					return `This amount covers ${this.formatCurrency(applied)} of the ${this.formatCurrency(membershipFull)} membership fee. Increase the amount to pay membership in full before association dues are included.`;
+				};
+				const membershipRow = (applied) => `<td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>Membership Fee</td><td class="text-end">${this.formatCurrency(applied)}</td>`;
+				const duesRow = (amount) => `<td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>Association Dues</td><td class="text-end">${this.formatCurrency(amount)}</td>`;
+				const firstSplit = splitFor(splitChoice);
+				if (payload.pay_membership && membershipFull > 0) {
+					remainingTender = firstSplit.afterMembership;
+					breakdownHtml += `<tr id="split-row-membership"${firstSplit.membership > 0 ? '' : ' style="display:none"'}>${membershipRow(firstSplit.membership)}</tr>`;
+					const mNote = membershipNote(splitChoice, firstSplit.membership);
+					if (mNote) allocationNotes.push(mNote);
 				}
 				if (payload.service_product_id) {
 					const svcBtn = document.querySelector(`.pos-service-btn[data-product-id="${payload.service_product_id}"]`);
@@ -233,8 +261,8 @@ App.showPaymentSummaryModal = async function (payload) {
 						}
 					}
 				}
-				if (payload.pay_dues && remainingTender > 0) {
-					breakdownHtml += `<tr><td><span class="badge bg-success me-1" style="font-size:0.65rem">OR</span>Association Dues</td><td class="text-end">${this.formatCurrency(remainingTender)}</td></tr>`;
+				if (payload.pay_dues && (remainingTender > 0 || canChooseSplit)) {
+					breakdownHtml += `<tr id="split-row-dues"${remainingTender > 0 ? '' : ' style="display:none"'}>${duesRow(remainingTender)}</tr>`;
 					remainingTender = 0;
 				}
 				const allocationNote = allocationNotes.join(' ');
@@ -300,7 +328,19 @@ App.showPaymentSummaryModal = async function (payload) {
 										</thead>
 										<tbody style="font-size:0.9rem">${breakdownHtml}</tbody>
 									</table>
-									${allocationNote ? `<div class="alert alert-warning py-2 px-3 mt-2 mb-0" style="font-size:0.85rem">${this.sanitizeHTML(allocationNote)}</div>` : ''}
+									${canChooseSplit ? `
+									<div id="split-chooser" class="mt-2 p-2 rounded border" style="font-size:0.85rem">
+										<div class="fw-bold mb-1">This amount does not cover both. Which should be settled first?</div>
+										<div class="form-check">
+											<input class="form-check-input" type="radio" name="pay-split-choice" id="split-choice-membership" value="membership_first" checked>
+											<label class="form-check-label" for="split-choice-membership">Membership fee first <span class="text-muted">(default)</span></label>
+										</div>
+										<div class="form-check">
+											<input class="form-check-input" type="radio" name="pay-split-choice" id="split-choice-dues" value="dues_first">
+											<label class="form-check-label" for="split-choice-dues">Association dues first</label>
+										</div>
+									</div>` : ''}
+									<div id="split-note" class="alert alert-warning py-2 px-3 mt-2 mb-0" style="font-size:0.85rem${allocationNote ? '' : ';display:none'}">${this.sanitizeHTML(allocationNote)}</div>
 								</div>
 
 								<!-- Total \u2014 large green display -->
@@ -371,6 +411,28 @@ App.showPaymentSummaryModal = async function (payload) {
 				modalEl.style.zIndex = '1060';
 				const modal = new bootstrap.Modal(modalEl);
 
+				if (canChooseSplit) {
+					modalEl.querySelectorAll('input[name="pay-split-choice"]').forEach(radio => {
+						radio.addEventListener('change', () => {
+							// @ts-ignore
+							if (!radio.checked) return;
+							// @ts-ignore
+							splitChoice = radio.value;
+							const split = splitFor(splitChoice);
+							const mRow = document.getElementById('split-row-membership');
+							const dRow = document.getElementById('split-row-dues');
+							if (mRow) { mRow.innerHTML = membershipRow(split.membership); mRow.style.display = split.membership > 0 ? '' : 'none'; }
+							if (dRow) { dRow.innerHTML = duesRow(split.afterMembership); dRow.style.display = split.afterMembership > 0 ? '' : 'none'; }
+							const noteEl = document.getElementById('split-note');
+							if (noteEl) {
+								const text = allocationNotes.slice(0, notesBeforeMembership).concat(membershipNote(splitChoice, split.membership) || []).join(' ');
+								noteEl.textContent = text;
+								noteEl.style.display = text ? '' : 'none';
+							}
+						});
+					});
+				}
+
 				// Fix backdrop stacking when opened on top of another modal
 				modalEl.addEventListener('shown.bs.modal', () => {
 					const backdrops = document.querySelectorAll('.modal-backdrop');
@@ -406,6 +468,8 @@ App.showPaymentSummaryModal = async function (payload) {
 					payload.reference_number = document.getElementById('modal_reference_number')?.value?.trim() || null;
 					// @ts-ignore
 					payload.send_email = document.getElementById('send-payment-email-checkbox').checked;
+					// How much of the amount settles the membership fee when the officer was asked which comes first.
+					if (canChooseSplit) payload.allocation = { membership: splitFor(splitChoice).membership };
 
 					// Validate reference number for non-cash methods
 					if (payload.payment_method && payload.payment_method !== 'Cash' && !payload.reference_number) {
@@ -778,7 +842,7 @@ App.renderPaymentsPage = async function (container) {
 						.filter(p => {
 							if (reconF === 'reconciled' && !reconciliationMap[p.id]) return false;
 							if (reconF === 'pending' && reconciliationMap[p.id]) return false;
-							if (q && !(p.payment_date?.includes(q) || String(p.or_number)?.toLowerCase().includes(q) || p.payment_type?.toLowerCase().includes(q) || String(p.amount).includes(q) || (p.owner_first_name + ' ' + p.owner_last_name).toLowerCase().includes(q) || (p.cashier_first_name + ' ' + p.cashier_last_name).toLowerCase().includes(q) || (`block ${p.block} lot ${p.lot}`).includes(q))) return false;
+							if (q && !(p.payment_date?.includes(q) || String(p.or_number)?.toLowerCase().includes(q) || p.payment_type?.toLowerCase().includes(q) || String(p.amount).includes(q) || (p.owner_first_name + ' ' + p.owner_last_name).toLowerCase().includes(q) || ((p.cashier_first_name || '') + ' ' + (p.cashier_last_name || '')).toLowerCase().includes(q) || (`block ${p.block} lot ${p.lot}`).includes(q))) return false;
 							return true;
 						})
 						.map(p => {
@@ -2046,7 +2110,7 @@ App.renderPaymentForm = async function (type, data) {
 								<p class="small text-muted mb-1"><i class="bi bi-check-circle text-success me-1"></i>No outstanding dues.</p>
 								<div class="d-flex align-items-center gap-2 mb-1">
 									<span class="small">Advance dues:</span>
-									<input type="number" step="0.01" id="advance-months" class="form-control form-control-sm" style="width:60px" value="1" min="0" max="24" data-monthly-due="${monthly_due_amount}">
+									<input type="number" step="0.01" id="advance-months" class="form-control form-control-sm" style="width:60px" value="${(membership_due && membership_due.balance > 0.01) ? 0 : 1}" min="0" max="24" data-monthly-due="${monthly_due_amount}">
 									<span class="small">months</span>
 									<input type="hidden" id="pay-dues-checkbox" value="1">
 								</div>`;
@@ -2364,7 +2428,7 @@ App.exportTableToCSV = function (filename) {
                     payment_type: { header: 'Type', formatter: val => this.formatStatus(val) },
                     amount: { header: 'Amount', formatter: val => this.formatCurrency(val) },
                     // @ts-ignore
-                    cashier_name: { header: 'Processed By', formatter: (val, item) => `${item.cashier_first_name} ${item.cashier_last_name}` }
+                    cashier_name: { header: 'Processed By', formatter: (val, item) => `${item.cashier_first_name || ''} ${item.cashier_last_name || ''}`.trim() }
                 };
                 
                 const columns = state.visibleColumns || Object.keys(columnConfig);

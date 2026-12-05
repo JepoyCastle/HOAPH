@@ -1918,6 +1918,10 @@ function get_receipt_type_for_payment(string $payment_type, ?PDO $pdo = null): s
 
 /**
  * Get the next suggested receipt number for a given type (OR or AR).
+ *
+ * A receipt number that was already printed and later deleted is never suggested again: the suggestion
+ * runs past the highest number in use AND past the highest number of any deleted payment of the same type
+ * and year (payment_deletions_log). A cashier can still type a deleted number by hand if they have to.
  */
 function get_next_receipt_number(PDO $pdo, string $receipt_type = 'OR'): int {
     $current_year = date('Y');
@@ -1929,7 +1933,29 @@ function get_next_receipt_number(PDO $pdo, string $receipt_type = 'OR'): int {
           AND or_number REGEXP '^[0-9]+$'
     ");
     $stmt->execute([$receipt_type, $current_year]);
-    return (int)$stmt->fetchColumn() + 1;
+    $highest = (int)$stmt->fetchColumn();
+
+    // Numbers that belonged to deleted payments. The log has the payment type, not the receipt type, so group by
+    // payment type and resolve each type the same way the original receipt was issued.
+    try {
+        $del = $pdo->prepare("
+            SELECT payment_type, MAX(CAST(or_number AS UNSIGNED)) AS max_num
+            FROM payment_deletions_log
+            WHERE YEAR(payment_date) = ?
+              AND or_number REGEXP '^[0-9]+$'
+            GROUP BY payment_type
+        ");
+        $del->execute([$current_year]);
+        foreach ($del->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if (get_receipt_type_for_payment((string)($row['payment_type'] ?? ''), $pdo) === $receipt_type) {
+                $highest = max($highest, (int)$row['max_num']);
+            }
+        }
+    } catch (\Throwable $e) {
+        // Older tenants may not have the log (or its payment_date column yet): fall back to payments only.
+    }
+
+    return $highest + 1;
 }
 
 /**

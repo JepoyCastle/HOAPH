@@ -362,10 +362,30 @@ function handle_process_payment(PDO $pdo, array $data, int $user_id, string $rol
         $memPaymentId = null;
         if ($payMembership && $remaining > 0) {
             $membershipDetails = get_membership_fee_details($pdo, $property);
+            $membershipDue     = $membershipDetails ? (float)$membershipDetails['amount'] : 0.0;
+
+            // Optional officer choice: how much of this payment settles the membership fee when dues are paid in the
+            // same transaction (the rest goes to dues). Without it the membership fee is settled first.
+            $membershipChoice = null;
+            if ($payDues && $membershipDue > 0 && is_array($data['allocation'] ?? null)
+                && array_key_exists('membership', $data['allocation'])) {
+                $requested = $data['allocation']['membership'];
+                if (!is_numeric($requested)
+                    || round((float)$requested, 2) < 0
+                    || round((float)$requested, 2) > round($membershipDue, 2)
+                    || round((float)$requested, 2) > round((float)$remaining, 2)) {
+                    $pdo->rollBack();
+                    http_response_code(422);
+                    return ['status' => 'error', 'message' => 'The membership share must be between 0 and the membership fee due, and cannot be more than the amount paid.'];
+                }
+                $membershipChoice = round((float)$requested, 2);
+            }
+
             // Guard: skip when nothing is owed (balance already fully paid → amount 0.0),
             // otherwise a bogus zero-amount row is inserted and the OR number is consumed/duplicated.
-            if ($membershipDetails && (float)$membershipDetails['amount'] > 0) {
-                $amountForMembership = min($remaining, (float)$membershipDetails['amount']);
+            // A chosen share of 0 means dues are settled first and no membership row is written.
+            if ($membershipDetails && $membershipDue > 0 && ($membershipChoice === null || $membershipChoice > 0)) {
+                $amountForMembership = $membershipChoice ?? min($remaining, $membershipDue);
                 $membershipReceiptType = get_receipt_type_for_payment('membership_fee', $pdo);
                 $stmt = $pdo->prepare(
                     "INSERT INTO payments

@@ -82,8 +82,10 @@ function handle_get_data(PDO $pdo, array $data, int $user_id, string $role, bool
             $sql = "SELECT py.*, p.block, p.lot,
                            CONCAT('Blk ',p.block,' Lot ',p.lot) AS property_label,
                            o.first_name AS owner_first_name, o.last_name AS owner_last_name,
-                           CONCAT(o.first_name,' ',o.last_name) AS owner_name
-                    FROM payments py JOIN properties p ON py.property_id = p.id LEFT JOIN owners o ON p.owner_id = o.id WHERE 1=1";
+                           CONCAT(o.first_name,' ',o.last_name) AS owner_name,
+                           cu.first_name AS cashier_first_name, cu.last_name AS cashier_last_name
+                    FROM payments py JOIN properties p ON py.property_id = p.id LEFT JOIN owners o ON p.owner_id = o.id
+                    LEFT JOIN users cu ON py.processed_by_user_id = cu.id WHERE 1=1";
             $params = [];
             if ($year) {
                 if ($month) {
@@ -423,6 +425,45 @@ function handle_bulk_delete(PDO $pdo, array $data, int $user_id, string $role, b
         return ['status' => 'error', 'message' => 'Invalid module type for bulk delete.'];
     }
     $table = $allowed_tables[$type];
+
+    // Payments are deleted one by one through the single-payment handler so a bulk delete leaves the same trail as
+    // deleting each payment on its own: invoice applications reversed, journal entry reversed, deletion log + voided
+    // OR number recorded, membership flag reverted, arrears recalculated, post-payment automation run.
+    if ($type === 'payments' && function_exists('handle_delete_payment')) {
+        $removed = 0;
+        $failed  = 0;
+        $exists  = $pdo->prepare("SELECT 1 FROM payments WHERE id = ?");
+        foreach ($ids as $raw_id) {
+            $payment_id = (int)$raw_id;
+            if ($payment_id <= 0) {
+                continue;
+            }
+            $exists->execute([$payment_id]);
+            if (!$exists->fetchColumn()) {
+                continue;
+            }
+            try {
+                $r = handle_delete_payment($pdo, ['id' => $payment_id], $user_id, $role, $granted);
+                if ($r['status'] === 'success') {
+                    $removed++;
+                } else {
+                    $failed++;
+                }
+            } catch (\Throwable $e) {
+                $failed++;
+                error_log("bulk delete payment {$payment_id} failed: " . $e->getMessage());
+            }
+        }
+        if (function_exists('log_action')) {
+            log_action($pdo, $user_id, 'BULK_DELETE', "Deleted {$removed} items from {$table}" . ($failed ? " ({$failed} failed)." : '.'));
+        }
+        $message = "Successfully deleted {$removed} items.";
+        if ($failed > 0) {
+            $message .= " {$failed} could not be deleted.";
+        }
+        return ['status' => $failed > 0 && $removed === 0 ? 'error' : 'success', 'message' => $message];
+    }
+
     $placeholders = implode(',', array_fill(0, count($ids), '?'));
 
     $affected_properties = [];
