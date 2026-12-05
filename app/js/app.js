@@ -4866,7 +4866,7 @@
                         window.location.reload();
                     });
                 }
-                navigator.serviceWorker.register('sw.js?v=20261205b', { scope: '/', updateViaCache: 'none' })
+                navigator.serviceWorker.register('sw.js?v=20261205c', { scope: '/', updateViaCache: 'none' })
                     .then((reg) => reg.update())
                     .catch(err => console.warn('[pwa] sw register failed:', err));
             },
