@@ -1494,7 +1494,7 @@ App.exportPropertiesToExcel = function () {
 
                 // Build header rows (report title + metadata)
                 const headerRows = [
-                    ['LaBelle HOA Inc. \u2014 Property Report'],
+                    [`${(this.settings && this.settings.company_name) || 'HOA'} \u2014 Property Report`],
                     [`Generated: ${new Date().toLocaleString()}`],
                     [activeFilters.length ? `Filters Applied: ${activeFilters.join(' | ')}` : 'Filters Applied: None (All Properties)'],
                     [],
@@ -1587,7 +1587,7 @@ App.exportPropertiesToExcel = function () {
                 
                 const dateStr = new Date().toISOString().slice(0, 10);
                 const filterSuffix = activeFilters.length ? '_filtered' : '';
-                XLSX.writeFile(wb, `LaBelle_HOA_Properties_${dateStr}${filterSuffix}.xlsx`);
+                XLSX.writeFile(wb, `HOA_Properties_${dateStr}${filterSuffix}.xlsx`);
                 this.showNotification('Excel file exported successfully.', 'success');
             };
 

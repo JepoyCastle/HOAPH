@@ -64,7 +64,7 @@ App.renderLetterTemplatesPage = async function (container) {
                                     <div class="row g-2 mb-3">
                                         <div class="col-md-4">
                                             <label class="form-label fw-semibold">Signatory Name</label>
-                                            <input type="text" id="lt-sign-name" class="form-control form-control-sm" placeholder="e.g. Arvee Roxas">
+                                            <input type="text" id="lt-sign-name" class="form-control form-control-sm" placeholder="e.g. Juan Dela Cruz">
                                         </div>
                                         <div class="col-md-4">
                                             <label class="form-label fw-semibold">Signatory Title</label>

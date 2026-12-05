@@ -246,7 +246,7 @@ App.showAttendanceWizard = function (event = null) {
                         </div>
                         <div class="mb-2">
                             <label class="form-label small fw-semibold">Venue / Location</label>
-                            <input type="text" class="form-control form-control-sm" id="att-venue" value="${this.sanitizeHTML(evLocation)}" placeholder="e.g. La Belle Clubhouse">
+                            <input type="text" class="form-control form-control-sm" id="att-venue" value="${this.sanitizeHTML(evLocation)}" placeholder="e.g. Community Clubhouse">
                         </div>
                         <div class="row g-2">
                             <div class="col-6">

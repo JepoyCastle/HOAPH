@@ -189,7 +189,7 @@ App.renderPortalEditorPage = async function(container) {
                         </div>
                         <div class="mb-3">
                             <label class="form-label fw-bold">Footer Text</label>
-                            <input type="text" class="form-control" id="pe-footer" value="${this.sanitizeHTML(footer)}" placeholder="e.g. Â© 2026 La Belle HOA" maxlength="200">
+                            <input type="text" class="form-control" id="pe-footer" value="${this.sanitizeHTML(footer)}" placeholder="e.g. Â© 2026 Sample HOA" maxlength="200">
                         </div>
                     </div>
                 </div>

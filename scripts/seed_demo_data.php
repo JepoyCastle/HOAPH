@@ -1127,7 +1127,7 @@ $tpls = [
     ['Delinquency Notice', 'Outstanding HOA Dues — Payment Reminder', "Dear Homeowner,\n\nOur records indicate an outstanding balance of {{balance}} on your HOA account for {{property}}. Please settle within seven (7) days to avoid further penalties and possible suspension of privileges.\n\nThank you for your prompt attention."],
     ['Construction Permit Approval', 'Construction Permit Approved', "Dear Homeowner,\n\nYour construction permit {{permit_no}} for {{property}} has been APPROVED, subject to HOA construction guidelines. Approved working hours are 7:00 AM to 5:00 PM, Monday to Saturday.\n\nPlease coordinate with the guardhouse for worker gate passes."],
     ['Bond Refund Release', 'Construction Bond Refund', "Dear Homeowner,\n\nFollowing the satisfactory completion inspection of your project at {{property}}, your construction bond refund of {{amount}} is ready for release at the admin office.\n\nThank you for complying with the community guidelines."],
-    ['Welcome Letter', 'Welcome to Nuvista La Belle!', "Dear {{owner_name}},\n\nWelcome to the community! We are delighted to have you at {{property}}. Enclosed are your homeowner portal credentials and a copy of the community guidelines.\n\nWelcome home!"],
+    ['Welcome Letter', 'Welcome to our community!', "Dear {{owner_name}},\n\nWelcome to the community! We are delighted to have you at {{property}}. Enclosed are your homeowner portal credentials and a copy of the community guidelines.\n\nWelcome home!"],
 ];
 foreach ($tpls as $t) { $insTpl->execute([$t[0], $t[1], $t[2], 'Rosa Mendoza', 'HOA Treasurer', $USER_ADMIN, '2026-01-05 09:00:00', '2026-01-05 09:00:00']); }
 

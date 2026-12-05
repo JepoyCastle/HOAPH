@@ -705,7 +705,7 @@ App.renderSettings = async function (container, tabId = null) {
                                         </div>
                                         <div class="col-md-6">
                                             <label class="form-label small fw-semibold" for="soa-hdr-address">Address</label>
-                                            <input type="text" class="form-control form-control-sm" id="soa-hdr-address" maxlength="90" value="${this.sanitizeHTML(this.settings.hoa_address || '')}" placeholder="e.g. La Belle Subdivision, Brgy. ..., City, Province">
+                                            <input type="text" class="form-control form-control-sm" id="soa-hdr-address" maxlength="90" value="${this.sanitizeHTML(this.settings.hoa_address || '')}" placeholder="e.g. Sample Subdivision, Brgy. ..., City, Province">
                                             <div class="d-flex justify-content-between"><small class="text-muted">The line just under the name.</small><small class="text-muted" id="soa-hdr-address-count">0/90</small></div>
                                         </div>
                                     </div>

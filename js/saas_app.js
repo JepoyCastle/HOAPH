@@ -2045,7 +2045,7 @@ const SaasApp = (() => {
                                 <p class="text-muted small mb-3">Our team will provision a new HOA instance and link it to your Community plan account. We will reach out within 1-2 business days.</p>
                                 <div class="mb-3">
                                     <label class="form-label fw-semibold small">HOA Name <span class="text-danger">*</span></label>
-                                    <input type="text" class="form-control" id="linked-hoa-name" placeholder="e.g. Nuvista Phase 2" maxlength="200">
+                                    <input type="text" class="form-control" id="linked-hoa-name" placeholder="e.g. Sample Village Phase 2" maxlength="200">
                                 </div>
                                 <div class="mb-3">
                                     <label class="form-label fw-semibold small">Your Name (Optional)</label>

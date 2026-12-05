@@ -1297,7 +1297,7 @@ App.exportPaymentsToExcel = function (data) {
 				const totalAmount = data.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
 
 				const headerRows = [
-					['LaBelle HOA Inc. \u2014 Payment Log Report'],
+					[`${(this.settings && this.settings.company_name) || 'HOA'} \u2014 Payment Log Report`],
 					[`Period: ${periodLabel}  |  Type: ${typeLabel}  |  Total Payments: ${data.length}  |  Total Amount: PHP ${totalAmount.toLocaleString('en-PH', {minimumFractionDigits: 2})}`],
 					[`Generated: ${new Date().toLocaleString()}`],
 					[]
@@ -1377,7 +1377,7 @@ App.exportPaymentsToExcel = function (data) {
 				const dateStr = new Date().toISOString().slice(0, 10);
 				const monthStr = st.filterMonth ? String(st.filterMonth).padStart(2, '0') : 'all';
 				const yearStr = st.filterYear || 'all';
-				XLSX.writeFile(wb, `LaBelle_HOA_Payments_${yearStr}_${monthStr}_${dateStr}.xlsx`);
+				XLSX.writeFile(wb, `HOA_Payments_${yearStr}_${monthStr}_${dateStr}.xlsx`);
 				this.showNotification('Excel file exported successfully.', 'success');
 			};
 
