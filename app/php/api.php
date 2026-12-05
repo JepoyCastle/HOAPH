@@ -204,7 +204,7 @@ try {
         $templates = [
             'superadmin' => [
                 'dashboard', 'profile',
-                'properties', 'properties_edit', 'property',
+                'properties', 'properties_edit', 'properties_delete', 'property',
                 'owners', 'owners_edit', 'owners_delete',
                 'pos', 'payments', 'payments_edit', 'payments_delete',
                 'payment_proofs', 'payment_proofs_edit',
@@ -422,6 +422,7 @@ try {
         'get_property'                            => ['properties', 'property', 'pos'],
         'add_property'                            => 'properties_edit',
         'save_property'                           => 'properties_edit',
+        'delete_property'                         => 'properties_delete',   // superadmin only; the handler enforces it too
         'bulk_update_properties'                  => 'properties_edit',
         'preview_property_arrears'                => 'properties_edit',
         'import_properties_csv'                   => 'properties_edit',
@@ -1026,6 +1027,7 @@ function get_module_routes(): array {
         'get_property'                => ['properties.php', 'handle_get_property'],
         'add_property'                => ['properties.php', 'handle_add_property'],
         'save_property'               => ['properties.php', 'handle_save_property'],
+        'delete_property'             => ['properties.php', 'handle_delete_property'],
         'bulk_update_properties'      => ['properties.php', 'handle_bulk_update_properties'],
         'get_property_vehicles'       => ['properties.php', 'handle_get_property_vehicles'],
         'preview_property_arrears'    => ['properties.php', 'handle_preview_property_arrears'],

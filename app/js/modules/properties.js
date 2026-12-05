@@ -1598,6 +1598,8 @@ App.showEditPropertyModal = async function (propertyId) {
 
 				const { property } = propResult.data;
 				const isSuperAdmin = this.user?.role === 'superadmin';
+				// Delete lives here only (superadmin, and only a lot with nothing attached; the server decides).
+				const canDelete = isSuperAdmin && this.hasAccess('properties_delete');
 				const ownerOptions = ownersData.data.map(o => `<option value="${o.id}" ${String(property.owner_id) === String(o.id) ? 'selected' : ''}>${this.sanitizeHTML(o.last_name)}, ${this.sanitizeHTML(o.first_name)}</option>`).join('');
 				const statusOptions = this.buildLookupOptionsHTML('property_status', property.status);
 
@@ -1683,7 +1685,7 @@ App.showEditPropertyModal = async function (propertyId) {
 					id: 'edit-property-modal', 
 					title: `Edit Block ${property.block} Lot ${property.lot}`, 
 					body, 
-					footer: `<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" form="edit-property-form" class="btn btn-primary">Save Changes</button>`
+					footer: `${canDelete ? '<button type="button" class="btn btn-outline-danger me-auto" id="edit-property-delete-btn"><i class="bi bi-trash me-1"></i>Delete property</button>' : ''}<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" form="edit-property-form" class="btn btn-primary">Save Changes</button>`
 				});
 
 				const formEl = document.getElementById('edit-property-form');
@@ -1726,7 +1728,31 @@ App.showEditPropertyModal = async function (propertyId) {
 				}
 
 				formEl.addEventListener('submit', this.handleSaveProperty.bind(this));
+				document.getElementById('edit-property-delete-btn')?.addEventListener('click', () => this.handleDeleteProperty(property));
 			};
+
+/**
+ * Delete a lot (superadmin, nothing attached). The server is the authority and says what is still attached;
+ * this only asks first and shows the answer where the officer is looking (the modal hides the page alert).
+ */
+App.handleDeleteProperty = async function (property) {
+	if (!(this.user && this.user.role === 'superadmin') || !this.hasAccess('properties_delete')) return;
+	const label = `Block ${property.block} Lot ${property.lot}`;
+	if (property.owner_id) {
+		this.showNotification(`${this.sanitizeHTML(label)} has an owner assigned. Remove the owner first: a lot with an owner cannot be deleted.`, 'warning');
+		return;
+	}
+	const ok = await App.notify.confirm(`Delete ${label}?\n\nOnly a lot with nothing attached can be deleted (no owner, payments, dues, tickets or other records). This cannot be undone.`);
+	if (!ok) return;
+	this._lastApiError = null;
+	const res = await this.api('delete_property', { id: property.id }, 'POST');
+	if (!res) {
+		document.getElementById('page-inline-alert')?.remove();   // it would sit behind the open dialog
+		this.showNotification(this.sanitizeHTML(this._lastApiError || `${label} could not be deleted.`), 'danger');
+		return;
+	}
+	this.hideModalAndRefresh('edit-property-modal', res.message, 'properties');
+};
 
 App.showAddPropertyModal = async function () {
                 // Load owners + settings for the form

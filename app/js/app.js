@@ -402,7 +402,7 @@
                 const templates = { 
                     superadmin: [
                         'dashboard', 'profile',
-                        'properties', 'properties_edit', 'property',
+                        'properties', 'properties_edit', 'properties_delete', 'property',
                         'owners', 'owners_edit', 'owners_delete',
                         'pos', 'payments', 'payments_edit', 'payments_delete',
                         'payment_proofs', 'payment_proofs_edit',

@@ -411,6 +411,138 @@ function handle_save_property(PDO $pdo, array $data, int $user_id, string $role,
 }
 
 /**
+ * Tables whose rows belong to the lot itself and go with it (its own bookkeeping, nothing an officer entered).
+ * Everything else that carries a property_id blocks a delete.
+ */
+const PROPERTY_DELETE_OWN_TABLES = ['property_events', 'property_activities'];
+
+/**
+ * What is attached to a property, as [label => count]. Empty means it is safe to delete.
+ *
+ * Reads the schema for EVERY table with a property_id column, so a table added later is protected without
+ * anyone remembering to list it here. (The tenant database has no foreign keys, so the database itself would
+ * happily orphan payments, dues and tickets.)
+ *
+ * @return array<string, int>
+ */
+function property_delete_blockers(PDO $pdo, int $id, array $row): array
+{
+    $blockers = [];
+    if (!empty($row['owner_id'])) {
+        $blockers['owner'] = 1;
+    }
+    if (!empty($row['previous_owner_id'])) {
+        $blockers['previous owner'] = 1;
+    }
+    if (!empty($row['consolidated_with_id'])) {
+        $blockers['consolidated into another lot'] = 1;
+    }
+    $c = $pdo->prepare('SELECT COUNT(*) FROM properties WHERE consolidated_with_id = ? AND id <> ?');
+    $c->execute([$id, $id]);
+    if (($n = (int) $c->fetchColumn()) > 0) {
+        $blockers['lots consolidated into it'] = $n;
+    }
+
+    $tables = $pdo->query(
+        "SELECT DISTINCT TABLE_NAME FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND LOWER(COLUMN_NAME) = 'property_id' AND TABLE_NAME <> 'properties'
+         ORDER BY TABLE_NAME"
+    )->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($tables as $table) {
+        if (in_array($table, PROPERTY_DELETE_OWN_TABLES, true)) {
+            continue;
+        }
+        // Table names come from information_schema, never from the request; still quote them.
+        $q = $pdo->prepare('SELECT COUNT(*) FROM `' . str_replace('`', '``', (string) $table) . '` WHERE property_id = ?');
+        $q->execute([$id]);
+        if (($n = (int) $q->fetchColumn()) > 0) {
+            $blockers[(string) $table] = $n;
+        }
+    }
+    return $blockers;
+}
+
+/**
+ * Delete a property that has nothing attached. Superadmin only.
+ *
+ * @return array{status: string, message: string, attached?: array<string, int>}
+ */
+function handle_delete_property(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
+{
+    // The permission map already gates this action, but a custom permission grant must not be able to widen it:
+    // deleting a lot is a superadmin decision.
+    if ($role !== 'superadmin') {
+        http_response_code(403);
+        // Keep the word "permission": the app client signs a user out on any 403 whose message lacks it.
+        return ['status' => 'error', 'message' => 'You do not have permission to delete a property. Only a superadmin can.'];
+    }
+    $id = (int) ($data['id'] ?? 0);
+    if ($id <= 0) {
+        http_response_code(400);
+        return ['status' => 'error', 'message' => 'Property ID required.'];
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $sel = $pdo->prepare('SELECT * FROM properties WHERE id = ? FOR UPDATE');
+        $sel->execute([$id]);
+        $row = $sel->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            $pdo->rollBack();
+            http_response_code(404);
+            return ['status' => 'error', 'message' => 'That property no longer exists.'];
+        }
+        $label = 'Block ' . $row['block'] . ' Lot ' . $row['lot'];
+
+        $blockers = property_delete_blockers($pdo, $id, $row);
+        if ($blockers) {
+            $pdo->rollBack();
+            $flags = ['owner', 'previous owner', 'consolidated into another lot'];   // yes/no facts, not row counts
+            $parts = [];
+            foreach ($blockers as $what => $n) {
+                $name = str_replace('_', ' ', (string) $what);
+                $parts[] = in_array($what, $flags, true) ? $name : "{$n} {$name}";
+            }
+            http_response_code(409);
+            return [
+                'status'   => 'error',
+                'message'  => "{$label} cannot be deleted because it still has: " . implode(', ', $parts)
+                            . '. Remove or move those first. Nothing was deleted.',
+                'attached' => $blockers,
+            ];
+        }
+
+        foreach (PROPERTY_DELETE_OWN_TABLES as $own) {
+            $pdo->prepare("DELETE FROM `{$own}` WHERE property_id = ?")->execute([$id]);
+        }
+        // Sample-data registry (HOAPH-16): the registry row would otherwise point at a lot that no longer exists.
+        try {
+            $pdo->prepare("DELETE FROM sample_data_rows WHERE table_name = 'properties' AND row_id = ?")->execute([$id]);
+        } catch (\PDOException $e) {
+            // No registry on this tenant (sample data never loaded): nothing to clean.
+        }
+        $del = $pdo->prepare('DELETE FROM properties WHERE id = ? AND owner_id IS NULL AND previous_owner_id IS NULL AND consolidated_with_id IS NULL');
+        $del->execute([$id]);
+        if ($del->rowCount() !== 1) {
+            $pdo->rollBack();
+            http_response_code(409);
+            return ['status' => 'error', 'message' => "{$label} changed while it was being deleted. Nothing was deleted; check it and try again."];
+        }
+        log_action($pdo, $user_id, 'PROPERTY_DELETE', "Deleted property {$label} (ID: {$id}), nothing attached");
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('handle_delete_property error: ' . $e->getMessage());
+        http_response_code(500);
+        return ['status' => 'error', 'message' => 'Failed to delete the property. Nothing was deleted.'];
+    }
+    gsheets_queue_sync($pdo, $user_id, 'properties', $id, 'delete');
+    return ['status' => 'success', 'message' => "{$label} was deleted."];
+}
+
+/**
  * Bulk-update a whitelisted field on multiple properties.
  *
  * @return array{status: string, message: string}
