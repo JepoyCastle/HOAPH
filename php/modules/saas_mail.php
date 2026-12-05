@@ -110,7 +110,7 @@ function saas_mail_config(?array $cfg = null): array
     // First value among $keys that is a syntactically valid email address.
     // With $real_inbox, no-reply style addresses are skipped: they are fine to send
     // FROM, but nobody reads them, so they must never be where replies or the
-    // contact form land. (The live config has mail_from = noreply@hoaph.site.)
+    // contact form land. (The live config has mail_from = hoamsph@gmail.com.)
     $addr = static function (array $keys, bool $real_inbox = false) use ($cfg): string {
         foreach ($keys as $k) {
             $v = isset($cfg[$k]) && is_string($cfg[$k]) ? trim($cfg[$k]) : '';

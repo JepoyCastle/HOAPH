@@ -147,7 +147,7 @@ const active = (page) => page.evaluate(() => document.activeElement && document.
 
         // ── 3. Check Your Email: long addresses, and Wrong email? Change it ──
         console.log('\n── Check Your Email card');
-        s = await open(browser, base, { width: 390, height: 800, api: { register: { status: 'success', message: 'ok', mail_sent: true, sender: 'HOA PH <no-reply@hoaph.site>', expires_in_hours: 24 } } });
+        s = await open(browser, base, { width: 390, height: 800, api: { register: { status: 'success', message: 'ok', mail_sent: true, sender: 'HOA PH <hoamsph@gmail.com>', expires_in_hours: 24 } } });
         await s.page.waitForSelector('#register-form');
         await s.page.fill('#reg-hoa-name', 'Riverside Village HOA');
         await s.page.fill('#reg-full-name', 'Maria Santos');

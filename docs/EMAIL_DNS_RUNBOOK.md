@@ -1,7 +1,10 @@
-# Platform email: sending from no-reply@hoaph.site
+# Platform email: the site's address is hoamsph@gmail.com
 
-Status: **code is ready (HOAPH-11); the sender switch is waiting on a provider choice and DNS records.**
-Until then, platform mail still goes out through the Gmail SMTP account, with that Gmail address as the visible From. Everything below is the runbook for switching.
+**Owner decision, 2026-12-05: the email of hoaph.site is `hoamsph@gmail.com`. Do not present `HOA PH <noreply@hoaph.site>` (or any no-reply address) as the sender.** The live platform config now has `mail_from = hoamsph@gmail.com`, so the sender named on the "Check your email" card and in the email footer is the address recipients actually see.
+
+Everything below is an optional runbook for moving to a domain address (for example `no-reply@hoaph.site`) later, once the owner chooses a provider and wants it. Until then nothing in this file needs doing; where it says `no-reply@hoaph.site` it describes that future option, not the current sender.
+
+Status: code is ready (HOAPH-11); platform mail goes out through the Gmail SMTP account with `hoamsph@gmail.com` as the visible From.
 
 This file is documentation. It is not deployed.
 
@@ -10,7 +13,7 @@ This file is documentation. It is not deployed.
 | | Today |
 | --- | --- |
 | Platform mail transport | PHPMailer over Gmail SMTP (`smtp_*` in `/etc/hoaph-saas/config.php`) |
-| Configured From | `mail_from` = `noreply@hoaph.site`. Gmail SMTP rewrites it to the authenticated Gmail account on the wire (what recipients see) unless it is a verified "Send mail as" alias |
+| Configured From | `mail_from` = `hoamsph@gmail.com` (changed from `noreply@hoaph.site` on 2026-12-05; the config backup is `/root/deploy-backups/HOAPH-MAILFROM-20261205020804`). Gmail SMTP sends as the authenticated Gmail account, so the configured and visible addresses now agree |
 | DNS host for hoaph.site | Namecheap (`pdns1/pdns2.registrar-servers.com`), not Cloudflare |
 | SPF (apex TXT) | `v=spf1 include:spf.efwd.registrar-servers.com ~all` (covers Namecheap email forwarding only) |
 | DMARC (`_dmarc.hoaph.site`) | none |
@@ -36,7 +39,7 @@ New optional keys in `/etc/hoaph-saas/config.php` (none are required; with none 
 | `mail_transport` | `smtp` or `log` (build only, send nothing) | `smtp` |
 | `mail_footer_company`, `mail_footer_address` | printed in the footer only when set | not shown |
 
-A no-reply address is fine as `mail_from` (the live value is `noreply@hoaph.site`): it may be the visible From, but Reply-To, the contact-form destination and internal notices skip no-reply addresses and fall back to `smtp_user`, so they always reach a real mailbox. If no real mailbox is known the email still sends, with no Reply-To, and the contact form refuses to run rather than deliver nowhere.
+A no-reply address is fine as `mail_from` in a future domain setup (the live value is now `hoamsph@gmail.com`): it may be the visible From, but Reply-To, the contact-form destination and internal notices skip no-reply addresses and fall back to `smtp_user`, so they always reach a real mailbox. If no real mailbox is known the email still sends, with no Reply-To, and the contact form refuses to run rather than deliver nowhere.
 
 ## 3. Choose how to send
 
