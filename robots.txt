@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /php/
+Disallow: /admin/
+
+Sitemap: https://hoaph.site/sitemap.xml
