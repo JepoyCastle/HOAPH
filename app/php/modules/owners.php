@@ -183,6 +183,9 @@ function handle_save_owner(PDO $pdo, array $data, int $user_id, string $role, bo
             $generated = (int) ($bf['data']['generated'] ?? 0);
             if (($bf['status'] ?? '') !== 'success') {
                 $duesNote = ' Dues could not be generated (' . ($bf['message'] ?? 'unknown reason') . '); check Billing.';
+            } elseif ($generated === 0 && !empty($bf['data']['note'])) {
+                // Nothing is due yet under the HOA's billing-month rule: say why rather than leave a blank.
+                $duesNote = ' No dues are billed yet. ' . $bf['data']['note'];
             }
         } catch (\Throwable $e) {
             error_log('[save_owner] backfill failed for property ' . $linkLot . ': ' . $e->getMessage());

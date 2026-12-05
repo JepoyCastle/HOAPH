@@ -173,6 +173,114 @@ function get_default_billing_period(PDO $pdo, ?string $today_iso = null): array 
     ];
 }
 
+/**
+ * The HOA's billing-month rule, as the number of months between a dues month and the month it is billed:
+ * +1 = the month after (November dues are billed in December), 0 = the same month, -1 = the month before.
+ */
+function billing_rule_shift(string $mode): int {
+    return match ($mode) {
+        'prior'   => 1,
+        'advance' => -1,
+        default   => 0,
+    };
+}
+
+/** The billing-month rule in plain words, for messages ("...bills a month's dues <phrase>"). */
+function billing_rule_phrase(string $mode): string {
+    return match ($mode) {
+        'prior'   => 'the month after it',
+        'advance' => 'the month before it',
+        default   => 'during that month',
+    };
+}
+
+/**
+ * Which months of dues does a lot owe right now?  The single answer shared by saving a lot, the "will generate"
+ * preview, and the backfill that runs when an owner or acceptance date is saved, so they can never disagree.
+ *
+ * The span is: first month with dues (the acceptance month, but never before the HOA's own billing start)
+ * through the month the HOA's billing rule says is being billed today (get_default_billing_period).
+ * With the default rule, a lot accepted in November owes nothing until December, because November dues are
+ * billed in December. Nothing is written here.
+ *
+ * @param array{pricing_type:string, unit_amount:string} $dues_product
+ * @param string|null $today_iso  Override "today" for tests (YYYY-MM-DD).
+ * @return array{monthly:string, rows:list<array{month:int,year:int,amount:string,notes:?string}>, mode:string,
+ *               through_label:string, first_dues_label:?string, first_billed_label:?string}
+ */
+function plan_dues_months(PDO $pdo, array $dues_product, float $lot_area, string $acceptance_date, ?string $today_iso = null): array {
+    $period = get_default_billing_period($pdo, $today_iso);
+    $plan = [
+        'monthly'            => '0.00',
+        'rows'               => [],
+        'mode'               => $period['mode'],
+        'through_label'      => $period['label'],
+        'first_dues_label'   => null,
+        'first_billed_label' => null,
+    ];
+
+    $acceptance_date = trim($acceptance_date);
+    if ($acceptance_date === '' || $acceptance_date === '0000-00-00') {
+        return $plan;
+    }
+    $ts = strtotime($acceptance_date);
+    if ($ts === false) {
+        return $plan;
+    }
+    $is_flat = ($dues_product['pricing_type'] === 'fixed');
+    if (!$is_flat && $lot_area <= 0) {
+        return $plan;
+    }
+
+    $monthly = calculate_dues_amount($dues_product['pricing_type'], $dues_product['unit_amount'], number_format($lot_area, 2, '.', ''));
+    $plan['monthly'] = $monthly;
+
+    $start_month = (int)date('n', $ts);
+    $start_year  = (int)date('Y', $ts);
+    $start_day   = (int)date('j', $ts);
+
+    $policy       = get_billing_policy_settings($pdo);
+    $hoa_start_ym = ($policy['hoa_start_year'] * 100) + $policy['hoa_start_month'];
+    $first_ym     = max(($start_year * 100) + $start_month, $hoa_start_ym);
+    $end_ym       = ($period['year'] * 100) + $period['month'];
+    $prorate      = get_setting($pdo, 'prorate_first_month') === '1';
+
+    $m = $first_ym % 100;
+    $y = intdiv($first_ym, 100);
+    $first_ts = mktime(12, 0, 0, $m, 1, $y);
+    $plan['first_dues_label']   = date('F Y', $first_ts);
+    $plan['first_billed_label'] = date('F Y', strtotime(sprintf('%+d months', billing_rule_shift($period['mode'])), $first_ts));
+
+    while (($y * 100) + $m <= $end_ym) {
+        $amount = $monthly;
+        $notes  = null;
+        if ($prorate && $m === $start_month && $y === $start_year && $start_day > 1) {
+            $days_in_month  = (int)date('t', mktime(0, 0, 0, $m, 1, $y));
+            $remaining_days = $days_in_month - $start_day + 1;
+            $amount         = bcdiv(bcmul($monthly, (string)$remaining_days, 4), (string)$days_in_month, 2);
+            $notes          = "Pro-rated: {$remaining_days}/{$days_in_month} days";
+        }
+        $plan['rows'][] = ['month' => $m, 'year' => $y, 'amount' => $amount, 'notes' => $notes];
+        $m++;
+        if ($m > 12) { $m = 1; $y++; }
+    }
+    return $plan;
+}
+
+/**
+ * One plain sentence for "why is nothing being billed yet?", or null when the plan has no first month to talk about.
+ * Example: "Your HOA bills a month's dues the month after it, so November 2026 dues are billed in December 2026."
+ *
+ * @param array{mode:string, first_dues_label:?string, first_billed_label:?string} $plan
+ */
+function billing_rule_not_yet_message(array $plan): ?string {
+    if (empty($plan['first_dues_label']) || empty($plan['first_billed_label'])) {
+        return null;
+    }
+    return "Your HOA bills a month's dues " . billing_rule_phrase($plan['mode'])
+        . ", so {$plan['first_dues_label']} dues are billed in {$plan['first_billed_label']}.";
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // AUDIT LOGGING
 // ═══════════════════════════════════════════════════════════════════════════
@@ -414,7 +522,7 @@ function generate_monthly_arrears(PDO $pdo, int $month, int $year): int {
           {$lot_area_filter}
           AND NOT EXISTS (
               SELECT 1 FROM arrears ea
-              WHERE ea.property_id = p.id AND ea.month = ? AND ea.year = ?
+              WHERE ea.property_id = p.id AND ea.month = ? AND ea.year = ? AND ea.type = 'dues'
           )
     ";
     $stmt = $pdo->prepare($sql_temp);
@@ -479,16 +587,17 @@ function generate_monthly_arrears(PDO $pdo, int $month, int $year): int {
 }
 
 /**
- * Generate all missing arrears for a single property from its acceptance date to the current month.
+ * Generate all missing arrears for a single property from its acceptance date through the month the HOA's
+ * billing rule says is being billed today (mod_billing_period_offset: prior, current or advance).
  *
  * Used when manually adding a property with a buyers_acceptance_date already set.
  * Applies billing mode, pro-rating, and advance-credit auto-pay.
  *
  * @param PDO $pdo
  * @param int $property_id
- * @return array{generated: int, total_amount: string, months: list<array{month: int, year: int, amount: string}>}
+ * @return array{generated: int, total_amount: string, months: list<array{month: int, year: int, amount: string}>, note?: ?string}
  */
-function generate_arrears_for_single_property(PDO $pdo, int $property_id): array {
+function generate_arrears_for_single_property(PDO $pdo, int $property_id, ?string $today_iso = null): array {
     $stmt = $pdo->prepare(
         "SELECT id, lot_area, buyers_acceptance_date, consolidated_with_id, model
          FROM properties WHERE id = ? LIMIT 1"
@@ -511,33 +620,19 @@ function generate_arrears_for_single_property(PDO $pdo, int $property_id): array
         return ['generated' => 0, 'total_amount' => '0.00', 'months' => []];
     }
 
-    $dues_product    = get_active_dues_product($pdo);
-    $pricing_type    = $dues_product['pricing_type'];
-    $unit_amount     = $dues_product['unit_amount'];
-    $is_flat         = ($pricing_type === 'fixed');
-    $prorate_enabled = get_setting($pdo, 'prorate_first_month') === '1';
-    $lot_area        = (float)($prop['lot_area'] ?? 0);
+    $dues_product = get_active_dues_product($pdo);
+    $lot_area     = (float)($prop['lot_area'] ?? 0);
+    $is_flat      = ($dues_product['pricing_type'] === 'fixed');
 
     if (!$is_flat && $lot_area <= 0) {
         return ['generated' => 0, 'total_amount' => '0.00', 'months' => []];
     }
 
-    $full_amount = calculate_dues_amount($pricing_type, $unit_amount, number_format($lot_area, 2, '.', ''));
+    // Which months are owed today comes from the shared planner (the HOA's billing-month rule decides the last one).
+    $plan = plan_dues_months($pdo, $dues_product, $lot_area, (string)$bad, $today_iso);
 
-    $acceptance_date = new \DateTime($bad);
-    $start_month     = (int)$acceptance_date->format('n');
-    $start_year      = (int)$acceptance_date->format('Y');
-    $acceptance_day  = (int)$acceptance_date->format('j');
-
-    $now        = new \DateTime();
-    $end_month  = (int)$now->format('n');
-    $end_year   = (int)$now->format('Y');
-
-    // Check HOA start boundary
-    $policy = get_billing_policy_settings($pdo);
-    $hoa_start_ym = ($policy['hoa_start_year'] * 100) + $policy['hoa_start_month'];
-
-    $chk_stmt = $pdo->prepare("SELECT COUNT(*) FROM arrears WHERE property_id = ? AND month = ? AND year = ?");
+    // Only an existing DUES row counts: a fine or penalty row for the same month must not hide the dues.
+    $chk_stmt = $pdo->prepare("SELECT COUNT(*) FROM arrears WHERE property_id = ? AND month = ? AND year = ? AND type = 'dues'");
     $ins_stmt = $pdo->prepare(
         "INSERT INTO arrears (property_id, month, year, amount, status, type, notes) VALUES (?, ?, ?, ?, 'unpaid', 'dues', ?)"
     );
@@ -545,46 +640,23 @@ function generate_arrears_for_single_property(PDO $pdo, int $property_id): array
     $generated    = 0;
     $total_amount = '0.00';
     $months       = [];
-    $m            = $start_month;
-    $y            = $start_year;
-
-    while ($y < $end_year || ($y === $end_year && $m <= $end_month)) {
-        $target_ym = ($y * 100) + $m;
-        if ($target_ym < $hoa_start_ym) {
-            // Advance to next month
-            $m++;
-            if ($m > 12) { $m = 1; $y++; }
-            continue;
-        }
-
-        $chk_stmt->execute([$property_id, $m, $y]);
+    foreach ($plan['rows'] as $row) {
+        $chk_stmt->execute([$property_id, $row['month'], $row['year']]);
         if ((int)$chk_stmt->fetchColumn() > 0) {
-            $m++;
-            if ($m > 12) { $m = 1; $y++; }
             continue;
         }
-
-        $amount = $full_amount;
-        $notes  = null;
-
-        // Pro-rate the acceptance month if enabled and acceptance day > 1
-        if ($prorate_enabled && $m === $start_month && $y === $start_year && $acceptance_day > 1) {
-            $days_in_month   = (int)date('t', mktime(0, 0, 0, $m, 1, $y));
-            $remaining_days  = $days_in_month - $acceptance_day + 1;
-            $amount          = bcdiv(bcmul($full_amount, (string)$remaining_days, 4), (string)$days_in_month, 2);
-            $notes           = "Pro-rated: {$remaining_days}/{$days_in_month} days";
-        }
-
-        $ins_stmt->execute([$property_id, $m, $y, $amount, $notes]);
+        $ins_stmt->execute([$property_id, $row['month'], $row['year'], $row['amount'], $row['notes']]);
         $generated++;
-        $total_amount = bcadd($total_amount, $amount, 2);
-        $months[]     = ['month' => $m, 'year' => $y, 'amount' => $amount];
-
-        $m++;
-        if ($m > 12) { $m = 1; $y++; }
+        $total_amount = bcadd($total_amount, $row['amount'], 2);
+        $months[]     = ['month' => $row['month'], 'year' => $row['year'], 'amount' => $row['amount']];
     }
 
-    return ['generated' => $generated, 'total_amount' => $total_amount, 'months' => $months];
+    $result = ['generated' => $generated, 'total_amount' => $total_amount, 'months' => $months];
+    if ($generated === 0 && $plan['rows'] === []) {
+        // Nothing is due yet under the HOA's billing rule: say why instead of leaving the officer guessing.
+        $result['note'] = billing_rule_not_yet_message($plan);
+    }
+    return $result;
 }
 
 /**
@@ -592,76 +664,41 @@ function generate_arrears_for_single_property(PDO $pdo, int $property_id): array
  *
  * Does NOT insert anything — read-only preview for the Add Property form.
  *
- * @return array{month_count: int, total_amount: string, monthly_amount: string, first_month_amount: string|null}
+ * @return array{month_count: int, total_amount: string, monthly_amount: string, first_month_amount: string|null, range_label: ?string, message: ?string}
  */
-function preview_arrears_for_property(PDO $pdo, float $lot_area, string $acceptance_date): array {
-    $result = ['month_count' => 0, 'total_amount' => '0.00', 'monthly_amount' => '0.00', 'first_month_amount' => null];
+function preview_arrears_for_property(PDO $pdo, float $lot_area, string $acceptance_date, ?string $today_iso = null): array {
+    $result = [
+        'month_count' => 0, 'total_amount' => '0.00', 'monthly_amount' => '0.00', 'first_month_amount' => null,
+        'range_label' => null, 'message' => null,
+    ];
 
     if (empty($acceptance_date) || $acceptance_date === '0000-00-00') {
         return $result;
     }
 
-    $dues_product    = get_active_dues_product($pdo);
-    $pricing_type    = $dues_product['pricing_type'];
-    $unit_amount     = $dues_product['unit_amount'];
-    $is_flat         = ($pricing_type === 'fixed');
-    $prorate_enabled = get_setting($pdo, 'prorate_first_month') === '1';
+    $plan = plan_dues_months($pdo, get_active_dues_product($pdo), $lot_area, $acceptance_date, $today_iso);
+    $result['monthly_amount'] = $plan['monthly'];
 
-    if (!$is_flat && $lot_area <= 0) {
+    $rows = $plan['rows'];
+    if ($rows === []) {
+        // Either nothing is owed yet under the billing rule, or the lot cannot be priced (no area on a per-sqm rate).
+        $result['message'] = bccomp($plan['monthly'], '0', 2) > 0 ? billing_rule_not_yet_message($plan) : null;
         return $result;
     }
 
-    $monthly = calculate_dues_amount($pricing_type, $unit_amount, number_format($lot_area, 2, '.', ''));
-
-    $result['monthly_amount'] = $monthly;
-
-    $dt = new \DateTime($acceptance_date);
-    $start_month    = (int)$dt->format('n');
-    $start_year     = (int)$dt->format('Y');
-    $acceptance_day = (int)$dt->format('j');
-
-    $now       = new \DateTime();
-    $end_month = (int)$now->format('n');
-    $end_year  = (int)$now->format('Y');
-
-    $policy       = get_billing_policy_settings($pdo);
-    $hoa_start_ym = ($policy['hoa_start_year'] * 100) + $policy['hoa_start_month'];
-
     $total = '0.00';
-    $count = 0;
-    $first_amount = null;
-    $m = $start_month;
-    $y = $start_year;
-
-    while ($y < $end_year || ($y === $end_year && $m <= $end_month)) {
-        $target_ym = ($y * 100) + $m;
-        if ($target_ym < $hoa_start_ym) {
-            $m++;
-            if ($m > 12) { $m = 1; $y++; }
-            continue;
-        }
-
-        $amount = $monthly;
-        if ($prorate_enabled && $m === $start_month && $y === $start_year && $acceptance_day > 1) {
-            $days_in_month  = (int)date('t', mktime(0, 0, 0, $m, 1, $y));
-            $remaining_days = $days_in_month - $acceptance_day + 1;
-            $amount         = bcdiv(bcmul($monthly, (string)$remaining_days, 4), (string)$days_in_month, 2);
-        }
-
-        if ($count === 0) {
-            $first_amount = $amount;
-        }
-
-        $total = bcadd($total, $amount, 2);
-        $count++;
-
-        $m++;
-        if ($m > 12) { $m = 1; $y++; }
+    foreach ($rows as $row) {
+        $total = bcadd($total, $row['amount'], 2);
     }
+    $first = $rows[0];
+    $last  = $rows[count($rows) - 1];
+    $first_label = date('F Y', mktime(12, 0, 0, $first['month'], 1, $first['year']));
+    $last_label  = date('F Y', mktime(12, 0, 0, $last['month'], 1, $last['year']));
 
-    $result['month_count']        = $count;
+    $result['month_count']        = count($rows);
     $result['total_amount']       = $total;
-    $result['first_month_amount'] = $first_amount;
+    $result['first_month_amount'] = $first['amount'];
+    $result['range_label']        = $first_label === $last_label ? $first_label : "{$first_label} to {$last_label}";
 
     return $result;
 }
@@ -700,6 +737,8 @@ function apply_arrears_event(PDO $pdo): bool {
                 DECLARE v_bill_year        INT;
                 DECLARE v_hoa_start_month  INT;
                 DECLARE v_hoa_start_year   INT;
+                DECLARE v_rule             VARCHAR(20);
+                DECLARE v_shift            INT;
 
                 SET v_current_date = CURDATE();
 
@@ -713,8 +752,12 @@ function apply_arrears_event(PDO $pdo): bool {
                     LEAVE main_block;
                 END IF;
 
-                SET v_bill_month = MONTH(DATE_SUB(v_current_date, INTERVAL 1 MONTH));
-                SET v_bill_year  = YEAR(DATE_SUB(v_current_date, INTERVAL 1 MONTH));
+                /* The month billed follows the HOA's billing-month rule (same as get_default_billing_period):
+                   prior = last month (default), current = this month, advance = next month. */
+                SELECT setting_value INTO v_rule FROM settings WHERE setting_key = 'mod_billing_period_offset';
+                SET v_shift = CASE v_rule WHEN 'current' THEN 0 WHEN 'advance' THEN 1 ELSE -1 END;
+                SET v_bill_month = MONTH(DATE_ADD(v_current_date, INTERVAL v_shift MONTH));
+                SET v_bill_year  = YEAR(DATE_ADD(v_current_date, INTERVAL v_shift MONTH));
 
                                 SELECT CAST(setting_value AS UNSIGNED) INTO v_hoa_start_month
                                     FROM settings WHERE setting_key = 'hoa_billing_start_month';
@@ -778,6 +821,7 @@ function apply_arrears_event(PDO $pdo): bool {
                       SELECT 1 FROM arrears ea
                       WHERE ea.property_id = p.id
                         AND ea.month = v_bill_month AND ea.year = v_bill_year
+                        AND ea.type = 'dues'
                   );
 
                 IF v_pricing_type = 'fixed' THEN
@@ -822,14 +866,15 @@ function apply_arrears_event(PDO $pdo): bool {
  *
  * @return array{generated: int, months: list<string>, skipped: bool}
  */
-function auto_generate_arrears_if_needed(PDO $pdo, int $user_id): array {
+function auto_generate_arrears_if_needed(PDO $pdo, int $user_id, ?string $today_iso = null): array {
     $result = ['generated' => 0, 'months' => [], 'skipped' => true];
 
+    $now        = $today_iso ? strtotime($today_iso . ' 12:00:00') : time();
     $cutoff_day = (int)(get_setting($pdo, 'soa_cutoff_day') ?: 17);
-    $today_day  = (int)date('j');
+    $today_day  = (int)date('j', $now);
 
     // Clamp cutoff to last day of month for short months
-    $last_day_of_month = (int)date('t');
+    $last_day_of_month = (int)date('t', $now);
     $effective_cutoff  = min($cutoff_day, $last_day_of_month);
 
     if ($today_day < $effective_cutoff) {
@@ -841,22 +886,24 @@ function auto_generate_arrears_if_needed(PDO $pdo, int $user_id): array {
         $cutoff_time = get_setting($pdo, 'soa_cutoff_time') ?: '00:00';
         if (preg_match('/^(\d{1,2}):(\d{2})$/', $cutoff_time, $tm)) {
             $cutoff_minutes  = (int)$tm[1] * 60 + (int)$tm[2];
-            $current_minutes = (int)date('G') * 60 + (int)date('i');
+            $current_minutes = (int)date('G', $now) * 60 + (int)date('i', $now);
             if ($current_minutes < $cutoff_minutes) {
                 return $result;
             }
         }
     }
 
-    // Billing month = previous calendar month
-    $billing       = new \DateTime('first day of last month');
-    $billing_month = (int)$billing->format('n');
-    $billing_year  = (int)$billing->format('Y');
+    // The month being billed follows the HOA's billing-month rule (Settings > Billing and Fees): the month after,
+    // the same month, or the month before. It used to be hard-wired to "previous month", whatever the HOA chose.
+    $billing       = get_default_billing_period($pdo, $today_iso);
+    $billing_month = (int)$billing['month'];
+    $billing_year  = (int)$billing['year'];
 
-    // Check if billing month already has arrears
+    // Check if billing month already has dues. A fine or penalty row for that month is not dues and must not stop
+    // the month from being billed.
     $chk = $pdo->prepare(
         "SELECT COUNT(*) FROM arrears
-         WHERE month = ? AND year = ?
+         WHERE month = ? AND year = ? AND type = 'dues'
            AND LOWER(COALESCE(status,''))
                NOT IN ('void','voided','cancelled','canceled','waived','writeoff')"
     );

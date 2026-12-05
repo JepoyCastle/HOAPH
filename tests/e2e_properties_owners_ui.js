@@ -64,7 +64,7 @@ async function setup(browser, { perms = ['owners', 'owners_edit', 'properties_ed
                 if (r && r.__null) { App._lastApiError = r.error || 'failed'; return null; }
                 if (r === undefined && action === 'get_data' && payload.type === 'lots_without_owner') return { status: 'success', data: lots };
                 if (r === undefined && action === 'get_data' && payload.type === 'owners') return { status: 'success', data: [{ id: 3, first_name: 'ANA', last_name: 'CRUZ' }] };
-                if (r === undefined && action === 'preview_property_arrears') return { status: 'success', data: { month_count: 3, total_amount: '1807.50', monthly_amount: '602.50', first_month_amount: null } };
+                if (r === undefined && action === 'preview_property_arrears') return { status: 'success', data: { month_count: 3, total_amount: '1807.50', monthly_amount: '602.50', first_month_amount: null, range_label: 'October 2026 to December 2026', message: null } };
                 if (r === undefined && action === 'save_owner') return { status: 'success', message: 'Owner saved and assigned to Block 5 Lot 8. 3 month(s) of dues generated.', id: 5, property_id: 7, arrears_generated: 3 };
                 return r === undefined ? null : r;
             },
@@ -137,6 +137,16 @@ const val = (page, sel) => page.locator(sel).inputValue();
         const pv = await calls(page, 'preview_property_arrears');
         check(pv.length >= 1 && pv[pv.length - 1].payload.lot_area === 120.5 && pv[pv.length - 1].payload.buyers_acceptance_date === '2026-10-01', '1.9 the preview is asked with that lot\'s area and the date');
         check(/3 months/.test(await page.locator('#owner-dues-preview').innerText()) && /1,807\.50/.test(await page.locator('#owner-dues-preview').innerText()), '1.10 it says how many months and how much, before saving');
+
+        check(/\(October 2026 to December 2026\)/.test(await page.locator('#owner-dues-preview').innerText()), '1.10b it names the span of months it will bill');
+        // Under "the month after" a lot accepted this month owes nothing yet: the server says why, the dialog repeats it.
+        await page.evaluate(() => { window.__replies.preview_property_arrears = { status: 'success', data: { month_count: 0, total_amount: '0.00', monthly_amount: '602.50', first_month_amount: null, range_label: null, message: "Your HOA bills a month's dues the month after it, so November 2026 dues are billed in December 2026." } }; });
+        await page.fill('#owner-accept-date', '2026-11-01');
+        await page.waitForFunction(() => /No dues are billed yet/.test(document.getElementById('owner-dues-preview').textContent));
+        check(/November 2026 dues are billed in December 2026/.test(await page.locator('#owner-dues-preview').innerText()), '1.10c a lot that owes nothing yet is told why, in the rule the HOA chose');
+        await page.evaluate(() => { delete window.__replies.preview_property_arrears; });
+        await page.fill('#owner-accept-date', '2026-10-01');
+        await page.waitForFunction(() => /generate/.test(document.getElementById('owner-dues-preview').textContent));
 
         await page.selectOption('#owner-lot-select', '9');
         check(await val(page, '#owner-accept-date') === '2026-10-01', '1.11 a date already typed is kept when the lot changes');

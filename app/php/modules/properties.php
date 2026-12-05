@@ -742,10 +742,12 @@ function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, 
         // Auto-generate arrears if acceptance date is set
         $arrears_generated = 0;
         $arrears_total     = '0.00';
+        $arrears_note      = null;
         if ($bad !== null) {
             $arrears = generate_arrears_for_single_property($pdo, $property_id);
             $arrears_generated = $arrears['generated'];
             $arrears_total     = $arrears['total_amount'];
+            $arrears_note      = $arrears['note'] ?? null;
         }
 
         $pdo->commit();
@@ -755,6 +757,9 @@ function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, 
         if ($arrears_generated > 0) {
             $msg .= " {$arrears_generated} month(s) of arrears generated (₱"
                 . number_format((float)$arrears_total, 2) . ').';
+        } elseif ($arrears_note) {
+            // Nothing is due yet under the HOA's billing-month rule: say why rather than leave a blank.
+            $msg .= ' No dues are billed yet. ' . $arrears_note;
         }
 
         return [
@@ -778,7 +783,7 @@ function handle_add_property(PDO $pdo, array $data, int $user_id, string $role, 
  * @param array{lot_area: float, buyers_acceptance_date: string} $data
  * @return array{
  *     status: string,
- *     data: array{month_count: int, total_amount: string, monthly_amount: string, first_month_amount: string|null}
+ *     data: array{month_count: int, total_amount: string, monthly_amount: string, first_month_amount: string|null, range_label: ?string, message: ?string}
  * }
  */
 function handle_preview_property_arrears(PDO $pdo, array $data, int $user_id, string $role, bool $granted): array
@@ -797,6 +802,7 @@ function handle_preview_property_arrears(PDO $pdo, array $data, int $user_id, st
             'data' => [
                 'month_count' => 0, 'total_amount' => '0.00',
                 'monthly_amount' => '0.00', 'first_month_amount' => null,
+                'range_label' => null, 'message' => null,
             ],
         ];
     }
@@ -809,6 +815,7 @@ function handle_preview_property_arrears(PDO $pdo, array $data, int $user_id, st
             'data' => [
                 'month_count' => 0, 'total_amount' => '0.00',
                 'monthly_amount' => '0.00', 'first_month_amount' => null,
+                'range_label' => null, 'message' => null,
                 'notice' => $e->getMessage(),
             ],
         ];

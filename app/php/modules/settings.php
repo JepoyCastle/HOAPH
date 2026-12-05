@@ -141,6 +141,14 @@ function handle_save_settings(PDO $pdo, array $data, int $user_id, string $role,
 
     $checkboxKeys = ['enable_membership_fee', 'reset_membership_on_owner_change', 'payment_terms_good_standing'];
 
+    // The billing-month rule has exactly three answers; anything else would silently fall back to "prior".
+    // Checked before any write so a bad value saves nothing at all.
+    if (array_key_exists('mod_billing_period_offset', $settingsData)
+        && !in_array($settingsData['mod_billing_period_offset'], ['prior', 'current', 'advance'], true)) {
+        http_response_code(422);
+        return ['status' => 'error', 'message' => "Choose when each month's dues are billed: the month after, the same month, or the month before."];
+    }
+
     foreach ($settingsData as $key => $value) {
         if ($key === 'logo' || $key === 'action') {
             continue;
@@ -190,8 +198,8 @@ function handle_save_settings(PDO $pdo, array $data, int $user_id, string $role,
 
     log_action($pdo, $user_id, 'SETTINGS_UPDATE', 'System settings were updated.');
 
-    // Rebuild MySQL event if SOA cutoff changed
-    if (isset($settingsData['soa_cutoff_day']) || isset($settingsData['soa_cutoff_time'])) {
+    // Rebuild MySQL event if SOA cutoff or the billing-month rule changed
+    if (isset($settingsData['soa_cutoff_day']) || isset($settingsData['soa_cutoff_time']) || isset($settingsData['mod_billing_period_offset'])) {
         if (function_exists('apply_arrears_event')) {
             apply_arrears_event($pdo);
         }

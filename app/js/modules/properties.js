@@ -2013,13 +2013,15 @@ App.showAddPropertyModal = async function () {
                     if (res?.status === 'success' && res.data) {
                         const d = res.data;
                         if (d.month_count === 0) {
-                            textEl.innerHTML = '<i class="bi bi-info-circle me-1"></i>No arrears will be generated (acceptance date is in the future or before HOA start).';
+                            // The server says why (it knows the HOA's billing-month rule).
+                            textEl.innerHTML = '<i class="bi bi-info-circle me-1"></i>No arrears will be generated yet.' + (d.message ? ' ' + this.sanitizeHTML(d.message) : '');
                             previewEl.className = 'alert alert-secondary py-2 px-3 small';
                         } else {
                             const proRateNote = d.first_month_amount && d.first_month_amount !== d.monthly_amount
                                 ? ` <span class="text-muted">(first month pro-rated: ₱${parseFloat(d.first_month_amount).toLocaleString('en-PH', {minimumFractionDigits:2})})</span>`
                                 : '';
-                            textEl.innerHTML = `<i class="bi bi-calculator me-1"></i>Will generate <strong>${d.month_count} month${d.month_count > 1 ? 's' : ''}</strong> of arrears &mdash; `
+                            const span = d.range_label ? ` (${this.sanitizeHTML(d.range_label)})` : '';
+                            textEl.innerHTML = `<i class="bi bi-calculator me-1"></i>Will generate <strong>${d.month_count} month${d.month_count > 1 ? 's' : ''}</strong> of arrears${span} &mdash; `
                                 + `₱${parseFloat(d.monthly_amount).toLocaleString('en-PH', {minimumFractionDigits:2})}/mo${proRateNote}, `
                                 + `total <strong>₱${parseFloat(d.total_amount).toLocaleString('en-PH', {minimumFractionDigits:2})}</strong>`;
                             previewEl.className = 'alert alert-info py-2 px-3 small';

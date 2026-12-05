@@ -354,7 +354,8 @@ function handle_generate_arrears_for_properties(PDO $pdo, array $data, int $user
     // rows for the same (month,year) must not skip legitimate dues billing.
     $chkStmt  = $pdo->prepare("SELECT COUNT(*) FROM arrears WHERE property_id = ? AND month = ? AND year = ? AND type = 'dues'");
     $propStmt = $pdo->prepare("SELECT lot_area, buyers_acceptance_date, consolidated_with_id FROM properties WHERE id = ?");
-    $insStmt  = $pdo->prepare("INSERT INTO arrears (property_id, month, year, amount, status) VALUES (?, ?, ?, ?, 'unpaid')");
+    $insStmt  = $pdo->prepare("INSERT INTO arrears (property_id, month, year, amount, status, type, notes) VALUES (?, ?, ?, ?, 'unpaid', 'dues', ?)");
+    $prorate  = get_setting($pdo, 'prorate_first_month') === '1';
 
     foreach ($propIds as $pid) {
         $pid = (int)$pid;
@@ -389,7 +390,16 @@ function handle_generate_arrears_for_properties(PDO $pdo, array $data, int $user
         }
 
         $amount = calculate_dues_amount($pricingType, $unitAmount, (string)($prop['lot_area'] ?? '0'));
-        $insStmt->execute([$pid, $genMonth, $genYear, $amount]);
+        $notes  = null;
+        // The acceptance month is pro-rated when the Settings toggle is on, the same as when the lot is saved.
+        $acc = strtotime((string)$bad);
+        if ($prorate && $acc !== false && (int)date('n', $acc) === $genMonth && (int)date('Y', $acc) === $genYear && (int)date('j', $acc) > 1) {
+            $daysInMonth   = (int)date('t', mktime(0, 0, 0, $genMonth, 1, $genYear));
+            $remainingDays = $daysInMonth - (int)date('j', $acc) + 1;
+            $amount        = bcdiv(bcmul($amount, (string)$remainingDays, 4), (string)$daysInMonth, 2);
+            $notes         = "Pro-rated: {$remainingDays}/{$daysInMonth} days";
+        }
+        $insStmt->execute([$pid, $genMonth, $genYear, $amount, $notes]);
         $newArrearId = (int)$pdo->lastInsertId();
         if ($newArrearId > 0) {
             if (!function_exists('ensure_invoice_for_arrear')) {
@@ -772,9 +782,9 @@ function handle_backfill_arrears_for_property(PDO $pdo, array $data, int $user_i
  * Internal helper: backfill arrears for one property.  Idempotent — already
  * existing rows are skipped.  Safe to call from anywhere (no auth check).
  *
- * @return array{status: string, message: string, data: array{generated:int, skipped:int}}
+ * @return array{status: string, message: string, data: array{generated:int, skipped:int, note?:?string}}
  */
-function backfill_arrears_for_property(PDO $pdo, int $propertyId, int $user_id = 0): array
+function backfill_arrears_for_property(PDO $pdo, int $propertyId, int $user_id = 0, ?string $today_iso = null): array
 {
     // Load property
     $propStmt = $pdo->prepare(
@@ -801,53 +811,30 @@ function backfill_arrears_for_property(PDO $pdo, int $propertyId, int $user_id =
     } catch (\RuntimeException $e) {
         return ['status' => 'error', 'message' => 'Billing rate is not configured.', 'data' => ['generated' => 0, 'skipped' => 0]];
     }
-    $pricingType = $duesProduct['pricing_type'];
-    $unitAmount  = $duesProduct['unit_amount'];
-    $isFlat      = ($pricingType === 'fixed');
+    $isFlat = ($duesProduct['pricing_type'] === 'fixed');
 
     if (!$isFlat && (float)($prop['lot_area'] ?? 0) <= 0) {
         return ['status' => 'success', 'message' => 'Skipped: per-sqm pricing but lot_area is 0.', 'data' => ['generated' => 0, 'skipped' => 0]];
     }
 
-    // Determine the range: start = MAX(acceptance month, hoa billing start), end = current billing period
-    $defaults  = get_default_billing_period($pdo);
-    $endMonth  = (int)$defaults['month'];
-    $endYear   = (int)$defaults['year'];
+    // Which months are owed today comes from the same planner the add-lot generator and the preview use:
+    // first month = the acceptance month (never before the HOA's billing start), last month = the month the
+    // HOA's billing rule says is being billed now. Pro-rating of the first month follows the Settings toggle.
+    $plan = plan_dues_months($pdo, $duesProduct, (float)($prop['lot_area'] ?? 0), (string)$bad, $today_iso);
 
-    [$badYear, $badMonth] = array_map('intval', explode('-', substr($bad, 0, 7)));
-
-    // Never generate arrears before the HOA's own billing start date.
-    $policy        = get_billing_policy_settings($pdo);
-    $hoaStartMonth = (int)$policy['hoa_start_month'];
-    $hoaStartYear  = (int)$policy['hoa_start_year'];
-
-    if ($badYear < $hoaStartYear || ($badYear === $hoaStartYear && $badMonth < $hoaStartMonth)) {
-        $curMonth = $hoaStartMonth;
-        $curYear  = $hoaStartYear;
-    } else {
-        $curMonth = $badMonth;
-        $curYear  = $badYear;
-    }
-
-    $chkStmt = $pdo->prepare("SELECT COUNT(*) FROM arrears WHERE property_id = ? AND month = ? AND year = ?");
-    $insStmt = $pdo->prepare("INSERT INTO arrears (property_id, month, year, amount, status) VALUES (?, ?, ?, ?, 'unpaid')");
+    // Only an existing DUES row counts: a fine or penalty row for the same month must not hide the dues.
+    $chkStmt = $pdo->prepare("SELECT COUNT(*) FROM arrears WHERE property_id = ? AND month = ? AND year = ? AND type = 'dues'");
+    $insStmt = $pdo->prepare("INSERT INTO arrears (property_id, month, year, amount, status, type, notes) VALUES (?, ?, ?, ?, 'unpaid', 'dues', ?)");
 
     $generated = 0;
     $skipped   = 0;
-    $amount    = calculate_dues_amount($pricingType, $unitAmount, (string)($prop['lot_area'] ?? '0'));
-
-    while ($curYear < $endYear || ($curYear === $endYear && $curMonth <= $endMonth)) {
-        $chkStmt->execute([$propertyId, $curMonth, $curYear]);
+    foreach ($plan['rows'] as $row) {
+        $chkStmt->execute([$propertyId, $row['month'], $row['year']]);
         if ((int)$chkStmt->fetchColumn() > 0) {
             $skipped++;
         } else {
-            $insStmt->execute([$propertyId, $curMonth, $curYear, $amount]);
+            $insStmt->execute([$propertyId, $row['month'], $row['year'], $row['amount'], $row['notes']]);
             $generated++;
-        }
-        $curMonth++;
-        if ($curMonth > 12) {
-            $curMonth = 1;
-            $curYear++;
         }
     }
 
@@ -871,13 +858,20 @@ function backfill_arrears_for_property(PDO $pdo, int $propertyId, int $user_id =
         sync_arrear_statuses($pdo, $propertyId);
     }
 
-    $msg = $generated > 0
-        ? "Backfilled {$generated} month(s) of arrears."
-        : "All arrears already up to date ({$skipped} month(s) already existed).";
+    $note = null;
+    if ($plan['rows'] === []) {
+        // Nothing is due yet under the HOA's billing rule: say so, and why.
+        $note = billing_rule_not_yet_message($plan);
+        $msg  = 'No dues are billed yet.' . ($note ? ' ' . $note : '');
+    } elseif ($generated > 0) {
+        $msg = "Backfilled {$generated} month(s) of arrears.";
+    } else {
+        $msg = "All arrears already up to date ({$skipped} month(s) already existed).";
+    }
 
     return [
         'status'  => 'success',
         'message' => $msg,
-        'data'    => ['generated' => $generated, 'skipped' => $skipped],
+        'data'    => ['generated' => $generated, 'skipped' => $skipped, 'note' => $note],
     ];
 }

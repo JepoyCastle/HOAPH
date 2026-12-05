@@ -151,9 +151,11 @@ App._ownerLotRefreshPreview = async function () {
 	const d = res && res.status === 'success' ? res.data : null;
 	if (!d) { out.textContent = ''; return; }
 	if (!d.month_count) {
-		out.textContent = 'No dues will be generated for that date (it is in the future or before the HOA\'s billing start).';
+		// The server says why (it knows the HOA's billing-month rule): "...November 2026 dues are billed in December 2026."
+		out.textContent = 'No dues are billed yet.' + (d.message ? ' ' + d.message : '');
 	} else {
-		out.innerHTML = `Saving will generate <strong>${d.month_count} month${d.month_count > 1 ? 's' : ''}</strong> of dues, total <strong>\u20b1${parseFloat(d.total_amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })}</strong>.`;
+		const span = d.range_label ? ` (${this.sanitizeHTML(d.range_label)})` : '';
+		out.innerHTML = `Saving will generate <strong>${d.month_count} month${d.month_count > 1 ? 's' : ''}</strong> of dues${span}, total <strong>\u20b1${parseFloat(d.total_amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })}</strong>.`;
 	}
 };
 

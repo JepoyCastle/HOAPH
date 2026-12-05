@@ -4,6 +4,21 @@
  * bond types, integrations, sessions, import, module settings,
  * SOA templates, reference data.
  */
+/** The saved billing-month rule: 'prior' (default), 'current' or 'advance'. */
+App._billingRuleValue = function () {
+	const v = this.settings && this.settings.mod_billing_period_offset;
+	return v === 'current' || v === 'advance' ? v : 'prior';
+};
+
+/** One plain sentence: which month's dues this HOA is billing right now under the chosen rule. */
+App._billingRuleExample = function (rule) {
+	const now = new Date();
+	const shift = rule === 'advance' ? 1 : (rule === 'current' ? 0 : -1);
+	const target = new Date(now.getFullYear(), now.getMonth() + shift, 1);
+	const fmt = (d) => d.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+	return `Today is ${now.toLocaleString('en-US', { month: 'long', year: 'numeric' })}, so you are billing <strong>${fmt(target)}</strong> dues now.`;
+};
+
 App.renderSettings = async function (container, tabId = null) {
                 if (!this.isModuleEnabled('settings')) return this.renderModuleDisabled(container, 'settings');
                 if (!this.hasAccess('settings')) return this.renderAccessDenied(container);
@@ -164,6 +179,22 @@ App.renderSettings = async function (container, tabId = null) {
                                                 </div>
                                             </div>
                                         </div>
+                                        <hr>
+                                        <h6 class="mt-2"><i class="bi bi-calendar2-check me-1"></i> Which month are dues billed for?</h6>
+                                        <p class="text-muted small mb-2" id="billing-rule-help">Choose the rule your HOA follows. It decides which months of dues a lot owes today, both for the monthly run and when you add a lot or save an owner's acceptance date. Dues already billed do not change.</p>
+                                        <div class="form-check mb-1">
+                                            <input class="form-check-input" type="radio" name="billing_period_offset" id="billing_rule_prior" value="prior" ${this._billingRuleValue() === 'prior' ? 'checked' : ''} ${isSuperadmin ? '' : 'disabled'}>
+                                            <label class="form-check-label" for="billing_rule_prior"><strong>The month after</strong> — November dues are billed in December <span class="badge bg-success">Default</span></label>
+                                        </div>
+                                        <div class="form-check mb-1">
+                                            <input class="form-check-input" type="radio" name="billing_period_offset" id="billing_rule_current" value="current" ${this._billingRuleValue() === 'current' ? 'checked' : ''} ${isSuperadmin ? '' : 'disabled'}>
+                                            <label class="form-check-label" for="billing_rule_current"><strong>The same month</strong> — November dues are billed in November</label>
+                                        </div>
+                                        <div class="form-check mb-1">
+                                            <input class="form-check-input" type="radio" name="billing_period_offset" id="billing_rule_advance" value="advance" ${this._billingRuleValue() === 'advance' ? 'checked' : ''} ${isSuperadmin ? '' : 'disabled'}>
+                                            <label class="form-check-label" for="billing_rule_advance"><strong>The month before</strong> — November dues are billed in October</label>
+                                        </div>
+                                        <p class="small mb-0 mt-1" id="billing-rule-example" aria-live="polite">${this._billingRuleExample(this._billingRuleValue())}</p>
                                         <hr>
                                         <h6 class="mt-2"><i class="bi bi-receipt me-1"></i> ESOA Generation Mode</h6>
                                         <p class="text-muted small mb-2">How monthly arrears are generated when an admin logs in on the 16th or later.</p>
@@ -1138,15 +1169,27 @@ App.renderSettings = async function (container, tabId = null) {
                     if (sel) sel.value = currentMonth;
                 });
 
+                // Show, in plain words, which month's dues each choice means right now.
+                container.querySelectorAll('input[name="billing_period_offset"]').forEach(radio => {
+                    radio.addEventListener('change', () => {
+                        const out = document.getElementById('billing-rule-example');
+                        // @ts-ignore
+                        if (out) out.innerHTML = this._billingRuleExample(radio.value);
+                    });
+                });
+
                 // ===== BILLING DUES & FEES SAVE =====
                 container.querySelector('#save-billing-general-btn')?.addEventListener('click', async (e) => {
                     const btn = e.currentTarget;
                     const status = document.getElementById('billing-general-save-status');
                     // @ts-ignore
                     const esoaMode = document.querySelector('input[name="esoa_generation_mode"]:checked')?.value || 'automatic';
+                    // @ts-ignore
+                    const billingRule = document.querySelector('input[name="billing_period_offset"]:checked')?.value || this._billingRuleValue();
                     const payload = {
                         // @ts-ignore
                         prorate_first_month: document.getElementById('billing-prorate')?.checked ? '1' : '0',
+                        mod_billing_period_offset: billingRule,
                         esoa_generation_mode: esoaMode,
                         // @ts-ignore
                         payment_terms_good_standing: document.getElementById('billing-payment-terms-gs')?.checked ? '1' : '0',
