@@ -655,6 +655,17 @@ function _render_soa_page(TCPDF $pdf, array $soa_data, array $settings, ?array $
     </table>';
     $pdf->writeHTML($billing_table_html, true, false, true, false, '');
 
+    // A lot whose first dues month is still ahead: say when billing starts instead of leaving a bare zero.
+    if (!empty($soa_data['no_charges_note'])) {
+        $pdf->SetFont('calibri', '', 11);
+        $pdf->writeHTML(
+            '<p style="font-size:15pt; text-align:center;"><b>'
+                . htmlspecialchars((string)$soa_data['no_charges_note'], ENT_QUOTES, 'UTF-8')
+                . '</b></p>',
+            true, false, true, false, ''
+        );
+    }
+
     // --- Reminders ---
     $payment_cutoff_date = $soa_data['payment_cutoff_date'] ?? date('M j, Y');
 

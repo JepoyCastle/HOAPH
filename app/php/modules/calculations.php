@@ -367,7 +367,7 @@ function sync_arrear_statuses(PDO $pdo, int $property_id): array {
  *
  * @return array<string, mixed>|null
  */
-function get_soa_data_for_property(PDO $pdo, int $property_id): ?array {
+function get_soa_data_for_property(PDO $pdo, int $property_id, ?\DateTimeInterface $now = null): ?array {
     $prop_stmt = $pdo->prepare(
         "SELECT p.*, o.first_name, o.last_name, o.email
          FROM properties p LEFT JOIN owners o ON p.owner_id = o.id WHERE p.id = ?"
@@ -385,27 +385,45 @@ function get_soa_data_for_property(PDO $pdo, int $property_id): ?array {
         $property['first_name'] = implode(' ', $parts);
     }
 
-    $today      = new \DateTime();
+    // $now is only ever passed by tests; the live app always uses the real clock.
+    $today      = $now !== null ? \DateTime::createFromInterface($now) : new \DateTime();
+    $at         = fn (string $rel): \DateTime => (clone $today)->modify($rel);
     $cutoff_day = (int)(get_setting($pdo, 'soa_cutoff_day') ?: 17);
     $current_day = (int)$today->format('j');
 
     if ($current_day >= 1 && $current_day < $cutoff_day) {
         // Before cutoff: SOA is for 2 months ago
-        $period_start        = new \DateTime('first day of -2 month');
-        $period_end          = new \DateTime('last day of -2 month');
-        $due_date            = new \DateTime('last day of last month');
-        $payment_window_start = (new \DateTime('first day of -2 month'))
+        $period_start        = $at('first day of -2 month');
+        $period_end          = $at('last day of -2 month');
+        $due_date            = $at('last day of last month');
+        $payment_window_start = $at('first day of -2 month')
             ->modify('+' . $cutoff_day . ' days');
-        $payment_window_end   = (new \DateTime('first day of last month'))
+        $payment_window_end   = $at('first day of last month')
             ->modify('+' . ($cutoff_day - 1) . ' days');
     } else {
-        $period_start        = new \DateTime('first day of last month');
-        $period_end          = new \DateTime('last day of last month');
-        $due_date            = new \DateTime('last day of this month');
-        $payment_window_start = (new \DateTime('first day of last month'))
+        $period_start        = $at('first day of last month');
+        $period_end          = $at('last day of last month');
+        $due_date            = $at('last day of this month');
+        $payment_window_start = $at('first day of last month')
             ->modify('+' . $cutoff_day . ' days');
-        $payment_window_end   = (new \DateTime('first day of this month'))
+        $payment_window_end   = $at('first day of this month')
             ->modify('+' . ($cutoff_day - 1) . ' days');
+    }
+
+    // A lot whose first dues month comes after the month this statement covers has nothing to show yet. The statement
+    // period stays what it is (it follows the cutoff day, not the lot); this note says when billing starts instead.
+    $first_dues_label    = null;
+    $first_billing_label = null;
+    $no_charges_note     = null;
+    $first = billing_first_dues_month(
+        $pdo,
+        (string)($property['buyers_acceptance_date'] ?? ''),
+        get_default_billing_period($pdo, $today->format('Y-m-d'))['mode']
+    );
+    if ($first !== null && $first['ym'] > ((int)$period_start->format('Y') * 100) + (int)$period_start->format('n')) {
+        $first_dues_label    = $first['label'];
+        $first_billing_label = $first['billed_label'];
+        $no_charges_note     = "No charges yet. The first dues, for {$first['label']}, are billed in {$first['billed_label']}.";
     }
 
     // Current bill (arrears for the covered period)
@@ -447,6 +465,9 @@ function get_soa_data_for_property(PDO $pdo, int $property_id): ?array {
         'current_bill_months'  => $period_start->format('M Y'),
         'payment_period_label' => $payment_window_start->format('M d') . ' - ' . $payment_window_end->format('M d'),
         'payment_cutoff_date'  => $payment_window_end->format('M j, Y'),
+        'first_dues_label'     => $first_dues_label,
+        'first_billing_label'  => $first_billing_label,
+        'no_charges_note'      => $no_charges_note,
     ];
 }
 

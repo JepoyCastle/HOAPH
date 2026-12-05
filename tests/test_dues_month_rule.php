@@ -335,6 +335,56 @@ if ($prevScheduler !== null && $prevScheduler !== '') {
     try { $pdo->exec("SET GLOBAL event_scheduler = " . ($prevScheduler === 'ON' ? 'ON' : 'OFF')); } catch (\Throwable $e) { /* nothing to restore */ }
 }
 
+// ───────────────────────────── 10. the statement of account says when billing starts
+echo "\n── Statement of account for a lot whose first dues month is still ahead\n";
+$pdo->exec('DELETE FROM arrears');
+$pdo->exec('DELETE FROM properties');
+$setting('prorate_first_month', '0');
+$on = new \DateTimeImmutable('2026-11-26 12:00:00');   // after the 17th cutoff: the statement covers October
+$soa = fn (int $id, \DateTimeImmutable $at) => get_soa_data_for_property($pdo, $id, $at);
+
+$mode('prior');
+$lot = $new_lot('2026-11-01');   // the reported case
+$d = $soa($lot, $on);
+check($d['current_bill_period'] === 'October 2026' && $d['period_covered'] === 'October 1-31, 2026',
+    '10.1 the statement period is not shifted: it still covers October (it follows the cutoff day)', $d['period_covered']);
+check($d['no_charges_note'] === 'No charges yet. The first dues, for November 2026, are billed in December 2026.'
+    && $d['first_dues_label'] === 'November 2026' && $d['first_billing_label'] === 'December 2026',
+    '10.2 the month after: "first dues, for November 2026, are billed in December 2026"', (string) $d['no_charges_note']);
+check(bccomp((string) $d['current_bill'], '0', 2) === 0 && bccomp((string) $d['total_due'], '0', 2) === 0, '10.3 and the figures are the plain zeros they always were', $d['current_bill'] . ' / ' . $d['total_due']);
+$mode('current');
+check($soa($lot, $on)['first_billing_label'] === 'November 2026', '10.4 the same month: billed in November');
+$mode('advance');
+check($soa($lot, $on)['first_billing_label'] === 'October 2026', '10.5 the month before: billed in October');
+$mode('prior');
+
+$older = $new_lot('2026-09-10');
+$d = $soa($older, $on);
+check($d['no_charges_note'] === null && $d['first_dues_label'] === null, '10.6 a lot whose first dues month is before the statement month gets no note');
+$same = $new_lot('2026-10-01');
+check($soa($same, $on)['no_charges_note'] === null, '10.7 nor a lot whose first dues month IS the statement month');
+$none = $new_lot(null);
+check($soa($none, $on)['no_charges_note'] === null, '10.8 nor a lot with no acceptance date');
+
+$before = new \DateTimeImmutable('2026-11-10 12:00:00');   // before the cutoff: the statement covers September
+$oct = $new_lot('2026-10-05');
+$d = $soa($oct, $before);
+check($d['current_bill_period'] === 'September 2026' && $d['first_dues_label'] === 'October 2026',
+    '10.9 before the cutoff day the statement covers September, so an October lot is "not yet" too', $d['current_bill_period'] . ' / ' . (string) $d['first_dues_label']);
+
+$setting('hoa_billing_start_month', '12');
+$setting('hoa_billing_start_year', '2026');
+$d = $soa($older, $on);
+check($d['first_dues_label'] === 'December 2026' && $d['first_billing_label'] === 'January 2027', '10.10 the HOA\'s own billing start counts: a September lot is not billed before December', (string) $d['no_charges_note']);
+$setting('hoa_billing_start_month', '1');
+$setting('hoa_billing_start_year', '2020');
+
+// Real dues still flow into the statement exactly as before.
+generate_arrears_for_single_property($pdo, $older, '2026-11-26');
+$mode('prior');
+$d = $soa($older, $on);
+check(bccomp((string) $d['current_bill'], '500', 2) === 0 && $d['no_charges_note'] === null, '10.11 an October dues row is the current bill, with no note', $d['current_bill']);
+
 echo "\nResults: $passed / $run passed\n";
 if ($failures) {
     echo "FAILED:\n";

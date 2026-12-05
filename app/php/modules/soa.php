@@ -222,6 +222,10 @@ function handle_send_soa_email(PDO $pdo, array $data, int $user_id, string $role
     $body_parts[] = "Dear " . htmlspecialchars($owner_name, ENT_QUOTES) . ",";
     $body_parts[] = "";
     $body_parts[] = "Please find attached your Statement of Account for Blk {$block} Lot {$lot}.";
+    if (!empty($soa_data['no_charges_note'])) {
+        // First dues month is still ahead: say when billing starts so a zero balance is not a surprise.
+        $body_parts[] = htmlspecialchars((string)$soa_data['no_charges_note'], ENT_QUOTES);
+    }
     if (!empty($message)) {
         $body_parts[] = "";
         $body_parts[] = nl2br(htmlspecialchars($message, ENT_QUOTES));

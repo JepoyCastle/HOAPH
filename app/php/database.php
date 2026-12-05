@@ -195,6 +195,36 @@ function billing_rule_phrase(string $mode): string {
 }
 
 /**
+ * The first month a lot has dues for: the acceptance month, but never before the HOA's own billing start.
+ * Also says in which month the HOA's billing rule bills it (the month after, the same month, or the month before).
+ *
+ * @return array{month:int, year:int, ym:int, label:string, billed_label:string}|null  null when there is no usable date
+ */
+function billing_first_dues_month(PDO $pdo, string $acceptance_date, string $mode): ?array {
+    $acceptance_date = trim($acceptance_date);
+    if ($acceptance_date === '' || $acceptance_date === '0000-00-00') {
+        return null;
+    }
+    $ts = strtotime($acceptance_date);
+    if ($ts === false) {
+        return null;
+    }
+    $policy       = get_billing_policy_settings($pdo);
+    $hoa_start_ym = ($policy['hoa_start_year'] * 100) + $policy['hoa_start_month'];
+    $first_ym     = max(((int)date('Y', $ts) * 100) + (int)date('n', $ts), $hoa_start_ym);
+    $m = $first_ym % 100;
+    $y = intdiv($first_ym, 100);
+    $first_ts = mktime(12, 0, 0, $m, 1, $y);
+    return [
+        'month'        => $m,
+        'year'         => $y,
+        'ym'           => $first_ym,
+        'label'        => date('F Y', $first_ts),
+        'billed_label' => date('F Y', strtotime(sprintf('%+d months', billing_rule_shift($mode)), $first_ts)),
+    ];
+}
+
+/**
  * Which months of dues does a lot owe right now?  The single answer shared by saving a lot, the "will generate"
  * preview, and the backfill that runs when an owner or acceptance date is saved, so they can never disagree.
  *
@@ -239,17 +269,14 @@ function plan_dues_months(PDO $pdo, array $dues_product, float $lot_area, string
     $start_year  = (int)date('Y', $ts);
     $start_day   = (int)date('j', $ts);
 
-    $policy       = get_billing_policy_settings($pdo);
-    $hoa_start_ym = ($policy['hoa_start_year'] * 100) + $policy['hoa_start_month'];
-    $first_ym     = max(($start_year * 100) + $start_month, $hoa_start_ym);
-    $end_ym       = ($period['year'] * 100) + $period['month'];
-    $prorate      = get_setting($pdo, 'prorate_first_month') === '1';
+    $first   = billing_first_dues_month($pdo, $acceptance_date, $period['mode']);
+    $end_ym  = ($period['year'] * 100) + $period['month'];
+    $prorate = get_setting($pdo, 'prorate_first_month') === '1';
 
-    $m = $first_ym % 100;
-    $y = intdiv($first_ym, 100);
-    $first_ts = mktime(12, 0, 0, $m, 1, $y);
-    $plan['first_dues_label']   = date('F Y', $first_ts);
-    $plan['first_billed_label'] = date('F Y', strtotime(sprintf('%+d months', billing_rule_shift($period['mode'])), $first_ts));
+    $m = $first['month'];
+    $y = $first['year'];
+    $plan['first_dues_label']   = $first['label'];
+    $plan['first_billed_label'] = $first['billed_label'];
 
     while (($y * 100) + $m <= $end_ym) {
         $amount = $monthly;
